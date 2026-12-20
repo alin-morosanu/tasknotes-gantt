@@ -13,7 +13,8 @@
 
 ## Setup
 
-Node 18 or later.
+Use Node 24 to match CI. The development tools also support Node 22 from
+22.13.0 onward and Node 26 or later.
 
 ```sh
 npm install
@@ -405,6 +406,7 @@ read-only permissions except the step that publishes a release; the checkout tok
 not left in `.git/config`. Dependabot (`.github/dependabot.yml`) proposes updates to
 the pins and to npm dependencies weekly.
 
-Node 22.12 or later is required — vitest 5 will not run on anything older.
+The Node range in `package.json` reflects the versions supported by both ESLint
+and Vitest. See [Setup](#setup) for the supported versions.
 
 `main.js` and `bin/` are gitignored; they are build artifacts.
