@@ -91,6 +91,9 @@ describe('ticks', () => {
     const scale = createTimescale(at('2026-04-13'), 'day');
     const ticks = minorTicks(scale, 0, ZOOM_PX_PER_DAY.day * 6);
     expect(ticks).toHaveLength(7);
+    expect(ticks.map((t) => t.day?.weekday)).toEqual([
+      'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'
+    ]);
     expect(ticks.map((t) => t.label)).toEqual(['13', '14', '15', '16', '17', '18', '19']);
   });
 
@@ -103,6 +106,7 @@ describe('ticks', () => {
   it('emits weekly ticks aligned to Mondays at week zoom', () => {
     const scale = createTimescale(at('2026-04-15'), 'week');
     const ticks = minorTicks(scale, 0, ZOOM_PX_PER_DAY.week * 21);
+    expect(ticks.every((t) => !t.day)).toBe(true);
     for (const tick of ticks) expect(new Date(tick.ms).getDay()).toBe(1);
   });
 

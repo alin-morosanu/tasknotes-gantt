@@ -13,7 +13,7 @@ export const ZOOM_LEVELS: readonly ZoomLevel[] = ['day', 'week', 'month', 'quart
 
 /** Default pixels per day at each zoom. Chosen so a bar stays legible at every level. */
 export const ZOOM_PX_PER_DAY: Record<ZoomLevel, number> = {
-  day: 36,
+  day: 48,
   week: 14,
   month: 4.5,
   quarter: 1.6
@@ -51,6 +51,8 @@ export interface Tick {
   ms: number;
   x: number;
   label: string;
+  /** A local day can span 23 or 25 hours at clock changes. */
+  day?: { weekday: string; width: number };
   /** Major ticks get a heavier rule and a bolder label. */
   major: boolean;
   /** True for Saturdays and Sundays, so the grid can shade them. */
@@ -69,6 +71,7 @@ export function zoomIn(zoom: ZoomLevel): ZoomLevel {
   return ZOOM_LEVELS[Math.max(i - 1, 0)] ?? zoom;
 }
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
@@ -147,14 +150,18 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
 
   while (cursor <= toMs && ticks.length < MAX_TICKS) {
     const d = new Date(cursor);
-    ticks.push({
+    const next = step(cursor);
+    const tick: Tick = {
       ms: cursor,
       x: xOf(scale, cursor),
       label: label(d),
       major: false,
       weekend: isWeekend(d)
-    });
-    const next = step(cursor);
+    };
+    if (scale.zoom === 'day') {
+      tick.day = { weekday: WEEKDAYS[d.getDay()] ?? '', width: xOf(scale, next) - tick.x };
+    }
+    ticks.push(tick);
     // A step that fails to advance would spin forever; bail rather than hang.
     if (next <= cursor) break;
     cursor = next;

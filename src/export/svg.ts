@@ -1,4 +1,6 @@
 import type { Bar, Edge, StatusDef, TaskPath } from '../types';
+import type { DailyLoad } from '../model/capacity';
+import { showDailyTime, timeCell, timeHeading } from '../render/daily-time';
 import type { Row } from '../render/layout';
 import { anchorsFor, routeEdge, type ChartMetrics } from '../render/canvas';
 import { majorTicks, minorTicks, weekendBands, xOf, type Timescale } from '../render/timescale';
@@ -14,6 +16,7 @@ import type { Palette } from '../render/theme';
 
 export interface SvgOptions {
   rows: readonly Row[];
+  dailyLoad?: DailyLoad | null;
   bars: ReadonlyMap<TaskPath, Bar>;
   edges: readonly Edge[];
   scale: Timescale;
@@ -70,7 +73,9 @@ export function exportSvg(options: SvgOptions): string {
   const drawable = rows.filter((row) => row.kind !== 'capacity');
   const chartWidth = Math.max(1, endX - startX);
   const width = labelWidth + chartWidth;
-  const height = metrics.headerHeight + drawable.length * metrics.rowHeight;
+  const daily = showDailyTime(scale) ? options.dailyLoad : null;
+  const bodyEnd = metrics.headerHeight + drawable.length * metrics.rowHeight;
+  const height = bodyEnd + (daily ? 30 : 0);
   const parts: string[] = [];
 
   parts.push(
@@ -90,29 +95,50 @@ export function exportSvg(options: SvgOptions): string {
   for (const band of weekendBands(scale, startX, endX)) {
     parts.push(
       `<rect x="${band.x}" y="${metrics.headerHeight}" width="${band.width}" ` +
-        `height="${height - metrics.headerHeight}" fill="${palette.nonWorking}" opacity="0.35"/>`
+        `height="${bodyEnd - metrics.headerHeight}" fill="${palette.nonWorking}" opacity="0.35"/>`
     );
   }
-  for (const tick of minorTicks(scale, startX, endX)) {
+  const ticks = minorTicks(scale, startX, endX).filter((tick) => tick.x < endX);
+  for (const tick of ticks) {
     parts.push(
-      `<line x1="${tick.x}" y1="0" x2="${tick.x}" y2="${height}" ` +
+      `<line x1="${tick.x}" y1="${tick.day ? 16 : 0}" x2="${tick.x}" y2="${bodyEnd}" ` +
         `stroke="${palette.gridLine}" stroke-width="1"/>`
     );
-    parts.push(
-      `<text x="${tick.x + 3}" y="${metrics.headerHeight - 6}" fill="${palette.textMuted}">` +
-        `${escapeXml(tick.label)}</text>`
-    );
+    if (tick.day) {
+      const centre = tick.x + tick.day.width / 2;
+      if (tick.day.width >= 26) {
+        parts.push(
+          `<text x="${centre}" y="26" text-anchor="middle" fill="${palette.textMuted}">` +
+            `${tick.day.weekday}</text>`
+        );
+      }
+      if (tick.day.width >= 14) {
+        parts.push(
+          `<text x="${centre}" y="${metrics.headerHeight - 3}" text-anchor="middle" ` +
+            `font-size="12" font-weight="600" fill="${palette.text}">${tick.label}</text>`
+        );
+      }
+    } else {
+      parts.push(
+        `<text x="${tick.x + 3}" y="${metrics.headerHeight - 6}" fill="${palette.textMuted}">` +
+          `${escapeXml(tick.label)}</text>`
+      );
+    }
   }
-  for (const tick of majorTicks(scale, startX, endX)) {
+  const majors = majorTicks(scale, startX, endX);
+  for (const [index, tick] of majors.entries()) {
+    // The first month usually starts to the left of the exported date range.
+    const x = Math.max(startX, tick.x) + 4;
+    if (x + tick.label.length * 6 > (majors[index + 1]?.x ?? endX)) continue;
     parts.push(
-      `<text x="${tick.x + 3}" y="14" fill="${palette.text}" font-weight="600">` +
+      `<text x="${x}" y="12" fill="${palette.text}" font-weight="600">` +
         `${escapeXml(tick.label)}</text>`
     );
   }
   const todayX = xOf(scale, todayMs);
   if (todayX >= startX && todayX <= endX) {
     parts.push(
-      `<line x1="${todayX}" y1="0" x2="${todayX}" y2="${height}" ` +
+      `<line x1="${todayX}" y1="0" x2="${todayX}" y2="${bodyEnd}" ` +
         `stroke="${palette.today}" stroke-width="1.5"/>`
     );
   }
@@ -222,6 +248,30 @@ export function exportSvg(options: SvgOptions): string {
       );
     }
   });
+
+  if (daily) {
+    parts.push(
+      `<rect y="${bodyEnd}" width="${width}" height="30" fill="${palette.backgroundAlt}"/>`,
+      `<text x="6" y="${bodyEnd + 19}" fill="${palette.text}" font-weight="600">` +
+        `${escapeXml(timeHeading(daily))}</text>`
+    );
+    for (const tick of ticks) {
+      if (!tick.day) continue;
+      const x = shift + tick.x;
+      const { label, over } = timeCell(daily, tick.ms);
+      if (over) {
+        parts.push(
+          `<rect x="${x}" y="${bodyEnd}" width="${tick.day.width}" height="30" ` +
+            `fill="${palette.error}" opacity="0.12"/>`
+        );
+      }
+      parts.push(
+        `<text x="${x + tick.day.width / 2}" y="${bodyEnd + 19}" text-anchor="middle" ` +
+          `fill="${over ? palette.error : palette.text}" font-weight="${over ? 700 : 500}">` +
+          `${escapeXml(label)}</text>`
+      );
+    }
+  }
 
   parts.push(
     `<line x1="${labelWidth}" y1="0" x2="${labelWidth}" y2="${height}" ` +

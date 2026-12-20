@@ -9,6 +9,16 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Added
+
+- Day view now shows weekdays above the dates and planned time below the tasks.
+  Days over the daily limit are highlighted. SVG and PNG exports include both rows.
+
+### Fixed
+
+- Project and group bars now line up with the first and last tasks, including tasks
+  with exact times. All-day tasks no longer add an extra day to the group.
+
 ## [0.1.1] - 2026-11-02
 
 ### Added

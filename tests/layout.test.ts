@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Bar, GanttTask, TaskPath } from '../src/types';
+import { DEFAULT_CALENDAR } from '../src/model/calendar';
+import { parseTaskDate } from '../src/model/dates';
+import { computeBars, DEFAULT_GEOMETRY } from '../src/model/geometry';
 import {
   buildRows,
   DEFAULT_LAYOUT,
@@ -37,6 +40,22 @@ describe('grouping by project', () => {
     const groups = rows.filter((r) => r.kind === 'group');
     expect(groups.map((g) => g.label)).toEqual(['P1', 'P2']);
     expect(rows.filter((r) => r.kind === 'task')).toHaveLength(2);
+  });
+
+  it('counts shared work once and excludes only tasks with all their groups off', () => {
+    const a = project('A', 'A.md');
+    const b = project('B', 'B.md');
+    const shared = task({ title: 'Shared', projects: [a, b] });
+    const hidden = task({ title: 'Hidden', projects: [b] });
+    const tasks = [shared, hidden];
+    expect(buildRows(tasks, noBars, opts(), byTitle).includedTasks).toEqual(tasks);
+    const options = opts({
+      collapsed: new Set(['group:A.md']),
+      hidden: new Set(['group:B.md'])
+    });
+    const result = buildRows(tasks, noBars, options, byTitle);
+    expect(result.rows.every((row) => row.kind === 'group')).toBe(true);
+    expect(result.includedTasks).toEqual([shared]);
   });
 
   it('keeps tasks whose project link dangles, in a group marked unresolved', () => {
@@ -173,7 +192,7 @@ describe('filtering and collapsing', () => {
 });
 
 describe('group rollup bars', () => {
-  it('spans the full extent of its members', () => {
+  it('spans exactly the earliest start and latest finish, even for timed tasks', () => {
     const a = task({ title: 'A', projects: [project('P1', 'P1.md')] });
     const b = task({ title: 'B', projects: [project('P1', 'P1.md')] });
     const bars = new Map<TaskPath, Bar>([
@@ -182,8 +201,40 @@ describe('group rollup bars', () => {
     ]);
     const { rows } = buildRows([a, b], bars, opts(), byTitle);
     const group = rows.find((r) => r.kind === 'group');
-    expect(group?.bar?.startMs).toBeLessThanOrEqual(100);
-    expect(group?.bar?.endMs).toBeGreaterThanOrEqual(500);
+    expect(group?.bar).toMatchObject({
+      startMs: 100, endMs: 500, displayStartMs: 100, displayEndMs: 500
+    });
+  });
+
+  it.each([
+    ['one day', '2027-01-11', '2027-01-11'],
+    ['several days', '2027-01-04', '2027-01-15'],
+    ['a clock change', '2027-03-26', '2027-03-29']
+  ])('keeps working and drawn bounds separate across %s', (_, start, finish) => {
+    const member = task({
+      scheduled: parseTaskDate(start),
+      due: parseTaskDate(finish),
+      projects: [project('P1', 'P1.md')]
+    });
+    const bars = computeBars([member], {
+      ...DEFAULT_GEOMETRY, calendar: DEFAULT_CALENDAR, todayMs: 0
+    });
+    const { rows } = buildRows([member], bars, opts(), byTitle);
+    const child = bars.get(member.path)!;
+    expect(rows[0]?.bar).toMatchObject({
+      displayStartMs: child.displayStartMs,
+      displayEndMs: child.displayEndMs,
+      startMs: child.startMs,
+      endMs: child.endMs
+    });
+  });
+
+  it('keeps a lone milestone at its drawn point when the group is collapsed', () => {
+    const t = task({ projects: [project('P1', 'P1.md')] });
+    const point: Bar = { ...bar(t.path, 500, 500), kind: 'milestone' };
+    const options = opts({ collapsed: new Set(['group:P1.md']) });
+    const { rows } = buildRows([t], new Map([[t.path, point]]), options, byTitle);
+    expect(rows[0]?.bar).toMatchObject({ displayStartMs: 500, displayEndMs: 500 });
   });
 
   it('omits the rollup when no member has a bar', () => {

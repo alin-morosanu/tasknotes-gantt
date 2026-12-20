@@ -6,6 +6,7 @@ import { computeBar, type GeometryOptions } from '../src/model/geometry';
 import { makeTask as task } from './fixtures/build';
 import {
   computeCapacity,
+  computeDailyLoad,
   planLevelling,
   resourceValues,
   spanByDay,
@@ -90,6 +91,29 @@ describe('spanByDay', () => {
   it('returns nothing for a milestone', () => {
     const bar = computeBar(task({ due: parseTaskDate('2026-04-13'), timeEstimate: 0 }), geometry);
     expect(spanByDay(bar, cal).size).toBe(0);
+  });
+});
+
+describe('computeDailyLoad', () => {
+  it('totals open estimates once per task, including unassigned work', () => {
+    const day = '2026-04-13';
+    const tasks = [
+      dated('Shared', day, day, { timeEstimate: 480, extra: { assignee: ['A', 'B'] } }),
+      dated('Unassigned', day, day, { timeEstimate: 35 }),
+      dated('No estimate', day, day),
+      dated('Done', day, day, { timeEstimate: 30, completed: true }),
+      dated('Old', day, day, { timeEstimate: 30, archived: true })
+    ];
+    const load = computeDailyLoad(tasks, withBars(tasks), cal, 480);
+    expect(load.days).toEqual(new Map([[at(day), 515]]));
+    expect(load.peakMinutes).toBe(515);
+    expect(load.capacity).toBe(480);
+  });
+
+  it('follows the working calendar and the exact start and finish times', () => {
+    const t = dated('Split', '2026-04-17T13:00', '2026-04-20T11:00', { timeEstimate: 90 });
+    const load = computeDailyLoad([t], withBars([t]), cal, 480);
+    expect(load.days).toEqual(new Map([[at('2026-04-17'), 60], [at('2026-04-20'), 30]]));
   });
 });
 
