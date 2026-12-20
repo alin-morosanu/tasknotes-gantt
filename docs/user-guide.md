@@ -77,6 +77,15 @@ the note.
 
 - A **red vertical line** marks today.
 - **Weekends** are shaded, at day and week zoom.
+- At **Day** zoom the weekday sits above the date. **Planned time** below the
+  chart adds up the estimates for unfinished tasks. For example, `2h25` means
+  2 hours and 25 minutes. A dash means no estimated work falls on that day.
+  The row highlights days above **Capacity per day**. It also appears in SVG and
+  PNG exports.
+- A task shared by two projects counts once in this total. Filtering or switching
+  off a group updates the total. Collapsing a group keeps its work in the plan.
+  Multi-day estimates are split by working time. Archived tasks and tasks without
+  estimates add nothing. For separate limits per person, use [Capacity](#capacity).
 - **Group rows** carry a grey summary bar spanning everything inside them.
 - A task belonging to two projects appears under both, with a **link icon** so the
   repetition reads as one task shown twice.

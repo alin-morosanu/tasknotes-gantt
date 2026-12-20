@@ -143,6 +143,7 @@ export class GanttStandaloneView extends ItemView {
     const buildSvg = (): string =>
       exportSvg({
         rows: snapshot.rows,
+        dailyLoad: snapshot.dailyLoad,
         bars: snapshot.bars,
         edges: snapshot.edges,
         scale: snapshot.scale,

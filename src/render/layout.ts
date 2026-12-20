@@ -1,5 +1,4 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
-import { boundsOf } from '../model/geometry';
 import { resourceValuesOf } from '../model/resource';
 
 /**
@@ -157,8 +156,37 @@ function displayName(pathOrTarget: string): string {
 
 export interface BuildRowsResult {
   rows: Row[];
+  /** One entry per source task in an enabled group, even when it is collapsed. */
+  includedTasks: GanttTask[];
   /** Tasks with no bar at all, shown in the unscheduled rail rather than the chart. */
   unscheduled: GanttTask[];
+}
+
+/**
+ * Keep both spans exact. A date-only bar already ends at the following midnight,
+ * so rounding it again with the canvas bounds would add a day to the group.
+ */
+function groupBar(
+  path: TaskPath,
+  members: readonly GanttTask[],
+  bars: ReadonlyMap<TaskPath, Bar>
+): Bar | undefined {
+  let startMs = Infinity;
+  let endMs = -Infinity;
+  let displayStartMs = Infinity;
+  let displayEndMs = -Infinity;
+
+  for (const member of members) {
+    const bar = bars.get(member.path);
+    if (!bar) continue;
+    startMs = Math.min(startMs, bar.startMs);
+    endMs = Math.max(endMs, bar.endMs);
+    displayStartMs = Math.min(displayStartMs, bar.displayStartMs);
+    displayEndMs = Math.max(displayEndMs, bar.displayEndMs);
+  }
+
+  if (!Number.isFinite(displayStartMs) || !Number.isFinite(displayEndMs)) return undefined;
+  return { path, startMs, endMs, displayStartMs, displayEndMs, kind: 'planned' };
 }
 
 /**
@@ -179,8 +207,12 @@ export function buildRows(
 
   const buckets = new Map<string, { label: string; unresolved: boolean; tasks: GanttTask[] }>();
   const groupCounts = new Map<TaskPath, number>();
+  const includedTasks: GanttTask[] = [];
   for (const task of visible) {
     const groups = groupsFor(task, options);
+    if (groups.some((group) => !options.hidden.has(`group:${group.key}`))) {
+      includedTasks.push(task);
+    }
     groupCounts.set(task.path, groups.length);
     for (const group of groups) {
       let bucket = buckets.get(group.key);
@@ -206,14 +238,9 @@ export function buildRows(
     const groupId = `group:${key}`;
     const collapsed = options.collapsed.has(groupId);
     const members = [...bucket.tasks].sort(compare);
-    const memberBars = members
-      .map((t) => bars.get(t.path))
-      .filter((b): b is Bar => b !== undefined);
-
     const hidden = options.hidden.has(groupId);
 
     if (!flat) {
-      const span = boundsOf(memberBars, 0);
       const row: Row = {
         kind: 'group',
         id: groupId,
@@ -224,16 +251,7 @@ export function buildRows(
         unresolved: bucket.unresolved,
         visible: !hidden
       };
-      if (span && !hidden) {
-        row.bar = {
-          path: groupId,
-          startMs: span.startMs,
-          endMs: span.endMs,
-          displayStartMs: span.startMs,
-          displayEndMs: span.endMs,
-          kind: 'planned'
-        };
-      }
+      if (!hidden) row.bar = groupBar(groupId, members, bars);
       rows.push(row);
       if (collapsed || hidden) continue;
 
@@ -268,7 +286,7 @@ export function buildRows(
     }
   }
 
-  return { rows, unscheduled: [] };
+  return { rows, includedTasks, unscheduled: [] };
 }
 
 export interface Viewport {

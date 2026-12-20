@@ -9,16 +9,7 @@ import {
   type Timescale
 } from './timescale';
 import { statusColor, withAlpha, type Palette } from './theme';
-
-/** What a capacity row needs in order to draw its histogram. */
-export interface CapacityRowData {
-  /** Local midnight to allocated working minutes. */
-  days: ReadonlyMap<number, number>;
-  /** Working minutes per day this lane can absorb, or Infinity when unbounded. */
-  capacity: number;
-  /** The tallest bar in the lane, used to scale the histogram. */
-  peakMinutes: number;
-}
+import type { DailyLoad } from '../model/capacity';
 
 /**
  * Paints the chart to a canvas.
@@ -65,7 +56,7 @@ export interface RenderInput {
   /** Tasks whose plan contradicts a dependency, and by how many working minutes. */
   violations: ReadonlyMap<string, number>;
   /** Daily load per capacity row, keyed by row id. */
-  loads: ReadonlyMap<string, CapacityRowData>;
+  loads: ReadonlyMap<string, DailyLoad>;
   /** Baselined extents per task, drawn as a ghost bar beneath the live one. */
   baselines: ReadonlyMap<string, { startMs: number; endMs: number }>;
   /** In-progress dependency link, drawn as a rubber band. */
@@ -201,17 +192,17 @@ function diamond(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: numbe
 }
 
 function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
-  const { palette, metrics, scale, scrollLeft, width, height } = input;
+  const { palette, metrics, scale, scrollLeft, width } = input;
   const fromX = scrollLeft;
   const toX = scrollLeft + width;
-  const half = metrics.headerHeight / 2;
+  const topHeight = scale.zoom === 'day' ? 16 : metrics.headerHeight / 2;
 
   ctx.save();
   ctx.fillStyle = palette.backgroundAlt;
   ctx.fillRect(0, 0, width, metrics.headerHeight);
 
   ctx.translate(-scrollLeft, 0);
-  ctx.font = '11px var(--font-interface), sans-serif';
+  ctx.font = '11px sans-serif';
   ctx.textBaseline = 'middle';
 
   const majors = majorTicks(scale, fromX, toX);
@@ -232,21 +223,34 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
     const labelWidth = ctx.measureText(tick.label).width;
     if (labelX + labelWidth < nextX) {
       ctx.fillStyle = palette.text;
-      ctx.fillText(tick.label, labelX, half / 2);
+      ctx.fillText(tick.label, labelX, topHeight / 2);
     }
   }
 
   for (const tick of minorTicks(scale, fromX, toX)) {
     ctx.strokeStyle = palette.gridLine;
     ctx.beginPath();
-    ctx.moveTo(Math.round(tick.x) + 0.5, half);
+    ctx.moveTo(Math.round(tick.x) + 0.5, topHeight);
     ctx.lineTo(Math.round(tick.x) + 0.5, metrics.headerHeight);
     ctx.stroke();
-    // At tight zooms the labels would collide into an unreadable smear.
-    if (scale.pxPerDay >= 12 || scale.zoom !== 'day') {
-      ctx.fillStyle = tick.weekend ? palette.textFaint : palette.textMuted;
-      ctx.fillText(tick.label, tick.x + 4, half + half / 2);
+    ctx.fillStyle = tick.weekend ? palette.textFaint : palette.textMuted;
+    if (!tick.day) {
+      ctx.fillText(tick.label, tick.x + 4, (topHeight + metrics.headerHeight) / 2);
+      continue;
     }
+
+    // Pinch zoom can squeeze a column below the width of a weekday.
+    if (tick.day.width < 14) continue;
+    const centre = tick.x + tick.day.width / 2;
+    const lineHeight = (metrics.headerHeight - topHeight) / 2;
+    ctx.textAlign = 'center';
+    if (tick.day.width >= 26) {
+      ctx.font = '11px sans-serif';
+      ctx.fillText(tick.day.weekday, centre, topHeight + lineHeight / 2);
+    }
+    ctx.font = '600 12px sans-serif';
+    ctx.fillStyle = tick.weekend ? palette.textMuted : palette.text;
+    ctx.fillText(tick.label, centre, metrics.headerHeight - lineHeight / 2);
   }
 
   ctx.restore();
@@ -256,7 +260,6 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
   ctx.moveTo(0, metrics.headerHeight + 0.5);
   ctx.lineTo(width, metrics.headerHeight + 0.5);
   ctx.stroke();
-  void height;
 }
 
 function drawGrid(ctx: CanvasRenderingContext2D, input: RenderInput, contentHeight: number): void {
@@ -719,7 +722,7 @@ function drawLinkLine(
  */
 function drawCapacityRow(
   ctx: CanvasRenderingContext2D,
-  data: CapacityRowData,
+  data: DailyLoad,
   y: number,
   input: RenderInput
 ): void {

@@ -133,6 +133,46 @@ export function spanByDay(
   return result;
 }
 
+/** Allocate an estimate once, even when several people share the same task. */
+function estimateByDay(bar: Bar, cal: WorkingCalendar, estimate: number): Map<number, number> {
+  const days = spanByDay(bar, cal);
+  let total = 0;
+  for (const minutes of days.values()) total += minutes;
+  // spanByDay only returns positive overlaps. Partial days get a smaller share.
+  for (const [day, minutes] of days) days.set(day, estimate * (minutes / total));
+  return days;
+}
+
+export interface DailyLoad {
+  /** Local midnight to allocated working minutes. */
+  days: ReadonlyMap<number, number>;
+  capacity: number;
+  peakMinutes: number;
+}
+
+/** A single workload for a group or the whole chart, independent of assignees. */
+export function computeDailyLoad(
+  tasks: readonly GanttTask[],
+  bars: ReadonlyMap<TaskPath, Bar>,
+  calendar: WorkingCalendar,
+  capacity: number
+): DailyLoad {
+  const cal = normalizeCalendar(calendar);
+  const days = new Map<number, number>();
+  let peakMinutes = 0;
+  for (const task of tasks) {
+    if (task.archived || task.completed || task.timeEstimate === null || task.timeEstimate <= 0) continue;
+    const bar = bars.get(task.path);
+    if (!bar) continue;
+    for (const [day, share] of estimateByDay(bar, cal, task.timeEstimate)) {
+      const minutes = (days.get(day) ?? 0) + share;
+      days.set(day, minutes);
+      peakMinutes = Math.max(peakMinutes, minutes);
+    }
+  }
+  return { days, capacity, peakMinutes };
+}
+
 /**
  * Build the per-resource daily load.
  *
@@ -185,28 +225,22 @@ export function computeCapacity(
     if (!bar) continue;
 
     const keys = resourceValues(task, options.resourceField);
-    const hasEstimate = task.timeEstimate !== null && task.timeEstimate > 0;
+    const estimate = task.timeEstimate ?? 0;
+    const perDay = estimate > 0 ? estimateByDay(bar, cal, estimate) : null;
     consideredTasks += 1;
-    if (!hasEstimate) unestimatedTotal += 1;
+    if (!perDay) unestimatedTotal += 1;
     if (keys.some((k) => k !== UNASSIGNED)) assignedTasks += 1;
 
     for (const key of keys) {
       const lane = laneFor(key);
       lane.taskCount += 1;
-      if (!hasEstimate) {
+      if (!perDay) {
         lane.unestimatedCount += 1;
         continue;
       }
 
-      const perDay = spanByDay(bar, cal, 3650);
-      const totalSpanMinutes = [...perDay.values()].reduce((a, b) => a + b, 0);
-      if (totalSpanMinutes <= 0) continue;
-
-      const estimate = task.timeEstimate ?? 0;
-      for (const [dayMs, minutes] of perDay) {
-        // Proportional to the working time the bar occupies that day, so a task that
-        // only overlaps a morning is not charged a whole day.
-        const share = estimate * (minutes / totalSpanMinutes);
+      if (perDay.size === 0) continue;
+      for (const [dayMs, share] of perDay) {
         const existing = lane.days.get(dayMs);
         const next = (existing?.minutes ?? 0) + share;
         lane.days.set(dayMs, {

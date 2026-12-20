@@ -43,7 +43,12 @@ import {
 } from '../model/reschedule';
 import { computeSchedule, criticalEdges, violationsByTask } from '../model/schedule';
 import { planConflictFixes, planCycleBreaks, type CycleBreak } from '../model/autofix';
-import { computeCapacity, type CapacityResult } from '../model/capacity';
+import {
+  computeCapacity,
+  computeDailyLoad,
+  type CapacityResult,
+  type DailyLoad
+} from '../model/capacity';
 import { planLevellingRun } from '../model/levelling';
 import { withProgress } from '../model/progress';
 import {
@@ -59,7 +64,8 @@ import {
   type BaselineFields,
   type Variance
 } from '../model/baseline';
-import type { CapacityRowData } from '../render/canvas';
+import { showDailyTime } from '../render/daily-time';
+import { DailyFooter } from './daily-footer';
 import type { FullScheduleResult } from '../model/schedule';
 import { wouldCreateCycle } from '../model/graph';
 import type { GanttWriter } from '../bridge/writer';
@@ -148,7 +154,10 @@ export class GanttController {
   private schedule: FullScheduleResult | null = null;
   private criticalEdgeSet: ReadonlySet<Edge> = new Set();
   private violationCounts: ReadonlyMap<TaskPath, number> = new Map();
-  private loads: Map<string, CapacityRowData> = new Map();
+  private loads: Map<string, DailyLoad> = new Map();
+  private includedTasks: GanttTask[] = [];
+  private dailyLoad: DailyLoad | null = null;
+  private footer: DailyFooter;
   private capacity: CapacityResult | null = null;
   private baselines: Map<TaskPath, Baseline> = new Map();
   private variances: Map<TaskPath, Variance> = new Map();
@@ -219,6 +228,7 @@ export class GanttController {
     );
 
     this.timelineEl = this.rootEl.createDiv({ cls: 'tng-timeline' });
+    this.footer = new DailyFooter(this.rootEl);
     this.canvas = this.timelineEl.createEl('canvas', { cls: 'tng-canvas' });
     this.resizeObserver = new ResizeObserver(() => this.requestRender());
     this.resizeObserver.observe(this.timelineEl);
@@ -378,6 +388,7 @@ export class GanttController {
     const ratio = distance / this.pinchStartDistance;
     const pxPerDay = Math.min(120, Math.max(0.5, this.pinchStartPxPerDay * ratio));
     this.scale = { ...this.scale, pxPerDay };
+    this.updateDailyTime();
     this.updateSpacer();
     this.requestRender();
   };
@@ -436,6 +447,7 @@ export class GanttController {
    */
   exportSnapshot(): {
     rows: readonly Row[];
+    dailyLoad: DailyLoad | null;
     bars: ReadonlyMap<TaskPath, Bar>;
     edges: readonly Edge[];
     scale: Timescale;
@@ -449,6 +461,7 @@ export class GanttController {
     const span = boundsOf(this.bars.values(), 2);
     return {
       rows: this.rows,
+      dailyLoad: this.dailyLoad,
       bars: this.bars,
       edges: this.edges,
       scale: this.scale,
@@ -619,6 +632,9 @@ export class GanttController {
       compare
     );
     this.rows = result.rows;
+    this.includedTasks = result.includedTasks;
+    this.dailyLoad = null;
+    this.updateDailyTime();
     this.rebuildLoads();
     this.grid.setRows(this.rows);
     this.updateAccessibleRows();
@@ -848,23 +864,23 @@ export class GanttController {
       if (row.kind !== 'capacity' || !row.members) continue;
       const groupKey = row.id.slice('capacity:'.length);
       const override = settings.capacityOverrides[groupKey];
-      const result = computeCapacity(row.members, this.bars, {
-        ...shared,
-        // The group itself is the lane here, so every member counts toward one total.
-        resourceField: '\u0000none',
-        capacityOverrides: override === undefined ? {} : { '': override }
-      });
-      const lane = result.resources.values().next().value;
-      if (!lane) continue;
-
-      const days = new Map<number, number>();
-      for (const [dayMs, load] of lane.days) days.set(dayMs, load.minutes);
-      this.loads.set(row.id, {
-        days,
-        capacity: override ?? settings.defaultCapacityMinutesPerDay,
-        peakMinutes: lane.peakMinutes
-      });
+      this.loads.set(row.id, computeDailyLoad(
+        row.members, this.bars, shared.calendar, override ?? shared.defaultCapacityMinutes
+      ));
     }
+  }
+
+  /** Independent of the optional per-group histograms. Never scan tasks on scroll. */
+  private updateDailyTime(): void {
+    const show = showDailyTime(this.scale) && this.includedTasks.length > 0;
+    this.rootEl.toggleClass('tng-show-time', show);
+    if (!show) return;
+    const settings = this.host.settings;
+    this.dailyLoad ??= computeDailyLoad(
+      this.includedTasks, this.bars, this.geometry.calendar, settings.defaultCapacityMinutesPerDay
+    );
+    const end = this.metrics.headerHeight + this.rows.length * this.metrics.rowHeight;
+    this.rootEl.style.setProperty('--tng-tasks-end', `${end}px`);
   }
 
   /** Total float in working days, for the grid column. */
@@ -896,6 +912,7 @@ export class GanttController {
     const anchorMs = msOf(this.scale, this.scrollEl.scrollLeft);
     this.scale = createTimescale(this.scale.originMs, zoom);
     this.host.settings.zoom = zoom;
+    this.updateDailyTime();
     this.updateSpacer();
     this.scrollEl.scrollLeft = Math.max(0, xOf(this.scale, anchorMs));
     this.requestRender();
@@ -1443,6 +1460,9 @@ export class GanttController {
         : null
     });
 
+    if (this.dailyLoad && showDailyTime(this.scale)) {
+      this.footer.render(this.dailyLoad, this.scale, this.scrollEl.scrollLeft, width, this.timelineEl.offsetLeft);
+    }
     this.grid.render();
     this.updateAccessibleRows();
   }
