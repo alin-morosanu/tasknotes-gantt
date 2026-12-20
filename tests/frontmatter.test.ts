@@ -117,7 +117,7 @@ describe('editFrontmatter', () => {
 
   it('appends a key the note does not have, at the end of the block', () => {
     const { text } = editFrontmatter(NOTE, [{ key: 'completedDate', value: '2026-05-01' }]);
-    expect(Object.keys(fm(text)).at(-1)).toBe('completedDate');
+    expect(Object.keys(fm(text)).pop()).toBe('completedDate');
     expect(splitNote(text).body).toBe(splitNote(NOTE).body);
   });
 
