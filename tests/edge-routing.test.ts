@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Bar, Edge, RelType } from '../src/types';
+import { DAY_MS } from '../src/model/dates';
+import { createTimescale } from '../src/render/timescale';
+import type { Row } from '../src/render/layout';
+import { connectionText, taskLabels } from '../src/ui/dependencies';
+import { makeTask } from './fixtures/build';
 import {
   anchorsFor,
   DEFAULT_METRICS,
+  edgesAtPoint,
   offscreenSide,
+  routeBetweenRows,
   routeEdge,
   type Anchor
 } from '../src/render/canvas';
@@ -19,6 +26,50 @@ const rect = (x: number, width: number, y: number) => ({ x, width, y, height: me
 function edge(reltype: RelType): Edge {
   return { from: 'a', uid: 'a', to: 'b', reltype, gapMinutes: 0 };
 }
+
+describe('identifying dependencies', () => {
+  it('reports every shared segment once and ignores empty space', () => {
+    const a = edge('FINISHTOSTART');
+    const b = { ...a, to: 'c' };
+    const shared = [{ x: 10, y: 20 }, { x: 50, y: 20 }];
+    const routes = [
+      { edge: a, points: [...shared, { x: 50, y: 40 }] },
+      { edge: b, points: [...shared, { x: 50, y: 10 }] }
+    ];
+    expect(edgesAtPoint(routes, 30, 21)).toEqual([a, b]);
+    expect(edgesAtPoint(routes, 50, 20)).toEqual([a, b]);
+    expect(edgesAtPoint(routes, 52, 36)).toEqual([a]);
+    expect(edgesAtPoint(routes, 30, 34)).toEqual([]);
+  });
+
+  it('names both ends in dependency order and disambiguates identical titles', () => {
+    const labels = taskLabels([makeTask({ path: 'a', title: 'Design' }),
+      makeTask({ path: 'b', title: 'Review' }), makeTask({ path: 'c', title: 'Review' })]);
+    expect(connectionText(edge('FINISHTOSTART'), labels)).toBe('Design → Review (b)');
+    expect(connectionText({ ...edge('STARTTOSTART'), from: 'c' }, labels)).toBe('Review (c) → Review (b)');
+  });
+
+  it.each([[0, 2], [2, 0]])('skips the middle bar from row %i to %i', (source, target) => {
+    const scale = createTimescale(0, 'day', 10);
+    const block = { ...bar(), displayStartMs: 9 * DAY_MS, displayEndMs: 17 * DAY_MS };
+    const rows: Row[] = [{ kind: 'task', id: 'a', label: 'A', depth: 0 },
+      { kind: 'task', id: 'block', label: 'Block', depth: 0, bar: block },
+      { kind: 'task', id: 'b', label: 'B', depth: 0 }];
+    const y = (i: number) => (i + 0.5) * metrics.rowHeight;
+    const route = routeBetweenRows(
+      { x: 100, y: y(source), dir: 1 }, { x: 100, y: y(target), dir: 1 },
+      source, target, rows, scale, metrics
+    );
+    expect(isOrthogonal(route)).toBe(true);
+    for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1]!;
+      const b = route[i]!;
+      const crosses = Math.max(a.x, b.x) >= 90 && Math.min(a.x, b.x) <= 170 &&
+        Math.max(a.y, b.y) >= y(1) - 8 && Math.min(a.y, b.y) <= y(1) + 8;
+      expect(crosses).toBe(false);
+    }
+  });
+});
 
 /** Every segment of a route must be either horizontal or vertical. */
 function isOrthogonal(points: readonly { x: number; y: number }[]): boolean {

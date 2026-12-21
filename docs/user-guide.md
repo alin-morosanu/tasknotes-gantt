@@ -77,6 +77,8 @@ the note.
 ### The rest of the chart
 
 - A **red vertical line** marks today.
+- **Month dividers** run from the ruler through the chart. A heavier line marks
+  the start of each year. Both appear at every zoom level and in SVG and PNG exports.
 - **Weekends** are shaded, at day and week zoom.
 - At **Day** zoom the weekday sits above the date. **Planned time** below the
   chart adds up the estimates for unfinished tasks. For example, `2h25` means
@@ -143,6 +145,33 @@ Filters, hidden groups and collapse state all persist across reloads.
 | Click an edge arrow | Scroll to a task that is off screen |
 
 Drags snap to whole days.
+
+### Moving several tasks together
+
+1. Click **Select** beside the Task heading or press **S** with the chart focused.
+2. Click rows or bars to add or remove individual tasks. To select a group, drag
+   from empty space on the timeline. Every bar the box touches is selected.
+   Hold Shift, Ctrl or Cmd while drawing another box to add to the selection.
+3. Drag any selected bar to move the group, or press ← or → to move it one day
+   at a time. The tasks keep their spacing. **Undo last change** reverses the
+   whole move, including any changes made by automatic cascading.
+4. Press **Esc** or click the selection count to leave Select mode. During a
+   drag, Esc cancels just that drag. Leave Select mode to resize or link tasks.
+
+A task shown under several groups moves only once. Filtering or collapsing a
+group removes a task from the selection if none of its rows remain in the chart.
+
+### Task menu and dependencies
+
+Right-click a task row or bar, or press **Shift + F10** on the focused task.
+You can open the note, find its bar on the timeline, show its dependencies,
+change the selection or move the task a day earlier or later. When you open
+the menu on a selected task, the move applies to the whole selection.
+
+Hover over a line to highlight the connected rows and read the task names in
+**predecessor → successor** order. The card also shows the relationship and
+any time gap. Outside Select mode, click the line to inspect all connections
+that share it and open either task note.
 
 **Dependencies.** The relation type comes from which ends you drag between: right to
 left is finish-to-start, left to left is start-to-start, and so on — all four ICS types
@@ -379,9 +408,15 @@ The chart is fully operable without a pointer. Click it, or tab to it, then:
 | --- | --- |
 | ↑ / ↓ | Move between tasks |
 | Home / End | First / last task |
-| ← / → | Pan the timeline |
-| Shift + ← / → | Move the focused task by a day |
-| Alt + ← / → | Change the focused task's due date by a day |
+| S | Toggle Select mode |
+| Space | In Select mode, add or remove the focused task |
+| Shift + ↑ / ↓ | In Select mode, extend the selection by one task |
+| Ctrl/Cmd + A | In Select mode, select all tasks in expanded groups, including those off screen |
+| ← / → | Move selected tasks by a day in Select mode, otherwise pan the timeline |
+| Shift + ← / → | Outside Select mode, move the focused task by a day |
+| Alt + ← / → | Outside Select mode, change the focused task's due date by a day |
+| Esc | Cancel a drag or exit Select mode |
+| Shift + F10 or Menu key | Open the focused task's menu |
 | Enter | Open the task note, or collapse a group |
 
 On a touch screen, pinch to zoom the timescale.

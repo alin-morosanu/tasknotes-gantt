@@ -9,6 +9,20 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Added
+
+- Turn on **Select** to pick tasks individually or draw a box around bars.
+  Drag a selected bar or press ← / → to move the group. One Undo restores the move.
+- Hover over a dependency line to see which tasks it connects and in which
+  direction. Click to inspect all connections that share the line.
+- Right-click a task row or bar to open its note, find it on the timeline,
+  inspect dependencies, change the selection or move tasks by a day.
+
+### Changed
+
+- Dependency lines now go around intervening bars. Monthly dividers are easier
+  to see, with a heavier line at the start of each year, including in chart exports.
+
 ## [0.1.2] - 2026-12-21
 
 ### Added

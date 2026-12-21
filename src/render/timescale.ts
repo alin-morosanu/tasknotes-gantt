@@ -106,6 +106,20 @@ function startOfQuarter(ms: number): number {
  */
 const MAX_TICKS = 2000;
 
+/** A week may straddle two months. Use the real boundary at every zoom level. */
+export function calendarDividers(scale: Timescale, fromX: number, toX: number) {
+  const result: { x: number; year: boolean; width: number; opacity: number }[] = [];
+  const end = msOf(scale, toX);
+  const cursor = new Date(startOfMonth(msOf(scale, fromX)));
+  for (let i = 0; i < MAX_TICKS && cursor.getTime() <= end; i++) {
+    const x = xOf(scale, cursor.getTime());
+    const year = cursor.getMonth() === 0;
+    if (x >= fromX) result.push({ x, year, width: year ? 2.5 : 1.5, opacity: year ? 0.72 : 0.42 });
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return result;
+}
+
 /**
  * Ticks for the lower ruler row: the unit the user actually reads at this zoom.
  * Only ticks intersecting [fromX, toX] are produced.

@@ -72,6 +72,8 @@ src/
 
   ui/                   The effectful shell.
     controller.ts       State, orchestration, interaction. The largest file.
+    selection.ts        Box geometry and unique task paths for selection.
+    dependencies.ts     Connector labels, hover card and dependency dialog.
     view-standalone.ts  ItemView.
     view-bases.ts       BasesView.
     grid.ts             The task list beside the chart.
@@ -216,7 +218,19 @@ ordinary slack as an error.
 `normalizeCalendar` repairs a calendar with no working days or an inverted day window,
 and every walker is bounded. A user can switch every weekday off; the UI must not hang.
 
-### Dependency arrows are orthogonal, and route near the target
+### Group moves operate on unique task paths
+
+Each chart keeps its own selection. Rebuilding the rows drops paths that no longer
+have a selectable row. Scrolling only changes the painted slice and keeps the
+selection intact. Two rows for the same note share a single selection entry.
+
+`planSelection` applies the same day offset to each selected task. With automatic
+cascading enabled, `planCascade` seeds all explicit moves before visiting successors
+in topological order. This keeps selected tasks together and gives each unselected
+successor the largest required shift across its moved predecessors. The writer
+receives a single batch for confirmation and undo.
+
+### Dependency arrows follow the same paths for drawing and inspection
 
 Right angles only. The vertical run sits just **before** the target, so the long
 horizontal travels along the source's row — empty to the right of its own bar — rather
@@ -226,7 +240,10 @@ arrowhead.
 Back-to-back bars get a midpoint step rather than the backward detour: a full stub each
 side needs 22px, and a task starting the day after its predecessor has about two.
 
-The test that pins this asserts every segment of every route is horizontal or vertical.
+When a vertical run meets an intervening bar, `routeBetweenRows` turns in the
+gutter above or below the bar. Canvas and SVG use the same routing function.
+The controller keeps the last frame's paths for hit testing. A point on a shared
+segment can match several edges, so the inspector identifies every matching pair.
 
 ### One reader for the resource property
 

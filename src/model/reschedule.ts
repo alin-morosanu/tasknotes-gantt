@@ -1,7 +1,7 @@
 import type { Bar, GanttTask, RelType, TaskPath } from '../types';
 import { addDays, DAY_MS, formatTaskDate, parseTaskDate, startOfDay } from './dates';
 import { forwardBound } from './constraints';
-import type { Adjacency } from './graph';
+import { topologicalOrder, type Adjacency } from './graph';
 import type { WorkingCalendar } from './calendar';
 
 /**
@@ -146,6 +146,25 @@ export function invert(patches: readonly ReversiblePatch[]): TaskDatePatch[] {
   return patches.map((p) => p.inverse);
 }
 
+/** Move every selected path once, even when it appears in several groups. */
+export function planSelection(
+  paths: ReadonlySet<TaskPath>,
+  tasks: ReadonlyMap<TaskPath, GanttTask>,
+  bars: ReadonlyMap<TaskPath, Bar>,
+  mode: DragMode,
+  days: number
+): ReversiblePatch[] {
+  const patches: ReversiblePatch[] = [];
+  for (const path of paths) {
+    const task = tasks.get(path);
+    const bar = bars.get(path);
+    if (!task || !bar) continue;
+    const planned = planDrag(task, bar, mode, days);
+    if (planned) patches.push(planned);
+  }
+  return patches;
+}
+
 /**
  * Plan a drag that also pushes everything downstream.
  *
@@ -158,7 +177,7 @@ export function invert(patches: readonly ReversiblePatch[]): TaskDatePatch[] {
  * gap between two tasks is usually deliberate.
  */
 export function planCascade(
-  primary: ReversiblePatch,
+  primary: ReversiblePatch | readonly ReversiblePatch[],
   context: {
     tasks: ReadonlyMap<TaskPath, GanttTask>;
     bars: ReadonlyMap<TaskPath, Bar>;
@@ -169,59 +188,45 @@ export function planCascade(
   }
 ): ReversiblePatch[] {
   const { tasks, bars, adjacency, calendar: cal, excluded } = context;
-  const patches: ReversiblePatch[] = [primary];
+  const patches = 'patch' in primary ? [primary] : [...primary];
 
   // Working copy of each task's span, updated as the cascade propagates so that a
   // task with two shifted predecessors is pushed by the larger of the two.
   const spans = new Map<TaskPath, { startMs: number; endMs: number }>();
   for (const [path, bar] of bars) spans.set(path, { startMs: bar.startMs, endMs: bar.endMs });
 
-  const primarySpan = shiftedSpan(primary, tasks.get(primary.patch.path), bars.get(primary.patch.path));
-  if (primarySpan) spans.set(primary.patch.path, primarySpan);
+  // Seed all explicit moves before visiting dependents. Never push a selected
+  // successor again, even when two selected tasks are indirectly connected.
+  const moved = new Set<TaskPath>();
+  for (const change of patches) {
+    const path = change.patch.path;
+    const next = shiftedSpan(change, tasks.get(path), bars.get(path));
+    if (next) spans.set(path, next);
+    moved.add(path);
+  }
 
-  const queue: TaskPath[] = [primary.patch.path];
-  // Bounded so a pathological graph cannot spin: the cycle pass already removed real
-  // loops, but a very wide fan-out should still terminate.
-  let guard = 0;
-
-  while (queue.length > 0 && guard < 10_000) {
-    guard += 1;
-    const path = queue.shift();
-    if (path === undefined) continue;
-    const predSpan = spans.get(path);
-    if (!predSpan) continue;
-
-    for (const edge of adjacency.successors.get(path) ?? []) {
-      if (excluded.has(edge.to)) continue;
-      const succTask = tasks.get(edge.to);
-      const succSpan = spans.get(edge.to);
-      if (!succTask || !succSpan) continue;
-
-      const bound = forwardBound(edge, predSpan.startMs, predSpan.endMs, cal);
-      const actual = bound.field === 'start' ? succSpan.startMs : succSpan.endMs;
-      if (actual >= bound.ms) continue;
-
-      // Shift by whole days: the successor's dates are all-day, so a partial-day
-      // correction has nothing to write.
-      const deltaDays = Math.ceil((bound.ms - actual) / DAY_MS);
-      if (deltaDays <= 0) continue;
-
-      const succBar = bars.get(edge.to);
-      if (!succBar) continue;
-      const planned = planDrag(succTask, succBar, 'move', deltaDays);
-      if (!planned) continue;
-
-      const next = shiftedSpan(planned, succTask, succBar);
-      if (next) spans.set(edge.to, next);
-
-      // A task reached twice is re-queued so the larger push wins, but its patch is
-      // replaced rather than duplicated.
-      const existing = patches.findIndex((p) => p.patch.path === edge.to);
-      if (existing >= 0) patches[existing] = planned;
-      else patches.push(planned);
-
-      queue.push(edge.to);
+  const { order } = topologicalOrder([...tasks.keys()], adjacency, new Set(excluded));
+  for (const path of order) {
+    if (moved.has(path)) continue;
+    const task = tasks.get(path);
+    const bar = bars.get(path);
+    if (!task || !bar) continue;
+    let days = 0;
+    for (const edge of adjacency.predecessors.get(path) ?? []) {
+      if (!moved.has(edge.from)) continue;
+      const pred = spans.get(edge.from);
+      if (!pred) continue;
+      const bound = forwardBound(edge, pred.startMs, pred.endMs, cal);
+      const actual = bound.field === 'start' ? bar.startMs : bar.endMs;
+      days = Math.max(days, Math.ceil((bound.ms - actual) / DAY_MS));
     }
+    if (!days) continue;
+    const planned = planDrag(task, bar, 'move', days);
+    if (!planned) continue;
+    const next = shiftedSpan(planned, task, bar);
+    if (next) spans.set(path, next);
+    patches.push(planned);
+    moved.add(path);
   }
 
   return patches;

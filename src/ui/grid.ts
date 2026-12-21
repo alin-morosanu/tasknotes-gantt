@@ -21,7 +21,9 @@ export interface GridHost {
   onToggleGroup: (id: string) => void;
   /** Switch a whole group's tasks in or out of the chart. */
   onToggleGroupVisible: (id: string) => void;
-  onSelect: (id: string) => void;
+  onSelect: (index: number) => void;
+  onToggleSelection?: () => void;
+  onContextMenu: (index: number, event: MouseEvent) => void;
   onOpen: (id: string) => void;
   /** Forward a wheel gesture over the grid to the chart's scroller. */
   onWheel: (event: WheelEvent) => void;
@@ -57,7 +59,11 @@ export class TaskGrid {
 
   private rows: readonly Row[] = [];
   private scrollTop = 0;
-  private selectedId: string | null = null;
+  private selectedIds: ReadonlySet<string> = new Set();
+  private selectionMode = false;
+  private focusedIndex = -1;
+  private selectionButton?: HTMLButtonElement;
+  private connected: ReadonlySet<string> = new Set();
   private hoveredId: string | null = null;
   private width: number;
 
@@ -90,7 +96,16 @@ export class TaskGrid {
 
   private renderHeader(): void {
     this.headerEl.empty();
-    this.headerEl.createDiv({ cls: 'tng-grid-cell tng-grid-name', text: 'Task' });
+    const name = this.headerEl.createDiv({ cls: 'tng-grid-cell tng-grid-name' });
+    if (this.host.onToggleSelection) {
+      const button = name.createEl('button', { cls: 'tng-select-mode' });
+      setIcon(button.createSpan(), 'box-select');
+      button.createSpan({ cls: 'tng-select-label' });
+      button.addEventListener('click', this.host.onToggleSelection);
+      this.selectionButton = button;
+      this.updateSelectionButton();
+    }
+    name.createSpan({ cls: 'tng-grid-label', text: 'Task' });
     this.headerEl.createDiv({ cls: 'tng-grid-cell tng-grid-date', text: 'Start' });
     this.headerEl.createDiv({ cls: 'tng-grid-cell tng-grid-date', text: 'End' });
     if (this.host.showFloat()) {
@@ -125,10 +140,28 @@ export class TaskGrid {
     this.render();
   }
 
-  setSelected(id: string | null): void {
-    if (id === this.selectedId) return;
-    this.selectedId = id;
-    this.render();
+  private updateSelectionButton(): void {
+    const button = this.selectionButton;
+    if (!button) return;
+    button.setAttribute('aria-pressed', String(this.selectionMode));
+    button.setAttribute('aria-label', 'Select tasks');
+    button.title = this.selectionMode
+      ? 'Click tasks or draw a box. Drag a selected bar or use ← and → to move. Esc to exit.'
+      : 'Select tasks to move together (S)';
+    button.querySelector('.tng-select-label')?.setText(
+      this.selectionMode ? `${this.selectedIds.size} selected` : 'Select'
+    );
+  }
+
+  setSelection(ids: ReadonlySet<string>, active: boolean, focus: number): void {
+    this.selectedIds = ids;
+    this.selectionMode = active;
+    this.focusedIndex = focus;
+    this.updateSelectionButton();
+  }
+
+  setConnected(paths: ReadonlySet<string>): void {
+    this.connected = paths;
   }
 
   setHovered(id: string | null): void {
@@ -180,17 +213,19 @@ export class TaskGrid {
     for (let i = slice.start; i < slice.end; i += 1) {
       const row = this.rows[i];
       if (!row) continue;
-      this.renderRow(row, rowHeight);
+      this.renderRow(row, rowHeight, i);
     }
   }
 
-  private renderRow(row: Row, rowHeight: number): void {
+  private renderRow(row: Row, rowHeight: number, index: number): void {
     const el = this.rowsEl.createDiv({ cls: 'tng-grid-row' });
     el.style.height = `${rowHeight}px`;
     el.dataset['id'] = row.id;
     el.toggleClass('is-group', row.kind === 'group');
     el.toggleClass('is-hidden-group', row.kind === 'group' && row.visible === false);
-    el.toggleClass('is-selected', row.id === this.selectedId);
+    el.toggleClass('is-selected', this.selectedIds.has(row.id));
+    el.toggleClass('is-connected', this.connected.has(row.id));
+    el.toggleClass('is-focused', this.selectionMode && index === this.focusedIndex);
     el.toggleClass('is-hovered', row.id === this.hoveredId);
 
     const name = el.createDiv({ cls: 'tng-grid-cell tng-grid-name' });
@@ -238,6 +273,10 @@ export class TaskGrid {
         this.host.onToggleGroup(row.id);
       });
     } else {
+      if (this.selectionMode && row.bar) {
+        setIcon(name.createSpan({ cls: 'tng-selection-check' }),
+          this.selectedIds.has(row.id) ? 'square-check' : 'square');
+      }
       const dot = name.createSpan({ cls: 'tng-status-dot' });
       dot.style.backgroundColor = this.statusColor(row.task?.status ?? '');
       if (row.task?.completed) dot.addClass('is-complete');
@@ -320,12 +359,15 @@ export class TaskGrid {
       }
     }
 
+    if (row.kind === 'task') {
+      el.addEventListener('contextmenu', (event) => this.host.onContextMenu(index, event));
+    }
     el.addEventListener('click', () => {
       if (row.kind === 'group') this.host.onToggleGroup(row.id);
-      else this.host.onSelect(row.id);
+      else this.host.onSelect(index);
     });
     el.addEventListener('dblclick', () => {
-      if (row.kind === 'task') this.host.onOpen(row.id);
+      if (row.kind === 'task' && !this.selectionMode) this.host.onOpen(row.id);
     });
   }
 
