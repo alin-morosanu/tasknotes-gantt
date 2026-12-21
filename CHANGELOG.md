@@ -9,15 +9,27 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-21
+
 ### Added
 
 - Day view now shows weekdays above the dates and planned time below the tasks.
   Days over the daily limit are highlighted. SVG and PNG exports include both rows.
+- **Undo last change** covers date, baseline and dependency edits in the order you
+  made them, most recent first. If part of an undo fails, retrying skips the tasks
+  already restored.
+- You can search for Gantt settings in Obsidian 1.13 and later.
 
 ### Fixed
 
 - Project and group bars now line up with the first and last tasks, including tasks
   with exact times. All-day tasks no longer add an extra day to the group.
+- Exports and data reports keep existing files and add a number to the new filename.
+- Baselines reject reserved property names and skip notes whose values changed
+  after the preview. Safe mode and read-only mode also block baseline changes.
+- Disabling TaskNotes stops edits in open charts. Reloading the Gantt during startup
+  no longer leaves a second connection behind.
+- Chart rendering and input now use the chart's own window in pop-outs.
 
 ## [0.1.1] - 2026-11-02
 
@@ -77,6 +89,7 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.1...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.2...HEAD
+[0.1.2]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.1...0.1.2
 [0.1.1]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/alin-morosanu/tasknotes-gantt/releases/tag/0.1.0

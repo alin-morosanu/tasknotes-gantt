@@ -31,8 +31,8 @@ the plan those fields already describe — and lets you change it by dragging.
 - **AI-operable.** A headless CLI and an MCP server over the same scheduling engine, so
   an agent can read the plan, propose changes, check what they would break, and write
   them — with a dry run by default and an undo for every write.
-- **Safe by default.** Safe mode, confirmation for bulk changes, and undo on every
-  write path.
+- **Editing controls.** Turn on safe mode for a read-only chart, confirm bulk changes,
+  and undo date, dependency and baseline edits within the current session.
 
 Full keyboard control, pinch to zoom on touch, and a print stylesheet.
 
@@ -154,10 +154,14 @@ See [the integration doc](docs/tasknotes-integration.md#data-shapes-that-vary).
 ## Development
 
 ```sh
-npm install
-npm run dev      # watch build
-npm test         # unit tests
-npm run build    # typecheck + production bundle
+npm ci
+npm ci --prefix tools/obsidian-lint --ignore-scripts
+npm run dev           # watch build
+npm test              # unit tests
+npm run lint
+npm run lint:obsidian # Obsidian review rules
+npm run build         # typecheck + production bundle
+npm run check:plugin  # minimum API, metadata and bundle startup
 ```
 
 Point `OBSIDIAN_VAULT` at a vault and every build deploys into it:

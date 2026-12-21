@@ -17,11 +17,14 @@ Use Node 24 to match CI. The development tools also support Node 22 from
 22.13.0 onward and Node 26 or later.
 
 ```sh
-npm install
+npm ci
+npm ci --prefix tools/obsidian-lint --ignore-scripts
 npm run dev      # esbuild in watch mode
 npm test         # vitest
 npm run lint     # eslint
-npm run build    # tsc --noEmit, then a production bundle
+npm run lint:obsidian  # recommended Obsidian checks, including warnings
+npm run build    # typecheck and build all three bundles
+npm run check:plugin   # check the minimum API and load the built plugin
 ```
 
 `npm run build` typechecks before bundling, so a type error fails the build rather than
@@ -58,7 +61,7 @@ Bases must stay enabled in `core-plugins.json` for the Bases view to register.
 
 ## Testing
 
-362 unit tests, all over pure modules. `vitest.config.ts` aliases the `obsidian` module
+`vitest.config.ts` aliases the `obsidian` module
 to `tests/stubs/obsidian.ts`, which is a minimal stand-in — Obsidian's real module only
 exists inside the app.
 
@@ -85,22 +88,20 @@ Similar load-bearing tests:
 - A cycle is detected and excluded rather than looped on.
 - The writer refuses every path in safe mode and records no undo entry.
 - An undone drag that invented dates clears them rather than leaving the guess.
-
-The DOM and canvas layers are not unit tested. They are checked by a smoke test that
-loads the bundle against a stubbed Obsidian, and by using the plugin.
+- A partially failed undo retries only the tasks it could not restore.
+- Disabling TaskNotes blocks further edits from an open view.
 
 ### Smoke testing the bundle
 
-Loading `main.js` against a stubbed `obsidian` module catches wiring mistakes before
-Obsidian is opened. It has caught real bugs — a fire-and-forget connect that left the
-catalog stale, and every command and view registration.
+Run `npm run check:plugin` after `npm run build`. The command typechecks the plugin
+against the Obsidian API version declared in `manifest.json`. It also checks the
+version files and build outputs, then loads `main.js` with a stubbed Obsidian API and
+no Node globals. Startup must register the views and commands, read a sample task and
+refuse baseline writes without TaskNotes.
 
-```js
-const mod = require('./main.js');
-const Plugin = mod.default ?? mod;
-const plugin = new Plugin(fakeApp, {});
-await plugin.onload();
-```
+Check rendering and interaction separately in a scratch vault. Try the standalone,
+embedded and Bases views, both themes, pop-out windows, touch gestures and edits with
+TaskNotes enabled and disabled.
 
 ## Probing against a real vault
 
@@ -297,15 +298,15 @@ collapse both sidebars, and clip `Page.captureScreenshot` to
 - **ESM everywhere** — `"type": "module"`, `.mjs` config files.
 - **Strict TypeScript**, including `noUncheckedIndexedAccess`. This is why indexed
   access is full of `?.` and `!`.
-- **esbuild** to a CJS bundle at `main.js`, with `obsidian`, `electron` and Node
-  builtins external; plus two ESM Node bundles, `bin/tng.mjs` and `bin/tng-mcp.mjs`.
-- **Two tsconfigs.** The root one uses `moduleResolution: "node"`, which predates
-  package `exports` maps — so an import of `@modelcontextprotocol/server/stdio`
-  resolves to nothing and is silently typed `any`. `tsconfig.mcp.json` re-checks
-  `mcp/` under `moduleResolution: "bundler"`, and `npm run build` runs both. Without
-  it the MCP server would type-check clean while calling methods that do not exist.
-  Confirm a type check is real by breaking it on purpose before trusting a clean run.
-- **ESLint flat config**, three rules, no formatter.
+- **esbuild** builds the mobile-compatible plugin as CommonJS in `main.js`.
+  Obsidian supplies the `obsidian` module. The build rejects imports of Node built-ins
+  or Electron in the plugin. The CLI and MCP server use separate Node bundles.
+- **TypeScript** checks the project, the MCP server with bundler resolution, and
+  the plugin against the minimum API via `tsconfig.minimum.json`.
+- **ESLint** uses the root configuration for the project. The Obsidian rules use
+  their own lockfile under `tools/obsidian-lint` so their ESLint peer dependencies
+  can be updated independently. Keep the Obsidian package there pinned to
+  `minAppVersion` when raising the minimum.
 - **One `styles.css`** at the repo root, prefix `tng-`, **Obsidian CSS variables only**.
   No hardcoded colours, so themes work without special cases.
 - **Comments explain why, not what.** A comment that restates the code is noise; one
@@ -399,12 +400,12 @@ patch. Do not move or reuse the tag — anyone who saw it has the old one.
 
 ## CI and the supply chain
 
-CI runs `npm audit`, lint, the tests and the build on every push and pull request, and
-checks all three bundles were produced. Actions are pinned to full commit SHAs rather
-than tags, since a tag can be moved to point at different code; workflows have
-read-only permissions except the step that publishes a release; the checkout token is
-not left in `.git/config`. Dependabot (`.github/dependabot.yml`) proposes updates to
-the pins and to npm dependencies weekly.
+On every push and pull request, CI audits both npm dependency trees, runs both lint
+checks and the tests, builds all three bundles and runs `check:plugin`. Actions are
+pinned to full commit SHAs. Only the release job gets write access, and checkout
+leaves no token in `.git/config`. Dependabot checks weekly for action and npm updates.
+It groups minor and patch updates to the root development dependencies and proposes
+major updates separately.
 
 The Node range in `package.json` reflects the versions supported by both ESLint
 and Vitest. See [Setup](#setup) for the supported versions.

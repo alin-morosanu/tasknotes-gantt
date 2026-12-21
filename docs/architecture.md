@@ -1,7 +1,6 @@
 # Architecture
 
-About 10,000 lines of TypeScript across 41 source files, with 362 unit tests. This
-document covers the shape of the code and the decisions that are not obvious from
+This document covers the shape of the code and the decisions that are not obvious from
 reading it.
 
 - [The core principle](#the-core-principle)
@@ -40,7 +39,8 @@ src/
     tasknotes.ts        Discovery, capability negotiation, graceful degradation.
     catalog.ts          Statuses, priorities, field mapping, task identification.
     events.ts           Change subscription with echo suppression.
-    writer.ts           EVERY date mutation. Safe mode, confirm, undo.
+    writer.ts           TaskNotes date and dependency edits.
+    history.ts          Shared session history for task and baseline edits.
     frontmatter.ts      Fields this plugin owns, written directly.
 
   data/
@@ -174,9 +174,9 @@ A write emits `task.updated`, which triggers a re-render, which can yank the bar
 from under a drag in progress. `GanttWriter` tags every mutation with a correlation id
 and `TaskNotesEvents` drops matching events.
 
-It **also** tracks touched paths on a 2.5 second window, because TaskNotes is not
-guaranteed to return our `context` in the payload. That belt-and-braces is deliberate:
-the assumption could not be verified from the bundle.
+When TaskNotes omits the correlation ID, a 2.5-second window on recently edited
+paths catches the same event. The writer checks timestamps on lookup and prunes
+expired entries on subsequent writes, so it needs no background timers.
 
 ### The critical path is per component
 

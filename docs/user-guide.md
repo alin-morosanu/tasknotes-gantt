@@ -152,12 +152,14 @@ refused before anything is written.
 
 Editing writes to your real notes, so there are three gates:
 
-- **Safe mode** makes the whole chart read-only. Toggle it from the command palette or
-  settings. A banner tells you when it is on.
+- **Safe mode** is off by default. Turn it on from the command palette or settings
+  to block task edits, including baseline changes and undo. A banner shows when it is on.
 - **Confirmation** for any change touching more than the threshold number of tasks
   (default 10). The dialog lists every edit, not just a count.
-- **Undo last change** reverts the previous change exactly, including a cascade. Undoing
-  a drag that invented dates removes them again rather than leaving the guess behind.
+- **Undo last change** works backwards through the last 50 date, baseline and
+  dependency edits in this plugin session. A cascade counts as one change. Only
+  successful edits enter the history. If an undo partly fails, fix the problem and
+  run Undo again to retry the remaining tasks. Reloading the plugin clears the history.
 
 All date changes go through TaskNotes' own API, so it keeps `dateModified`, its caches
 and its other views correct.
@@ -334,6 +336,11 @@ They live in your task frontmatter under `ganttBaselineStart` and `ganttBaseline
 they are written directly rather than through its API — which is also why they survive
 if you uninstall this plugin.
 
+Choose two different properties dedicated to baselines. TaskNotes fields, including
+custom mappings, and reserved properties such as `tags` and `ganttMilestone` are
+protected. A note with incomplete or changed baseline values is skipped so you can
+inspect it before trying again.
+
 **Progress** shading comes from the first source that can answer:
 
 1. The status is flagged complete → 100%
@@ -357,6 +364,8 @@ is tried first in settings.
 | Mermaid | A fenced ` ```mermaid ` block — Obsidian renders it, so a project note gets a live timeline |
 
 Exports respect the current filter, so an export contains what you were looking at.
+If the filename already exists, the new file gets a suffix such as ` (2)`. This also
+applies to the data report at the vault root.
 
 The CSV marks which dates were inferred, so a spreadsheet built from it cannot mistake
 a guess for something you entered.
@@ -485,7 +494,8 @@ left or right edge of its row and click it.
 
 **The chart says read-only.** Either safe mode is on, or the plugin could not reach
 TaskNotes' API. The banner says which. Without the API the chart still renders from your
-vault, but nothing can be edited.
+vault, but nothing can be edited. If TaskNotes was disabled while the chart was open,
+enable TaskNotes and reload TaskNotes Gantt to reconnect.
 
 **My `blockedBy` entries changed format.** TaskNotes accepts two shapes — a bare
 `"[[link]]"` and a `{uid, reltype}` mapping — and its own serializer normalizes to the

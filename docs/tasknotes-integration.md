@@ -45,8 +45,8 @@ choke point keeps the failure modes in one testable place.
 
 | Mode | When | Behaviour |
 | --- | --- | --- |
-| `api` | Everything present and capable | Full read/write |
-| `fallback` | TaskNotes present but the API is missing, unhealthy, the wrong version, or lacking a capability | Read-only, with a banner naming the reason |
+| `api` | Connected to the supported API | Writable when all required write capabilities are present |
+| `fallback` | TaskNotes present but the API is missing, unhealthy, the wrong version | Read-only, with a banner naming the reason |
 | `unavailable` | TaskNotes not installed or disabled | Read-only from the vault |
 
 Fallback mode is genuinely useful rather than a blank chart: the catalog is read
@@ -90,11 +90,14 @@ first-class fields for this reason.
 | TaskNotes-owned | `scheduled`, `due`, `blockedBy` | `api.tasks.*` | Keeps `dateModified`, the field mapping, its caches and its events correct |
 | This plugin's own | `ganttBaselineStart`, `ganttBaselineEnd` | `app.fileManager.processFrontMatter` | Not in TaskNotes' mapping, so its API has no opinion about them |
 
-Baseline property names are configurable, and default to a `gantt` prefix so they are
-obviously not TaskNotes'.
+Baseline property names must differ from one another and from reserved names,
+including the current TaskNotes mappings and user fields. `BaselineWriter` rechecks
+the stored values inside `processFrontMatter` before changing either property.
 
-Every write goes through `GanttWriter` (dates) or `BaselineWriter` (baselines). Both
-enforce safe mode, the confirmation threshold and an undo journal.
+`GanttWriter` handles date and dependency changes. Both writers check safe mode and
+the live connection before editing. They share one in-memory `WriteHistory` that
+records only successful changes. A batch counts as one entry. A partial undo keeps
+only failed steps for the next attempt.
 
 ## Data shapes that vary
 

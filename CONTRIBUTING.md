@@ -7,12 +7,15 @@ the full setup; this page is what a pull request needs.
 
 ```sh
 npm ci
+npm ci --prefix tools/obsidian-lint --ignore-scripts
 npm run lint
+npm run lint:obsidian
 npm test
 npm run build
+npm run check:plugin
 ```
 
-CI runs the same four, plus `npm audit`, on every push and pull request.
+CI runs these checks and audits both dependency trees on every push and pull request.
 
 Try your change in a **scratch vault**, never one you care about — the plugin writes to
 task notes. `OBSIDIAN_VAULT=/path/to/scratch npm run dev` builds and deploys on every
