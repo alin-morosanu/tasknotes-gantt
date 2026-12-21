@@ -31,7 +31,7 @@ export class FilterBar {
   private searchEl: HTMLInputElement;
   private facetsEl: HTMLElement;
   private clearEl: HTMLElement;
-  private searchTimer: ReturnType<typeof setTimeout> | null = null;
+  private searchTimer: number | null = null;
 
   constructor(containerEl: HTMLElement, private host: FilterBarHost) {
     this.rootEl = containerEl.createDiv({ cls: 'tng-filterbar' });
@@ -44,8 +44,8 @@ export class FilterBar {
     });
     this.searchEl.addEventListener('input', () => {
       // Debounced: retyping a project name should not rebuild the chart per keystroke.
-      if (this.searchTimer !== null) clearTimeout(this.searchTimer);
-      this.searchTimer = setTimeout(() => {
+      if (this.searchTimer !== null) this.rootEl.win.clearTimeout(this.searchTimer);
+      this.searchTimer = this.rootEl.win.setTimeout(() => {
         this.searchTimer = null;
         this.host.onChange({ ...this.host.filter(), text: this.searchEl.value });
       }, 180);
@@ -141,7 +141,7 @@ export class FilterBar {
   }
 
   dispose(): void {
-    if (this.searchTimer !== null) clearTimeout(this.searchTimer);
+    if (this.searchTimer !== null) this.rootEl.win.clearTimeout(this.searchTimer);
     this.rootEl.remove();
   }
 }

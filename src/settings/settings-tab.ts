@@ -21,6 +21,13 @@ function timeToMinutes(value: string): number | null {
   return h * 60 + m;
 }
 
+// Structural types keep this file compatible with the pre-1.13 API declarations.
+interface SettingsGroup {
+  type: 'group';
+  heading?: string;
+  items: { name: string; desc: string; render: (setting: Setting) => void }[];
+}
+
 export class GanttSettingTab extends PluginSettingTab {
   constructor(
     app: App,
@@ -51,49 +58,60 @@ export class GanttSettingTab extends PluginSettingTab {
     await this.save();
   }
 
+  /** Obsidian 1.10–1.12 calls display directly. Share the same controls with search. */
   display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-    const s = this.plugin.settings;
+    this.containerEl.empty();
+    for (const group of this.getSettingDefinitions()) {
+      if (group.heading) new Setting(this.containerEl).setName(group.heading).setHeading();
+      for (const item of group.items) {
+        const setting = new Setting(this.containerEl).setName(item.name);
+        if (item.desc) setting.setDesc(item.desc);
+        item.render(setting);
+      }
+    }
+  }
 
-    new Setting(containerEl)
-      .setName('Safe mode')
-      .setDesc(
-        'Make the chart read-only. Dragging a bar will not change any note. Turn this on if you want to explore without risk.'
-      )
-      .addToggle((toggle) =>
+  getSettingDefinitions(): SettingsGroup[] {
+    const s = this.plugin.settings;
+    const groups: SettingsGroup[] = [];
+    let items: SettingsGroup['items'] = [];
+    groups.push({ type: 'group', items });
+    function section(heading: string) {
+      items = [];
+      groups.push({ type: 'group', heading, items });
+    }
+    function row(name: string, desc: string, render: (setting: Setting) => void) {
+      items.push({ name, desc, render });
+    }
+
+    row('Safe mode', 'Make the chart read-only. Dragging a bar will not change any note. Turn this on if you want to explore without risk.', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.safeMode).onChange(async (value) => {
           s.safeMode = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Confirm changes above')
-      .setDesc(
-        'Ask before applying a change that touches more than this many tasks. The dialog lists every edit.'
-      )
-      .addSlider((slider) =>
+    row('Confirm changes above', 'Ask before applying a change that touches more than this many tasks. The dialog lists every edit.', (setting) => {
+      setting.addSlider((slider) =>
         slider
           .setLimits(1, 50, 1)
           .setValue(s.confirmThreshold)
-          .setDynamicTooltip()
           .onChange(async (value) => {
             s.confirmThreshold = value;
             await this.save();
           })
       );
+    });
 
-    new Setting(containerEl).setName('Working calendar').setHeading();
+    section('Working calendar');
 
-    new Setting(containerEl)
-      .setName('Working days')
-      .setDesc('Days that carry working hours. Estimates are spread across these only.');
+    row('Working days', 'Days that carry working hours. Estimates are spread across these only.', () => {});
 
     for (let day = 0; day < 7; day += 1) {
-      new Setting(containerEl)
-        .setName(DAY_NAMES[day] ?? String(day))
-        .addToggle((toggle) =>
+      row(DAY_NAMES[day] ?? String(day), '', (setting) => {
+        setting.addToggle((toggle) =>
           toggle.setValue(s.workdays[day] === true).onChange(async (value) => {
             const next = [...s.workdays];
             next[day] = value;
@@ -108,12 +126,11 @@ export class GanttSettingTab extends PluginSettingTab {
           })
         )
         .settingEl.addClass('tng-setting-compact');
+      });
     }
 
-    new Setting(containerEl)
-      .setName('Working day')
-      .setDesc('Start and end of the working day, as HH:MM. Used to turn estimates into spans.')
-      .addText((text) =>
+    row('Working day', 'Start and end of the working day, as HH:MM. Used to turn estimates into spans.', (setting) => {
+      setting.addText((text) =>
         text
           .setPlaceholder('09:00')
           .setValue(minutesToTime(s.dayStartMinutes))
@@ -135,11 +152,10 @@ export class GanttSettingTab extends PluginSettingTab {
             await this.save();
           })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Holidays')
-      .setDesc('Non-working dates as YYYY-MM-DD, one per line.')
-      .addTextArea((text) =>
+    row('Holidays', 'Non-working dates as YYYY-MM-DD, one per line.', (setting) => {
+      setting.addTextArea((text) =>
         text.setValue(s.holidays.join('\n')).onChange(async (value) => {
           s.holidays = value
             .split('\n')
@@ -148,27 +164,21 @@ export class GanttSettingTab extends PluginSettingTab {
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl).setName('Dates and durations').setHeading();
+    section('Dates and durations');
 
-    new Setting(containerEl)
-      .setName('Due date is inclusive')
-      .setDesc(
-        'A task due on the 16th finishes at the end of the 16th. Turn this off if a due date means "by the start of that day".'
-      )
-      .addToggle((toggle) =>
+    row('Due date is inclusive', 'A task due on the 16th finishes at the end of the 16th. Turn this off if a due date means "by the start of that day".', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.dueDateInclusive).onChange(async (value) => {
           s.dueDateInclusive = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Default duration')
-      .setDesc(
-        'Span given to a task that has a date but no time estimate, in working minutes.'
-      )
-      .addText((text) =>
+    row('Default duration', 'Span given to a task that has a date but no time estimate, in working minutes.', (setting) => {
+      setting.addText((text) =>
         text.setValue(String(s.defaultDurationMinutes)).onChange(async (value) => {
           const minutes = Number(value);
           if (!Number.isFinite(minutes) || minutes <= 0) return;
@@ -176,102 +186,84 @@ export class GanttSettingTab extends PluginSettingTab {
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl).setName('Dependencies').setHeading();
+    section('Dependencies');
 
-    new Setting(containerEl)
-      .setName('Show dependency lines')
-      .setDesc('Draw the connectors between tasks that depend on each other.')
-      .addToggle((toggle) =>
+    row('Show dependency lines', 'Draw the connectors between tasks that depend on each other.', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.showDependencies).onChange(async (value) => {
           s.showDependencies = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Show arrowheads')
-      .setDesc(
-        'Draw the head at the end of each connector. Turn this off if the heads add too much ink on a dense chart; the routing still shows which end is which.'
-      )
-      .addToggle((toggle) =>
+    row('Show arrowheads', 'Draw the head at the end of each connector. Turn this off if the heads add too much ink on a dense chart; the routing still shows which end is which.', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.showArrowheads).onChange(async (value) => {
           s.showArrowheads = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl).setName('Scheduling').setHeading();
+    section('Scheduling');
 
-    new Setting(containerEl)
-      .setName('Highlight the critical path')
-      .setDesc(
-        'Outline the chain of tasks that determines the project end date, and show a float column.'
-      )
-      .addToggle((toggle) =>
+    row('Highlight the critical path', 'Outline the chain of tasks that determines the project end date, and show a float column.', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.showCriticalPath).onChange(async (value) => {
           s.showCriticalPath = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Flag dependency conflicts')
-      .setDesc('Mark tasks scheduled before something they depend on has finished.')
-      .addToggle((toggle) =>
+    row('Flag dependency conflicts', 'Mark tasks scheduled before something they depend on has finished.', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.showViolations).onChange(async (value) => {
           s.showViolations = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Cascade dependents')
-      .setDesc(
-        'When you drag a bar, also push the tasks that depend on it. Successors are only ever moved later, never earlier.'
-      )
-      .addToggle((toggle) =>
+    row('Cascade dependents', 'When you drag a bar, also push the tasks that depend on it. Successors are only ever moved later, never earlier.', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.cascadeDependents).onChange(async (value) => {
           s.cascadeDependents = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl).setName('Appearance').setHeading();
+    section('Appearance');
 
-    new Setting(containerEl)
-      .setName('Row height')
-      .addSlider((slider) =>
+    row('Row height', '', (setting) => {
+      setting.addSlider((slider) =>
         slider
           .setLimits(18, 48, 2)
           .setValue(s.rowHeight)
-          .setDynamicTooltip()
           .onChange(async (value) => {
             s.rowHeight = value;
             await this.save();
           })
       );
+    });
 
-    new Setting(containerEl).setName('Baseline and progress').setHeading();
+    section('Baseline and progress');
 
-    new Setting(containerEl)
-      .setName('Show baseline')
-      .setDesc(
-        'Draw a thin bar under each task showing where it was baselined, and a variance column.'
-      )
-      .addToggle((toggle) =>
+    row('Show baseline', 'Draw a thin bar under each task showing where it was baselined, and a variance column.', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.showBaseline).onChange(async (value) => {
           s.showBaseline = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Baseline properties')
-      .setDesc(
-        'Frontmatter properties this plugin writes the baseline to. They are its own, not TaskNotes\u2019.'
-      )
-      .addText((text) => {
+    row('Baseline properties', 'Frontmatter properties this plugin writes the baseline to. They are its own, not TaskNotes\u2019.', (setting) => {
+      setting.addText((text) => {
         text.setPlaceholder('ganttBaselineStart').setValue(s.baselineStartField);
         text.inputEl.onchange = () => void this.saveBaselineName('baselineStartField', text.inputEl);
       })
@@ -279,13 +271,10 @@ export class GanttSettingTab extends PluginSettingTab {
         text.setPlaceholder('ganttBaselineEnd').setValue(s.baselineEndField);
         text.inputEl.onchange = () => void this.saveBaselineName('baselineEndField', text.inputEl);
       });
+    });
 
-    new Setting(containerEl)
-      .setName('Progress source')
-      .setDesc(
-        'Which signal decides how far along a task is. The first that can answer wins; the rest are tried in order after it.'
-      )
-      .addDropdown((dropdown) => {
+    row('Progress source', 'Which signal decides how far along a task is. The first that can answer wins; the rest are tried in order after it.', (setting) => {
+      setting.addDropdown((dropdown) => {
         for (const source of PROGRESS_SOURCES) {
           dropdown.addOption(source, PROGRESS_LABELS[source]);
         }
@@ -296,23 +285,21 @@ export class GanttSettingTab extends PluginSettingTab {
           await this.save();
         });
       });
+    });
 
-    new Setting(containerEl).setName('Capacity').setHeading();
+    section('Capacity');
 
-    new Setting(containerEl)
-      .setName('Show load histogram')
-      .setDesc('Add a daily load bar chart beneath each group in the chart.')
-      .addToggle((toggle) =>
+    row('Show load histogram', 'Add a daily load bar chart beneath each group in the chart.', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.showCapacity).onChange(async (value) => {
           s.showCapacity = value;
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Capacity per day')
-      .setDesc('Working minutes a resource can absorb in a day. 480 is an eight-hour day.')
-      .addText((text) =>
+    row('Capacity per day', 'Working minutes a resource can absorb in a day. 480 is an eight-hour day.', (setting) => {
+      setting.addText((text) =>
         text.setValue(String(s.defaultCapacityMinutesPerDay)).onChange(async (value) => {
           const minutes = Number(value);
           if (!Number.isFinite(minutes) || minutes <= 0) return;
@@ -320,13 +307,10 @@ export class GanttSettingTab extends PluginSettingTab {
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Capacity overrides')
-      .setDesc(
-        'One per line, as "name = minutes". For example "Team = 1920" for four people.'
-      )
-      .addTextArea((text) =>
+    row('Capacity overrides', 'One per line, as "name = minutes". For example "Team = 1920" for four people.', (setting) => {
+      setting.addTextArea((text) =>
         text
           .setValue(
             Object.entries(s.capacityOverrides)
@@ -345,42 +329,40 @@ export class GanttSettingTab extends PluginSettingTab {
             await this.save();
           })
       );
+    });
 
-    new Setting(containerEl).setName('Export').setHeading();
+    section('Export');
 
-    new Setting(containerEl)
-      .setName('Export folder')
-      .setDesc('Vault folder exports are saved to. Leave empty for the vault root.')
-      .addText((text) =>
+    row('Export folder', 'Vault folder exports are saved to. Leave empty for the vault root.', (setting) => {
+      setting.addText((text) =>
         text.setPlaceholder('Exports').setValue(s.exportFolder).onChange(async (value) => {
           s.exportFolder = value.trim();
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl).setName('Grouping').setHeading();
+    section('Grouping');
 
-    new Setting(containerEl)
-      .setName('Resource property')
-      .setDesc(
-        'Frontmatter property the load chart, resource grouping and levelling measure ' +
+    row('Resource property', 'Frontmatter property the load chart, resource grouping and levelling measure ' +
           'against — whoever or whatever owes the work. `assignee` for people; ' +
-          '`contexts`, `projects` or any property of your own also work.'
-      )
-      .addText((text) =>
+          '`contexts`, `projects` or any property of your own also work.', (setting) => {
+      setting.addText((text) =>
         text.setValue(s.resourceField).onChange(async (value) => {
           s.resourceField = value.trim() || 'assignee';
           await this.save();
         })
       );
+    });
 
-    new Setting(containerEl)
-      .setName('Show archived tasks')
-      .addToggle((toggle) =>
+    row('Show archived tasks', '', (setting) => {
+      setting.addToggle((toggle) =>
         toggle.setValue(s.showArchived).onChange(async (value) => {
           s.showArchived = value;
           await this.save();
         })
       );
+    });
+    return groups;
   }
 }

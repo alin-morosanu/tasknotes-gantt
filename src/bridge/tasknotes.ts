@@ -52,6 +52,7 @@ const TASKNOTES_DATA_FILE = `plugins/${TASKNOTES_PLUGIN_ID}/data.json`;
  * degrades the Gantt to read-only rather than breaking it.
  */
 export class TaskNotesBridge {
+  private unloaded = false;
   private plugin: TaskNotesPlugin | null = null;
   private runtimeApi: TaskNotesRuntimeApi | null = null;
   private extensionHandle: { unregister(): void } | null = null;
@@ -72,7 +73,7 @@ export class TaskNotesBridge {
     userFields: []
   };
 
-  constructor(private app: App) {}
+  constructor(private app: App, private version: string) {}
 
   /** The runtime API, or null when running in fallback mode. */
   get api(): TaskNotesRuntimeApi | null {
@@ -90,6 +91,7 @@ export class TaskNotesBridge {
    * is safe against either load order.
    */
   async connect(): Promise<BridgeStatus> {
+    if (this.unloaded) return this.status;
     this.plugin = getTaskNotesPlugin(this.app);
 
     if (!this.plugin) {
@@ -122,6 +124,7 @@ export class TaskNotesBridge {
     try {
       await api.lifecycle.ready();
     } catch {
+      if (this.unloaded) return this.status;
       // A failed ready() means TaskNotes is present but unhealthy; fall back rather
       // than leaving the view stuck waiting on a promise that will not resolve.
       this.status = {
@@ -135,6 +138,7 @@ export class TaskNotesBridge {
       return this.status;
     }
 
+    if (this.unloaded) return this.status;
     if (api.apiVersion !== SUPPORTED_API_VERSION) {
       this.status = {
         mode: 'fallback',
@@ -148,8 +152,9 @@ export class TaskNotesBridge {
     }
 
     const missing = WRITE_CAPABILITIES.filter((cap) => !api.hasCapability(cap));
+    await this.loadCatalogFromApi(api);
+    if (this.unloaded) return this.status;
     this.runtimeApi = api;
-    this.loadCatalogFromApi(api);
 
     this.status = {
       mode: 'api',
@@ -176,7 +181,7 @@ export class TaskNotesBridge {
       this.extensionHandle = api.extensions.register({
         id: 'tasknotes-gantt',
         namespace: 'gantt',
-        version: '0.1.0',
+        version: this.version,
         api: {}
       });
     } catch {
@@ -184,7 +189,7 @@ export class TaskNotesBridge {
     }
   }
 
-  private loadCatalogFromApi(api: TaskNotesRuntimeApi): void {
+  private async loadCatalogFromApi(api: TaskNotesRuntimeApi): Promise<void> {
     try {
       const settings = api.hasCapability('settings.snapshot') ? api.settings.snapshot() : {};
       this.catalog = buildCatalog({
@@ -197,7 +202,7 @@ export class TaskNotesBridge {
     } catch {
       // A catalog read failure is not fatal: the defaults still render a chart, they
       // just may not match the user's custom statuses.
-      this.loadCatalogFromDisk();
+      await this.loadCatalogFromDisk();
     }
   }
 
@@ -214,7 +219,9 @@ export class TaskNotesBridge {
       // vault, so `getFileByPath` cannot see another plugin's data file.
       const path = `${this.app.vault.configDir}/${TASKNOTES_DATA_FILE}`;
       if (!(await this.app.vault.adapter.exists(path))) return;
+      if (this.unloaded) return;
       const raw = await this.app.vault.adapter.read(path);
+      if (this.unloaded) return;
       const data = JSON.parse(raw) as Record<string, unknown>;
       this.catalog = buildCatalog({
         statuses: data['customStatuses'],
@@ -235,6 +242,8 @@ export class TaskNotesBridge {
   };
 
   unload(): void {
+    this.unloaded = true;
+    this.status = { ...this.status, mode: 'unavailable', writable: false, reason: 'Plugin unloaded.' };
     this.extensionHandle?.unregister();
     this.extensionHandle = null;
     this.runtimeApi = null;

@@ -1365,7 +1365,7 @@ export class GanttController {
 
   requestRender(): void {
     if (this.disposed || this.frame !== 0) return;
-    this.frame = window.requestAnimationFrame(() => {
+    this.frame = this.containerEl.win.requestAnimationFrame(() => {
       this.frame = 0;
       this.render();
     });
@@ -1494,7 +1494,7 @@ export class GanttController {
     this.disposed = true;
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
-    if (this.frame !== 0) window.cancelAnimationFrame(this.frame);
+    if (this.frame !== 0) this.containerEl.win.cancelAnimationFrame(this.frame);
     this.scrollEl.removeEventListener('scroll', this.onScroll);
     this.scrollEl.removeEventListener('pointerdown', this.onPointerDown);
     this.scrollEl.removeEventListener('pointermove', this.onPointerMove);

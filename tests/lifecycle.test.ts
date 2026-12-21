@@ -1,0 +1,80 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { App } from 'obsidian';
+import { TaskNotesBridge } from '../src/bridge/tasknotes';
+import { TaskNotesEvents } from '../src/bridge/events';
+import { GanttWriter } from '../src/bridge/writer';
+import { GanttSettingTab } from '../src/settings/settings-tab';
+import { DEFAULT_SETTINGS } from '../src/settings/defaults';
+import type TaskNotesGanttPlugin from '../src/main';
+
+function setup() {
+  const register = vi.fn(() => ({ unregister: vi.fn() }));
+  const api = {
+    apiVersion: 1, hasCapability: () => true, extensions: { register },
+    lifecycle: { ready: vi.fn(async () => {}), on: vi.fn(() => 'life'), off: vi.fn() },
+    events: { on: vi.fn((_name: string, _cb: (event: { taskPath: string }) => void) => 'event'), off: vi.fn() },
+    settings: { snapshot: () => ({}) }, model: { config: () => ({}) },
+    catalog: { statuses: vi.fn(() => []), priorities: () => [], userFields: () => [] }
+  };
+  const adapter = { exists: async () => true, read: vi.fn(async () => '{}') };
+  const app = { plugins: { plugins: { tasknotes: { api } } }, vault: { adapter } } as unknown as App;
+  const bridge = new TaskNotesBridge(app, '0.1.2');
+  const writer = new GanttWriter({ bridge, isSafeMode: () => false, confirmThreshold: () => 10,
+    confirm: async () => true });
+  return { bridge, writer, api, adapter, register, app };
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe('plugin lifecycle', () => {
+  it('cannot register or enable writes if unloaded during connection', async () => {
+    const { bridge, register, writer, api } = setup();
+    const pending = bridge.connect();
+    bridge.unload();
+    await pending;
+    new TaskNotesEvents(bridge, writer, vi.fn()).start();
+    expect(bridge.isWritable).toBe(false);
+    expect(bridge.api).toBeNull();
+    expect(register).not.toHaveBeenCalled();
+    expect(api.events.on).not.toHaveBeenCalled();
+  });
+
+  it('waits for the fallback catalog before reporting readiness', async () => {
+    const { bridge, api, adapter } = setup();
+    api.catalog.statuses.mockImplementation(() => { throw Error('missing'); });
+    adapter.read.mockResolvedValue('{"fieldMapping":{"due":"deadline"}}');
+    await bridge.connect();
+    expect(bridge.catalog.fieldMapping.due).toBe('deadline');
+  });
+
+  it('cancels queued refreshes and detaches each event from the correct service', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', globalThis);
+    const { bridge, writer, api } = setup();
+    await bridge.connect();
+    const refresh = vi.fn();
+    const events = new TaskNotesEvents(bridge, writer, refresh);
+    events.start();
+    api.events.on.mock.calls[0]?.[1]({ taskPath: 'a.md' });
+    events.stop();
+    events.stop();
+    bridge.unload();
+    vi.runAllTimers();
+    expect(refresh).not.toHaveBeenCalled();
+    expect(api.events.off).toHaveBeenCalledTimes(api.events.on.mock.calls.length);
+    expect(api.lifecycle.off).toHaveBeenCalledWith('life');
+    expect(bridge.isWritable).toBe(false);
+  });
+
+  it('exposes the settings and weekdays to search', () => {
+    const { app } = setup();
+    const plugin = { settings: DEFAULT_SETTINGS } as TaskNotesGanttPlugin;
+    const groups = new GanttSettingTab(app, plugin).getSettingDefinitions();
+    const names = groups.flatMap((group) => group.items.map((item) => item.name));
+    expect(names).toEqual(expect.arrayContaining(['Safe mode', 'Monday', 'Sunday', 'Row height',
+      'Baseline properties', 'Show archived tasks']));
+  });
+});

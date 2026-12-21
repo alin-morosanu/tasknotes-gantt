@@ -30,6 +30,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
   baselineWriter!: BaselineWriter;
   settings: GanttSettings = { ...DEFAULT_SETTINGS };
 
+  private unloaded = false;
   private events: TaskNotesEvents | null = null;
 
   /**
@@ -44,7 +45,8 @@ export default class TaskNotesGanttPlugin extends Plugin {
   async onload(): Promise<void> {
     this.settings = mergeSettings(await this.loadData());
 
-    this.bridge = new TaskNotesBridge(this.app);
+    if (this.unloaded) return;
+    this.bridge = new TaskNotesBridge(this.app, this.manifest.version);
     this.vaultAdapter = new VaultAdapter(this.app, this.bridge.catalog, this.bridge.resolveLink);
     this.writer = new GanttWriter({
       bridge: this.bridge,
@@ -70,6 +72,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
     // instead of the user's real statuses.
     this.registerMarkdownCodeBlockProcessor('tngantt', async (source, el, ctx) => {
       await this.ready;
+      if (this.unloaded) return;
       ctx.addChild(new GanttEmbed(el, this, source));
     });
 
@@ -123,8 +126,12 @@ export default class TaskNotesGanttPlugin extends Plugin {
     });
 
     this.ready = new Promise<void>((resolve) => {
+      this.register(resolve);
       this.app.workspace.onLayoutReady(() => {
-        void this.connect().finally(resolve);
+        if (this.unloaded) return;
+        void this.connect().catch(() => {
+          if (!this.unloaded) new Notice('TaskNotes Gantt: could not connect to TaskNotes.');
+        }).finally(resolve);
       });
     });
 
@@ -139,6 +146,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
 
   private async connect(): Promise<void> {
     const status = await this.bridge.connect();
+    if (this.unloaded) return;
     this.vaultAdapter.setCatalog(this.bridge.catalog);
     if (status.mode !== 'api') new Notice(`TaskNotes Gantt: ${status.reason}`, 8000);
 
@@ -171,6 +179,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
    */
   private async setBaseline(): Promise<void> {
     await this.ready;
+    if (this.unloaded) return;
     const tasks = this.readTasks().filter((t) => !t.archived);
     const bars = computeBars(tasks, {
       calendar: calendarFrom(this.settings),
@@ -199,6 +208,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
 
   private async clearBaseline(): Promise<void> {
     await this.ready;
+    if (this.unloaded) return;
     const patches = this.readTasks()
       .map((task) => planClearBaseline(task, this.baselineFields))
       .filter((p): p is NonNullable<typeof p> => p !== null);
@@ -247,6 +257,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
    * type that never appears in the switcher.
    */
   private registerBasesViewWithRetry(attempt = 0): void {
+    if (this.unloaded) return;
     const registered = this.registerBasesView(GANTT_BASES_VIEW_TYPE, {
       name: 'Gantt',
       icon: 'chart-gantt',
@@ -256,9 +267,8 @@ export default class TaskNotesGanttPlugin extends Plugin {
     });
 
     if (registered || attempt >= BASES_MAX_ATTEMPTS) return;
-    this.registerInterval(
-      window.setTimeout(() => this.registerBasesViewWithRetry(attempt + 1), BASES_RETRY_MS)
-    );
+    const timer = window.setTimeout(() => this.registerBasesViewWithRetry(attempt + 1), BASES_RETRY_MS);
+    this.register(() => window.clearTimeout(timer));
   }
 
   /** Redraw open views when the vault changes underneath them. */
@@ -315,6 +325,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
    */
   private async writeReport(): Promise<void> {
     await this.ready;
+    if (this.unloaded) return;
     const tasks = this.readTasks();
     const bars = computeBars(tasks, {
       calendar: calendarFrom(this.settings),
@@ -344,8 +355,9 @@ export default class TaskNotesGanttPlugin extends Plugin {
   }
 
   onunload(): void {
+    this.unloaded = true;
     this.events?.stop();
     this.events = null;
-    this.bridge.unload();
+    this.bridge?.unload();
   }
 }

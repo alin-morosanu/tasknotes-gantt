@@ -1,6 +1,6 @@
 import type { GanttWriter } from './writer';
 import type { TaskNotesBridge } from './tasknotes';
-import type { TaskNotesEventPayload, TaskNotesEventRef } from './tasknotes-api';
+import type { TaskNotesEventPayload } from './tasknotes-api';
 
 /**
  * Subscribes to TaskNotes' change events and forwards the ones that matter.
@@ -30,8 +30,8 @@ const WATCHED = [
 ];
 
 export class TaskNotesEvents {
-  private refs: TaskNotesEventRef[] = [];
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private unsubscribe: (() => void)[] = [];
+  private timer: number | null = null;
 
   constructor(
     private bridge: TaskNotesBridge,
@@ -47,14 +47,16 @@ export class TaskNotesEvents {
 
     for (const name of WATCHED) {
       try {
-        this.refs.push(api.events.on(name, (payload) => this.handle(payload)));
+        const ref = api.events.on(name, (payload) => this.handle(payload));
+        this.unsubscribe.push(() => api.events.off(ref));
       } catch {
         // An event this version does not publish is not worth failing over.
       }
     }
 
     try {
-      this.refs.push(api.lifecycle.on('cache.changed', () => this.schedule()));
+      const ref = api.lifecycle.on('cache.changed', () => this.schedule());
+      this.unsubscribe.push(() => api.lifecycle.off(ref));
     } catch {
       // Optional; the per-task events already cover the common cases.
     }
@@ -66,28 +68,22 @@ export class TaskNotesEvents {
   }
 
   private schedule(): void {
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
+    if (this.timer !== null) window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
       this.timer = null;
       this.onChange();
     }, this.debounceMs);
   }
 
   stop(): void {
-    const api = this.bridge.api;
-    if (this.timer !== null) clearTimeout(this.timer);
+    if (this.timer !== null) window.clearTimeout(this.timer);
     this.timer = null;
-    if (!api) {
-      this.refs = [];
-      return;
-    }
-    for (const ref of this.refs) {
+    for (const off of this.unsubscribe.splice(0)) {
       try {
-        api.events.off(ref);
+        off();
       } catch {
-        // Already gone, or TaskNotes unloaded first.
+        // The TaskNotes plugin may already have unloaded.
       }
     }
-    this.refs = [];
   }
 }

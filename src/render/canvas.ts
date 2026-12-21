@@ -93,7 +93,7 @@ export function prepareCanvas(
 ): CanvasRenderingContext2D | null {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = canvas.win.devicePixelRatio || 1;
   const w = Math.max(1, Math.floor(width * dpr));
   const h = Math.max(1, Math.floor(height * dpr));
   if (canvas.width !== w || canvas.height !== h) {

@@ -49,7 +49,7 @@ export class GanttEmbed extends MarkdownRenderChild {
   }
 
   onunload(): void {
-    if (this.timer !== null) window.clearTimeout(this.timer);
+    if (this.timer !== null) this.containerEl.win.clearTimeout(this.timer);
     this.controller?.dispose();
     this.controller = null;
     this.containerEl.empty();
@@ -63,8 +63,8 @@ export class GanttEmbed extends MarkdownRenderChild {
    * the whole chart on each keystroke.
    */
   private scheduleRefresh(): void {
-    if (this.timer !== null) window.clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => {
+    if (this.timer !== null) this.containerEl.win.clearTimeout(this.timer);
+    this.timer = this.containerEl.win.setTimeout(() => {
       this.timer = null;
       this.render();
     }, REFRESH_DEBOUNCE_MS);
