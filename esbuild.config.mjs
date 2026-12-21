@@ -1,6 +1,6 @@
 import esbuild from 'esbuild';
 import process from 'process';
-import { builtinModules } from 'node:module';
+import { builtinModules, isBuiltin } from 'node:module';
 import { deploy } from './scripts/deploy.mjs';
 
 const production = process.argv[2] === 'production';
@@ -57,7 +57,10 @@ async function buildNodeEntries() {
 const context = await esbuild.context({
   entryPoints: ['src/main.ts'],
   bundle: true,
-  external: ['obsidian', 'electron', ...builtinModules],
+  // Mobile Obsidian supplies only the host module. Reject desktop-only calls,
+  // including ones buried in lazily loaded parts of the plugin.
+  platform: 'browser',
+  external: ['obsidian'],
   format: 'cjs',
   target: 'es2021',
   sourcemap: production ? false : 'inline',
@@ -65,7 +68,19 @@ const context = await esbuild.context({
   outfile: 'main.js',
   minify: production,
   logLevel: 'info',
-  plugins: [deployPlugin]
+  plugins: [
+    {
+      name: 'mobile-compatible-plugin',
+      setup(build) {
+        build.onResolve({ filter: /.*/ }, ({ path }) => {
+          if (isBuiltin(path) || path === 'electron' || path.startsWith('electron/')) {
+            return { errors: [{ text: 'Desktop-only import in the Obsidian plugin: ' + path }] };
+          }
+        });
+      }
+    },
+    deployPlugin
+  ]
 });
 
 if (production) {

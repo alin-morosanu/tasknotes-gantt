@@ -13,3 +13,11 @@ updates:
     groups:
       development:
         dependency-type: development
+        update-types: [minor, patch]
+  - package-ecosystem: npm
+    directory: /tools/obsidian-lint
+    schedule:
+      interval: weekly
+    # This is the API compatibility floor from manifest.json.
+    ignore:
+      - dependency-name: obsidian

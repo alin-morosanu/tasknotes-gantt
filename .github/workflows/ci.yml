@@ -23,11 +23,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/obsidian-lint/package-lock.json
       - run: npm ci
       - run: npm audit --audit-level=high
       - run: npm run lint
+      - run: npm ci --prefix tools/obsidian-lint --ignore-scripts
+      - run: npm audit --prefix tools/obsidian-lint --audit-level=high
+      - run: npm run lint:obsidian
       - run: npm test
       - run: npm run build
-      # All three artefacts, not only the plugin: the CLI and MCP server are separate
-      # bundles and could fail to build without the plugin noticing.
-      - run: test -s main.js && test -s bin/tng.mjs && test -s bin/tng-mcp.mjs
+      - run: npm run check:plugin
