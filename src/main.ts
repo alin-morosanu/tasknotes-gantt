@@ -59,7 +59,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       catalog: () => this.bridge.catalog,
       confirmThreshold: () => this.settings.confirmThreshold,
       confirm: (label, descriptions) => confirmChanges(this.app, label, descriptions)
-    });
+    }, this.writer.history);
 
     this.addSettingTab(new GanttSettingTab(this.app, this));
 
@@ -220,15 +220,8 @@ export default class TaskNotesGanttPlugin extends Plugin {
   }
 
   private async undoLastChange(): Promise<void> {
-    // Both writers keep their own journal; undo the one that acted most recently is
-    // ambiguous, so date changes take precedence and baselines fall through.
     if (this.writer.canUndo) {
       const result = await this.writer.undo();
-      if (result.written > 0) this.refreshViews();
-      return;
-    }
-    if (this.baselineWriter.canUndo) {
-      const result = await this.baselineWriter.undo(this.baselineFields);
       if (result.written > 0) this.refreshViews();
       return;
     }

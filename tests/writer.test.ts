@@ -14,6 +14,7 @@ function patch(path: string, scheduled = '2026-04-15'): ReversiblePatch {
 
 interface Harness {
   writer: GanttWriter;
+  links: string[];
   updates: { path: string; fields: Record<string, unknown>; correlationId?: string }[];
   setSafeMode: (on: boolean) => void;
   setThreshold: (n: number) => void;
@@ -30,6 +31,7 @@ function harness(over: { writable?: boolean } = {}): Harness {
   let approve = true;
   let failPath: string | null = null;
 
+  const links: string[] = [];
   const api = {
     tasks: {
       update: vi.fn(async (path: string, fields: Record<string, unknown>, ctx?: { correlationId?: string }) => {
@@ -38,8 +40,10 @@ function harness(over: { writable?: boolean } = {}): Harness {
         if (ctx?.correlationId !== undefined) entry.correlationId = ctx.correlationId;
         updates.push(entry);
       }),
-      addDependency: vi.fn(async () => undefined),
-      removeDependency: vi.fn(async () => undefined)
+      addDependency: vi.fn(async (path: string, dep: { uid: string; reltype: string; gap?: string }) => {
+        links.push([path, dep.uid, dep.reltype, dep.gap].join(':'));
+      }),
+      removeDependency: vi.fn(async (path: string, uid: string) => { links.push(path + ':' + uid); })
     }
   };
 
@@ -62,6 +66,7 @@ function harness(over: { writable?: boolean } = {}): Harness {
   return {
     writer: new GanttWriter(host),
     updates,
+    links,
     confirmCalls,
     setSafeMode: (on) => {
       safeMode = on;
@@ -246,5 +251,42 @@ describe('failures', () => {
     h.failOn('b.md');
     await h.writer.apply([patch('a.md'), patch('b.md')], { label: 'Cascade' });
     expect(h.writer.canUndo).toBe(true);
+  });
+});
+
+describe('undo across changes', () => {
+  it('undoes only successful changes, and retries only failed inverses', async () => {
+    const h = harness();
+    h.failOn('b.md');
+    await h.writer.apply(['a.md', 'b.md', 'c.md'].map((p) => patch(p)), { label: 'batch' });
+    h.updates.length = 0;
+    h.failOn('c.md');
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    expect(h.updates.map((u) => u.path)).toEqual(['a.md']);
+    expect(h.writer.canUndo).toBe(true);
+    h.failOn(null);
+    await h.writer.undo();
+    expect(h.updates.map((u) => u.path)).toEqual(['a.md', 'c.md']);
+    expect(h.writer.canUndo).toBe(false);
+  });
+
+  it('undoes dependency creation before an older date change', async () => {
+    const h = harness();
+    await h.writer.apply([patch('a.md')], { label: 'dates' });
+    await h.writer.addDependency('b.md', 'a.md', 'FINISHTOSTART');
+    await h.writer.undo();
+    expect(h.links).toEqual(['b.md:a:FINISHTOSTART:', 'b.md:a']);
+    expect(h.writer.nextUndoLabel).toBe('dates');
+  });
+
+  it('restores a batch of removed edges with their authored UIDs, types and lag', async () => {
+    const h = harness();
+    await h.writer.removeDependencies([
+      { successor: 'x.md', dependency: { uid: 'folder/y', reltype: 'STARTTOSTART', gap: '-PT4H' } },
+      { successor: 'y.md', dependency: { uid: 'x', reltype: 'FINISHTOFINISH' } }
+    ]);
+    expect((await h.writer.undo()).written).toBe(2);
+    expect(h.links).toEqual(['x.md:folder/y', 'y.md:x', 'y.md:x:FINISHTOFINISH:', 'x.md:folder/y:STARTTOSTART:-PT4H']);
+    expect(h.writer.canUndo).toBe(false);
   });
 });

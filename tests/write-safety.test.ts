@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TFile, type App } from 'obsidian';
+import { WriteHistory } from '../src/bridge/history';
 import { BaselineWriter, baselineFieldError } from '../src/bridge/frontmatter';
 import { buildCatalog } from '../src/bridge/catalog';
 import { DEFAULT_BASELINE_FIELDS as fields } from '../src/model/baseline';
@@ -18,7 +19,8 @@ function baselineHarness() {
   const app = { vault: { getAbstractFileByPath: () => file }, fileManager: { processFrontMatter } };
   const host = { app: app as unknown as App, catalog: () => catalog,
     blockedReason: (): string | null => null, confirmThreshold: () => 10, confirm: async () => true };
-  return { writer: new BaselineWriter(host), host, data, processFrontMatter };
+  const history = new WriteHistory();
+  return { writer: new BaselineWriter(host, history), history, host, data, processFrontMatter };
 }
 
 describe('baseline write safety', () => {
@@ -75,5 +77,25 @@ describe('new vault files', () => {
     expect(await saveTextExport(app, path, 'no')).toBeNull();
     expect(names.size).toBe(0);
     expect(vault.createFolder).not.toHaveBeenCalled();
+  });
+});
+
+describe('baseline undo', () => {
+  it('uses the original field names, retains blocked entries and skips failed writes', async () => {
+    const { writer, host, data, history, processFrontMatter } = baselineHarness();
+    const names = { ...fields };
+    processFrontMatter.mockRejectedValueOnce(new Error('read only'));
+    const result = await writer.apply([{ ...patch, path: 'b.md' }, patch], names, 'two tasks');
+    expect(result.written).toBe(1);
+    names.start = 'other';
+    data.other = 'untouched';
+    host.blockedReason = () => 'Disconnected';
+    expect((await history.undo()).written).toBe(0);
+    expect(history.nextLabel).toBe('two tasks');
+    host.blockedReason = () => null;
+    expect((await history.undo()).written).toBe(1);
+    expect(data).toEqual({ other: 'untouched' });
+    expect(processFrontMatter).toHaveBeenCalledTimes(3);
+    expect(history.nextLabel).toBeNull();
   });
 });

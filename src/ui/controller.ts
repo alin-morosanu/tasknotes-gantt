@@ -818,10 +818,19 @@ export class GanttController {
     );
     if (!approved) return;
 
-    let removed = 0;
-    for (const item of breaks) {
-      if (await writer.removeDependency(item.successor, item.uid)) removed += 1;
+    const links = breaks.flatMap(({ successor, uid }) => {
+      const task = this.tasks.find((t) => t.path === successor);
+      const matching = task?.dependencies.filter((dep) => dep.uid === uid);
+      // Removal matches by UID, so duplicate UIDs cannot be safely inverted.
+      if (matching?.length !== 1 || !matching[0]) return [];
+      const { reltype, gap } = matching[0];
+      return [{ successor, dependency: { uid, reltype, ...(gap ? { gap } : {}) } }];
+    });
+    if (links.length !== breaks.length) {
+      new Notice('TaskNotes Gantt: a dependency is missing or ambiguous. Refresh before trying again.');
+      return;
     }
+    const { written: removed } = await writer.removeDependencies(links);
 
     if (removed === 0) {
       // Silence here would look like success while the banner stayed put.
@@ -1211,6 +1220,12 @@ export class GanttController {
     if (!writer || link.targetPath === null) return;
     // The bar you drag FROM is the predecessor; the one you drop ON is blocked by it.
     const reltype = relTypeFor(link.fromEnd, link.targetEnd);
+    const target = this.tasks.find((task) => task.path === link.targetPath);
+    if (!target || target.dependencies.some((dep) =>
+      dep.path === link.fromPath || dep.uid === link.fromPath.replace(/\.md$/, ''))) {
+      new Notice('TaskNotes Gantt: this dependency already exists or the task is unavailable.');
+      return;
+    }
     const ok = await writer.addDependency(link.targetPath, link.fromPath, reltype);
     if (ok) this.host.onChanged?.();
   }
