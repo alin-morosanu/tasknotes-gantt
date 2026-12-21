@@ -42,6 +42,16 @@ describe('plugin lifecycle', () => {
     expect(api.events.on).not.toHaveBeenCalled();
   });
 
+  it('blocks an already-open view when TaskNotes is disabled or replaced', async () => {
+    const { app, bridge, writer } = setup();
+    await bridge.connect();
+    expect(bridge.isWritable).toBe(true);
+    Object.assign(app, { plugins: { plugins: {} } });
+    expect(bridge.api).toBeNull();
+    expect(bridge.isWritable).toBe(false);
+    expect(writer.blockedReason()).toContain('disconnected');
+  });
+
   it('waits for the fallback catalog before reporting readiness', async () => {
     const { bridge, api, adapter } = setup();
     api.catalog.statuses.mockImplementation(() => { throw Error('missing'); });

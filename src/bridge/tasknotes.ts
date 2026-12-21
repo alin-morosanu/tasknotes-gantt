@@ -57,7 +57,7 @@ export class TaskNotesBridge {
   private runtimeApi: TaskNotesRuntimeApi | null = null;
   private extensionHandle: { unregister(): void } | null = null;
 
-  status: BridgeStatus = {
+  private connection: BridgeStatus = {
     mode: 'unavailable',
     reason: 'Not connected yet.',
     taskNotesVersion: null,
@@ -75,8 +75,20 @@ export class TaskNotesBridge {
 
   constructor(private app: App, private version: string) {}
 
+  /** TaskNotes can be disabled or reloaded while this plugin stays active. */
+  get status(): BridgeStatus {
+    if (this.connection.mode === 'api' && !this.api) {
+      return {
+        ...this.connection, mode: 'unavailable', writable: false,
+        reason: 'TaskNotes disconnected. Enable TaskNotes and reload TaskNotes Gantt.'
+      };
+    }
+    return this.connection;
+  }
+
   /** The runtime API, or null when running in fallback mode. */
   get api(): TaskNotesRuntimeApi | null {
+    if (!this.plugin || getTaskNotesPlugin(this.app) !== this.plugin || !this.plugin.api) return null;
     return this.runtimeApi;
   }
 
@@ -95,7 +107,7 @@ export class TaskNotesBridge {
     this.plugin = getTaskNotesPlugin(this.app);
 
     if (!this.plugin) {
-      this.status = {
+      this.connection = {
         mode: 'unavailable',
         reason: 'TaskNotes is not installed or not enabled.',
         taskNotesVersion: null,
@@ -110,7 +122,7 @@ export class TaskNotesBridge {
     const api = this.plugin.api;
 
     if (!api) {
-      this.status = {
+      this.connection = {
         mode: 'fallback',
         reason: `TaskNotes ${version ?? 'installed'} does not expose a runtime API. Running read-only.`,
         taskNotesVersion: version,
@@ -127,7 +139,7 @@ export class TaskNotesBridge {
       if (this.unloaded) return this.status;
       // A failed ready() means TaskNotes is present but unhealthy; fall back rather
       // than leaving the view stuck waiting on a promise that will not resolve.
-      this.status = {
+      this.connection = {
         mode: 'fallback',
         reason: 'TaskNotes did not finish initializing. Running read-only.',
         taskNotesVersion: version,
@@ -138,9 +150,9 @@ export class TaskNotesBridge {
       return this.status;
     }
 
-    if (this.unloaded) return this.status;
+    if (this.unloaded || getTaskNotesPlugin(this.app) !== this.plugin) return this.status;
     if (api.apiVersion !== SUPPORTED_API_VERSION) {
-      this.status = {
+      this.connection = {
         mode: 'fallback',
         reason: `TaskNotes API v${api.apiVersion} is not supported (this plugin targets v${SUPPORTED_API_VERSION}). Running read-only.`,
         taskNotesVersion: version,
@@ -153,10 +165,10 @@ export class TaskNotesBridge {
 
     const missing = WRITE_CAPABILITIES.filter((cap) => !api.hasCapability(cap));
     await this.loadCatalogFromApi(api);
-    if (this.unloaded) return this.status;
+    if (this.unloaded || getTaskNotesPlugin(this.app) !== this.plugin) return this.status;
     this.runtimeApi = api;
 
-    this.status = {
+    this.connection = {
       mode: 'api',
       reason:
         missing.length === 0
@@ -243,7 +255,7 @@ export class TaskNotesBridge {
 
   unload(): void {
     this.unloaded = true;
-    this.status = { ...this.status, mode: 'unavailable', writable: false, reason: 'Plugin unloaded.' };
+    this.connection = { ...this.status, mode: 'unavailable', writable: false, reason: 'Plugin unloaded.' };
     this.extensionHandle?.unregister();
     this.extensionHandle = null;
     this.runtimeApi = null;

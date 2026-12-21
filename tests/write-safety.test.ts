@@ -25,7 +25,7 @@ function baselineHarness() {
 
 describe('baseline write safety', () => {
   it.each(['status', 'State', 'due', 'blockedBy', 'tags', 'aliases', 'isTask', 'initiative',
-    '__proto__', 'constructor', '', '  ', 'a\nb', 'GANTTBASELINEEND'])('rejects %j even from stored settings', async (start) => {
+    'ganttMilestone', '__proto__', 'constructor', '', '  ', 'a\nb', 'GANTTBASELINEEND'])('rejects %j even from stored settings', async (start) => {
     const { writer, processFrontMatter } = baselineHarness();
     const names = { ...fields, start };
     expect(baselineFieldError(names, catalog)).toBeTruthy();

@@ -36,7 +36,7 @@ export function baselineFieldError(fields: BaselineFields, catalog: TaskNotesCat
     ...Object.keys(catalog.fieldMapping), ...Object.values(catalog.fieldMapping),
     ...catalog.userFields.map((field) => field.key), catalog.identification.propertyName,
     'tags', 'tag', 'aliases', 'alias', 'cssclasses', 'cssclass', 'position',
-    '__proto__', 'prototype', 'constructor'
+    'ganttMilestone', '__proto__', 'prototype', 'constructor'
   ].map(key));
   const collision = names.find((name) => reserved.has(key(name)));
   return collision ? 'The property “' + collision + '” is reserved. Choose a different baseline property.' : null;
