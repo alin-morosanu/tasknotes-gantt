@@ -1,6 +1,7 @@
 import { Notice, Plugin, TFile, WorkspaceLeaf } from 'obsidian';
 import { TaskNotesBridge } from './bridge/tasknotes';
 import { VaultAdapter, countChecklist } from './data/adapter-vault';
+import { saveTextExport } from './export';
 import { buildDiagnosticsReport } from './diagnostics';
 import { DEFAULT_SETTINGS, mergeSettings, type GanttSettings } from './settings/defaults';
 import { GANTT_VIEW_TYPE, GanttStandaloneView } from './ui/view-standalone';
@@ -54,7 +55,8 @@ export default class TaskNotesGanttPlugin extends Plugin {
 
     this.baselineWriter = new BaselineWriter({
       app: this.app,
-      isSafeMode: () => this.settings.safeMode,
+      blockedReason: () => this.writer.blockedReason(),
+      catalog: () => this.bridge.catalog,
       confirmThreshold: () => this.settings.confirmThreshold,
       confirm: (label, descriptions) => confirmChanges(this.app, label, descriptions)
     });
@@ -342,16 +344,10 @@ export default class TaskNotesGanttPlugin extends Plugin {
       this.settings.resourceField
     );
 
-    const existing = this.app.vault.getAbstractFileByPath(REPORT_PATH);
-    if (existing instanceof TFile) {
-      await this.app.vault.process(existing, () => report);
-    } else {
-      await this.app.vault.create(REPORT_PATH, report);
-    }
-
-    new Notice(`TaskNotes Gantt: report written for ${tasks.length} tasks.`);
-    const file = this.app.vault.getAbstractFileByPath(REPORT_PATH);
-    if (file instanceof TFile) await this.app.workspace.getLeaf(true).openFile(file);
+    const file = await saveTextExport(this.app, REPORT_PATH, report);
+    if (!file) return;
+    new Notice(`TaskNotes Gantt: report written to ${file.path}.`);
+    await this.app.workspace.getLeaf(true).openFile(file);
   }
 
   onunload(): void {

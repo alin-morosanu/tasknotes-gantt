@@ -1,4 +1,5 @@
-import { App, PluginSettingTab, Setting } from 'obsidian';
+import { baselineFieldError } from '../bridge/frontmatter';
+import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type TaskNotesGanttPlugin from '../main';
 import { PROGRESS_LABELS, PROGRESS_SOURCES, type ProgressSource } from '../model/progress';
 
@@ -31,6 +32,23 @@ export class GanttSettingTab extends PluginSettingTab {
   private async save(): Promise<void> {
     await this.plugin.saveSettings();
     this.plugin.refreshAllViews();
+  }
+
+  private async saveBaselineName(
+    key: 'baselineStartField' | 'baselineEndField', input: HTMLInputElement
+  ): Promise<void> {
+    const s = this.plugin.settings;
+    const next = { ...s, [key]: input.value.trim() };
+    const problem = baselineFieldError(
+      { start: next.baselineStartField, end: next.baselineEndField }, this.plugin.bridge.catalog
+    );
+    if (problem) {
+      new Notice(problem);
+      input.value = s[key];
+      return;
+    }
+    s[key] = next[key];
+    await this.save();
   }
 
   display(): void {
@@ -253,28 +271,14 @@ export class GanttSettingTab extends PluginSettingTab {
       .setDesc(
         'Frontmatter properties this plugin writes the baseline to. They are its own, not TaskNotes\u2019.'
       )
-      .addText((text) =>
-        text
-          .setPlaceholder('ganttBaselineStart')
-          .setValue(s.baselineStartField)
-          .onChange(async (value) => {
-            const name = value.trim();
-            if (name === '') return;
-            s.baselineStartField = name;
-            await this.save();
-          })
-      )
-      .addText((text) =>
-        text
-          .setPlaceholder('ganttBaselineEnd')
-          .setValue(s.baselineEndField)
-          .onChange(async (value) => {
-            const name = value.trim();
-            if (name === '') return;
-            s.baselineEndField = name;
-            await this.save();
-          })
-      );
+      .addText((text) => {
+        text.setPlaceholder('ganttBaselineStart').setValue(s.baselineStartField);
+        text.inputEl.onchange = () => void this.saveBaselineName('baselineStartField', text.inputEl);
+      })
+      .addText((text) => {
+        text.setPlaceholder('ganttBaselineEnd').setValue(s.baselineEndField);
+        text.inputEl.onchange = () => void this.saveBaselineName('baselineEndField', text.inputEl);
+      });
 
     new Setting(containerEl)
       .setName('Progress source')

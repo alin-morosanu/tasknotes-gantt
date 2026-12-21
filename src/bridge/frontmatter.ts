@@ -1,6 +1,7 @@
 import { Notice, TFile, type App } from 'obsidian';
-import type { TaskPath } from '../types';
-import type { BaselinePatch } from '../model/baseline';
+import { DEFAULT_FIELD_MAPPING } from './catalog';
+import type { TaskNotesCatalog, TaskPath } from '../types';
+import type { BaselineFields, BaselinePatch } from '../model/baseline';
 
 /**
  * Writes the fields this plugin owns, directly to task frontmatter.
@@ -20,9 +21,30 @@ export interface BaselineWriteResult {
 
 export interface FrontmatterWriterHost {
   app: App;
-  isSafeMode: () => boolean;
+  blockedReason: () => string | null;
+  catalog: () => TaskNotesCatalog;
   confirmThreshold: () => number;
   confirm: (label: string, descriptions: string[]) => Promise<boolean>;
+}
+
+/** Check both the shipped names and the vault's live TaskNotes mapping. */
+export function baselineFieldError(fields: BaselineFields, catalog: TaskNotesCatalog): string | null {
+  const names = [fields.start, fields.end];
+  if (names.some((name) => !name || name !== name.trim() ||
+    /[:#[\]{}]/.test(name) || Array.from(name).some((ch) => ch.charCodeAt(0) < 32))) {
+    return 'Choose two non-empty, plain property names for baselines.';
+  }
+  const key = (name: string) => name.normalize().toLowerCase();
+  if (key(fields.start) === key(fields.end)) return 'Use different start and end properties.';
+  const reserved = new Set([
+    ...Object.keys(DEFAULT_FIELD_MAPPING), ...Object.values(DEFAULT_FIELD_MAPPING),
+    ...Object.keys(catalog.fieldMapping), ...Object.values(catalog.fieldMapping),
+    ...catalog.userFields.map((field) => field.key), catalog.identification.propertyName,
+    'tags', 'tag', 'aliases', 'alias', 'cssclasses', 'cssclass', 'position',
+    '__proto__', 'prototype', 'constructor'
+  ].map(key));
+  const collision = names.find((name) => reserved.has(key(name)));
+  return collision ? 'The property “' + collision + '” is reserved. Choose a different baseline property.' : null;
 }
 
 interface UndoEntry {
@@ -34,6 +56,10 @@ export class BaselineWriter {
   private undoStack: UndoEntry[] = [];
 
   constructor(private host: FrontmatterWriterHost) {}
+
+  private blocked(fields: BaselineFields): string | null {
+    return this.host.blockedReason() ?? baselineFieldError(fields, this.host.catalog());
+  }
 
   get canUndo(): boolean {
     return this.undoStack.length > 0;
@@ -56,8 +82,9 @@ export class BaselineWriter {
   ): Promise<BaselineWriteResult> {
     if (patches.length === 0) return { written: 0, failed: [], cancelled: false };
 
-    if (this.host.isSafeMode()) {
-      new Notice('TaskNotes Gantt: safe mode is on — the Gantt is read-only.');
+    const blocked = this.blocked(fields);
+    if (blocked) {
+      new Notice(blocked);
       return { written: 0, failed: [], cancelled: true };
     }
 
@@ -90,9 +117,10 @@ export class BaselineWriter {
   async undo(fields: { start: string; end: string }): Promise<BaselineWriteResult> {
     const entry = this.undoStack.pop();
     if (!entry) return { written: 0, failed: [], cancelled: true };
-    if (this.host.isSafeMode()) {
+    const blocked = this.blocked(fields);
+    if (blocked) {
       this.undoStack.push(entry);
-      new Notice('TaskNotes Gantt: safe mode is on — the Gantt is read-only.');
+      new Notice(blocked);
       return { written: 0, failed: [], cancelled: true };
     }
     const result = await this.write(entry.patches, fields);
@@ -108,13 +136,26 @@ export class BaselineWriter {
     let written = 0;
 
     for (const patch of patches) {
+      const blocked = this.blocked(fields);
+      if (blocked) {
+        new Notice(blocked);
+        return { written, failed, cancelled: true };
+      }
       const file = this.host.app.vault.getAbstractFileByPath(patch.path);
       if (!(file instanceof TFile)) {
         failed.push({ path: patch.path, error: 'File not found' });
         continue;
       }
       try {
-        await this.host.app.fileManager.processFrontMatter(file, (frontmatter) => {
+        await this.host.app.fileManager.processFrontMatter(file, (frontmatter: Record<string, unknown>) => {
+          // Check inside the atomic edit. A partial baseline or a later user edit
+          // must never be mistaken for two absent fields.
+          const reason = this.blocked(fields);
+          if (reason) throw new Error(reason);
+          if (frontmatter[fields.start] !== (patch.previousStart ?? undefined) ||
+              frontmatter[fields.end] !== (patch.previousEnd ?? undefined)) {
+            throw new Error('Baseline properties have changed or contain unrelated data.');
+          }
           // Deleting rather than writing null keeps the YAML clean: a `key:` with no
           // value would read back as a present-but-empty field.
           if (patch.start === null) delete frontmatter[fields.start];

@@ -1,4 +1,4 @@
-import { Notice, normalizePath, TFile, type App } from 'obsidian';
+import { Notice, normalizePath, type TFile, type App } from 'obsidian';
 
 /**
  * Saving an export into the vault.
@@ -48,62 +48,52 @@ export function exportPath(folder: string, baseName: string, format: ExportForma
   return normalizePath(trimmed === '' ? file : `${trimmed}/${file}`);
 }
 
-async function ensureFolder(app: App, path: string): Promise<void> {
-  const parent = path.slice(0, path.lastIndexOf('/'));
-  if (parent === '' || parent === path) return;
-  if (app.vault.getFolderByPath(parent)) return;
-  await app.vault.createFolder(parent);
-}
-
-/** Write a text export, then open it. */
-export async function saveTextExport(
-  app: App,
-  path: string,
-  contents: string
-): Promise<TFile | null> {
+/** Create only. Another export can win the same name between lookup and create. */
+async function saveNewFile(app: App, path: string, data: string | ArrayBuffer): Promise<TFile | null> {
   try {
-    await ensureFolder(app, path);
-    const existing = app.vault.getAbstractFileByPath(path);
-    if (existing instanceof TFile) {
-      await app.vault.process(existing, () => contents);
-      return existing;
+    path = normalizePath(path);
+    const parts = path.split('/');
+    if (parts.some((part) => !part.trim() || part.trim().startsWith('.') ||
+        /[\\:*?"<>|]/.test(part) || Array.from(part).some((c) => c.charCodeAt(0) < 32)) ||
+        parts[0]?.toLowerCase() === app.vault.configDir.toLowerCase()) {
+      throw new Error('Choose a folder inside the vault, outside its configuration folder.');
     }
-    const file = await app.vault.create(path, contents);
-    return file;
+    const slash = path.lastIndexOf('/');
+    if (slash > 0) {
+      const parent = path.slice(0, slash);
+      if (!app.vault.getFolderByPath(parent)) {
+        try {
+          await app.vault.createFolder(parent);
+        } catch (error) {
+          if (!app.vault.getFolderByPath(parent)) throw error;
+        }
+      }
+    }
+    const dot = path.lastIndexOf('.');
+    for (let n = 1; ; n++) {
+      const candidate = n === 1 ? path : path.slice(0, dot) + ' (' + n + ')' + path.slice(dot);
+      if (app.vault.getAbstractFileByPath(candidate)) continue;
+      try {
+        return typeof data === 'string'
+          ? await app.vault.create(candidate, data)
+          : await app.vault.createBinary(candidate, data);
+      } catch (error) {
+        if (!app.vault.getAbstractFileByPath(candidate)) throw error;
+      }
+    }
   } catch (error) {
-    new Notice(
-      `TaskNotes Gantt: could not write ${path}. ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-      8000
-    );
+    new Notice('TaskNotes Gantt: could not write ' + path + '. ' +
+      (error instanceof Error ? error.message : String(error)), 8000);
     return null;
   }
 }
 
-/** Write a binary export, then open it. */
-export async function saveBinaryExport(
-  app: App,
-  path: string,
-  data: ArrayBuffer
-): Promise<TFile | null> {
-  try {
-    await ensureFolder(app, path);
-    const existing = app.vault.getAbstractFileByPath(path);
-    if (existing instanceof TFile) {
-      await app.vault.modifyBinary(existing, data);
-      return existing;
-    }
-    return await app.vault.createBinary(path, data);
-  } catch (error) {
-    new Notice(
-      `TaskNotes Gantt: could not write ${path}. ${
-        error instanceof Error ? error.message : String(error)
-      }`,
-      8000
-    );
-    return null;
-  }
+export function saveTextExport(app: App, path: string, contents: string): Promise<TFile | null> {
+  return saveNewFile(app, path, contents);
+}
+
+export function saveBinaryExport(app: App, path: string, data: ArrayBuffer): Promise<TFile | null> {
+  return saveNewFile(app, path, data);
 }
 
 /**
