@@ -1,4 +1,4 @@
-import { BasesView, type BasesViewConfig, type QueryController } from 'obsidian';
+import { BasesView, type BasesViewRegistration, type QueryController } from 'obsidian';
 import type TaskNotesGanttPlugin from '../main';
 import { GanttController } from './controller';
 import { tasksFromEntries } from '../data/adapter-bases';
@@ -174,7 +174,8 @@ export class GanttBasesView extends BasesView {
  * actually chosen each time the menu opens.
  */
 export function ganttViewOptions(resourceField: () => string) {
-  return (_config: BasesViewConfig): unknown[] => [
+  type Options = ReturnType<NonNullable<BasesViewRegistration['options']>>;
+  return (): Options => [
     {
       displayName: 'Gantt',
       type: 'group',

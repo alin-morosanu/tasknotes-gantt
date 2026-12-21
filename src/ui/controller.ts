@@ -264,7 +264,6 @@ export class GanttController {
 
     // Vertical panning is the browser's; horizontal and pinch are ours, and without
     // this the page scrolls instead of the chart on a touch screen.
-    this.scrollEl.style.touchAction = 'pan-y';
     this.scrollEl.addEventListener('touchstart', this.onTouchStart, { passive: true });
     this.scrollEl.addEventListener('touchmove', this.onTouchMove, { passive: false });
     this.scrollEl.addEventListener('touchend', this.onTouchEnd, { passive: true });
@@ -1122,8 +1121,9 @@ export class GanttController {
     }
 
     const marker = this.offscreenHit(event.clientX, event.clientY);
+    this.scrollEl.toggleClass('tng-over-marker', Boolean(marker));
     if (marker) {
-      this.scrollEl.style.cursor = 'pointer';
+      this.scrollEl.style.removeProperty('cursor');
       this.scrollEl.title = `${marker.row.label} — off screen to the ${marker.side}. Click to scroll to it.`;
       if (marker.row.id !== this.hoveredId) {
         this.hoveredId = marker.row.id;
@@ -1231,6 +1231,7 @@ export class GanttController {
   }
 
   private onPointerLeave = (): void => {
+    this.scrollEl.removeClass('tng-over-marker');
     if (this.hoveredId === null) return;
     this.hoveredId = null;
     this.grid.setHovered(null);

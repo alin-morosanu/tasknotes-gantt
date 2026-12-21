@@ -448,7 +448,12 @@
  * scrolling and native scrollbars without the canvas needing to be as large as the
  * whole timeline. Its `top` is set in script to clear the ruler.
  */
+.tng-scroll.tng-over-marker {
+  cursor: pointer;
+}
+
 .tng-scroll {
+  touch-action: pan-y;
   position: absolute;
   top: 0;
   right: 0;

@@ -262,8 +262,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       name: 'Gantt',
       icon: 'chart-gantt',
       factory: (controller, containerEl) => new GanttBasesView(controller, containerEl, this),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      options: ganttViewOptions(() => this.settings.resourceField) as any
+      options: ganttViewOptions(() => this.settings.resourceField)
     });
 
     if (registered || attempt >= BASES_MAX_ATTEMPTS) return;
@@ -314,7 +313,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       existing[0] ?? this.app.workspace.getLeaf('tab');
     if (!leaf) return;
     await leaf.setViewState({ type: GANTT_VIEW_TYPE, active: true });
-    this.app.workspace.revealLeaf(leaf);
+    await this.app.workspace.revealLeaf(leaf);
   }
 
   /**

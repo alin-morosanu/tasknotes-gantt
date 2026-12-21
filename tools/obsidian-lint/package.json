@@ -1,0 +1,12 @@
+{
+  "name": "tasknotes-gantt-obsidian-lint",
+  "private": true,
+  "overrides": {
+    "minimatch@^9.0.5": "^11.0.8"
+  },
+  "devDependencies": {
+    "eslint": "^9.39.5",
+    "eslint-plugin-obsidianmd": "^0.6.0",
+    "typescript": "^5.9.3"
+  }
+}

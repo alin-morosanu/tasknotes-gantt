@@ -56,7 +56,7 @@ export function isTaskNote(
 
   if (ident.method === 'property') {
     const value = frontmatter[ident.propertyName];
-    if (value === undefined || value === null) return false;
+    if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return false;
     return String(value).toLowerCase() === ident.propertyValue.toLowerCase();
   }
 

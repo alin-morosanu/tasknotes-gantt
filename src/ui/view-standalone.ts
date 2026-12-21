@@ -9,8 +9,7 @@ import {
   exportPath,
   saveBinaryExport,
   saveTextExport,
-  svgToPng,
-  type ExportFormat
+  svgToPng
 } from '../export';
 import { exportSvg } from '../export/svg';
 import { exportCsv } from '../export/csv';
@@ -161,7 +160,7 @@ export class GanttStandaloneView extends ItemView {
 
     let file: import('obsidian').TFile | null = null;
 
-    switch (choice.format as ExportFormat) {
+    switch (choice.format) {
       case 'svg':
         file = await saveTextExport(this.app, path, buildSvg());
         break;

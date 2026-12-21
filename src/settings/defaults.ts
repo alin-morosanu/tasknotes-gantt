@@ -120,13 +120,13 @@ export function mergeSettings(stored: unknown): GanttSettings {
   const s = stored as Partial<GanttSettings>;
   const merged: GanttSettings = { ...DEFAULT_SETTINGS };
 
-  for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof GanttSettings)[]) {
+  function restore<K extends keyof GanttSettings>(key: K): void {
     const value = s[key];
-    if (value === undefined || value === null) continue;
-    if (typeof value !== typeof DEFAULT_SETTINGS[key]) continue;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (merged as any)[key] = value;
+    if (value !== undefined && value !== null && typeof value === typeof DEFAULT_SETTINGS[key]) {
+      merged[key] = value;
+    }
   }
+  for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof GanttSettings)[]) restore(key);
 
   // A seven-day pattern is assumed everywhere; a truncated array would silently make
   // some weekdays non-working.
@@ -183,7 +183,7 @@ function migrateNulSentinels(settings: GanttSettings): void {
   // Written as an escape, never as a literal: a raw NUL in the source is what made
   // `filter.ts` and `layout.ts` read as binary to every search tool in the first place.
   const fix = (value: string) =>
-    typeof value === 'string' ? value.replace(/\u0000/g, ' ') : value;
+    typeof value === 'string' ? value.replaceAll('\u0000', ' ') : value;
 
   settings.hiddenGroups = settings.hiddenGroups.map(fix);
   for (const [id, values] of Object.entries(settings.filter.facets)) {

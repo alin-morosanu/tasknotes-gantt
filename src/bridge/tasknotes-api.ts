@@ -135,7 +135,7 @@ export interface TaskNotesPlugin {
 
 /** Obsidian's plugin registry is internal API, so it is reached through a narrow cast. */
 interface AppWithPlugins extends App {
-  plugins?: { plugins?: Record<string, unknown>; enabledPlugins?: Set<string> };
+  plugins?: { plugins?: Record<string, TaskNotesPlugin>; enabledPlugins?: Set<string> };
 }
 
 export const TASKNOTES_PLUGIN_ID = 'tasknotes';
@@ -143,5 +143,5 @@ export const TASKNOTES_PLUGIN_ID = 'tasknotes';
 export function getTaskNotesPlugin(app: App): TaskNotesPlugin | null {
   const registry = (app as AppWithPlugins).plugins?.plugins;
   const plugin = registry?.[TASKNOTES_PLUGIN_ID];
-  return plugin ? (plugin as TaskNotesPlugin) : null;
+  return plugin ?? null;
 }

@@ -17,7 +17,8 @@
     "test:watch": "vitest",
     "lint": "eslint .",
     "preversion": "node scripts/changelog.mjs check && npm test",
-    "version": "node version-bump.mjs && node scripts/changelog.mjs release && git add manifest.json versions.json CHANGELOG.md"
+    "version": "node version-bump.mjs && node scripts/changelog.mjs release && git add manifest.json versions.json CHANGELOG.md",
+    "lint:obsidian": "node tools/obsidian-lint/node_modules/eslint/bin/eslint.js --config tools/obsidian-lint/eslint.config.mjs --max-warnings 0 src manifest.json package.json LICENSE"
   },
   "keywords": [
     "obsidian",

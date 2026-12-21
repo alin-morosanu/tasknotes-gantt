@@ -213,7 +213,7 @@ export function parseProposal(
 
   const version = input['version'];
   if (version !== undefined && version !== 1) {
-    errors.push({ operation: -1, message: `Unsupported proposal version: ${String(version)}.` });
+    errors.push({ operation: -1, message: `Unsupported proposal version: ${JSON.stringify(version)}.` });
   }
 
   const rawOperations = input['operations'];
@@ -352,7 +352,7 @@ export function parseProposal(
         }
 
         const type = raw['type'];
-        if (type !== undefined && !(REL_TYPES as readonly string[]).includes(String(type))) {
+        if (type !== undefined && !REL_TYPES.some((known) => known === type)) {
           errors.push({
             operation: index,
             message: `Unknown dependency type: ${JSON.stringify(type)}.`,
@@ -436,7 +436,7 @@ export function parseProposal(
           return;
         }
          
-        if (typeof value === 'string' && /[\u0000-\u001f\u007f]/.test(value)) {
+        if (typeof value === 'string' && Array.from(value).some((c) => c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127)) {
           errors.push({
             operation: index,
             message: '`value` must be a single line with no control characters.'

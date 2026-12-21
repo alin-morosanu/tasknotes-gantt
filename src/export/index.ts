@@ -127,7 +127,7 @@ export async function svgToPng(svg: string, scale = 2): Promise<ArrayBuffer | nu
   });
   if (!image) return null;
 
-  const canvas = document.createElement('canvas');
+  const canvas = createEl('canvas');
   canvas.width = canvasWidth;
   canvas.height = canvasHeight;
   const ctx = canvas.getContext('2d');
