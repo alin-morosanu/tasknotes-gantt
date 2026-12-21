@@ -92,7 +92,9 @@ first-class fields for this reason.
 
 Baseline property names must differ from one another and from reserved names,
 including the current TaskNotes mappings and user fields. `BaselineWriter` rechecks
-the stored values inside `processFrontMatter` before changing either property.
+the mappings, task identification settings and stored values inside `processFrontMatter`
+before changing either property. If TaskNotes cannot supply this information, the
+plugin skips baseline writes until it can verify the names.
 
 `GanttWriter` handles date and dependency changes. Both writers check safe mode and
 the live connection before editing. They share one in-memory `WriteHistory` that

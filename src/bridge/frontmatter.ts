@@ -17,7 +17,7 @@ import type { BaselineFields, BaselinePatch } from '../model/baseline';
 export interface FrontmatterWriterHost {
   app: App;
   blockedReason: () => string | null;
-  catalog: () => TaskNotesCatalog;
+  catalog: () => TaskNotesCatalog | null;
   confirmThreshold: () => number;
   confirm: (label: string, descriptions: string[]) => Promise<boolean>;
 }
@@ -48,7 +48,10 @@ export class BaselineWriter {
   constructor(private host: FrontmatterWriterHost, private history: WriteHistory) {}
 
   private blocked(fields: BaselineFields): string | null {
-    return this.host.blockedReason() ?? baselineFieldError(fields, this.host.catalog());
+    const reason = this.host.blockedReason();
+    if (reason) return reason;
+    const catalog = this.host.catalog();
+    return catalog ? baselineFieldError(fields, catalog) : 'Could not verify the current TaskNotes properties.';
   }
 
   async apply(
@@ -79,7 +82,7 @@ export class BaselineWriter {
   }
 
   private async write(patch: BaselinePatch, fields: BaselineFields): Promise<void> {
-    const blocked = this.blocked(fields);
+    const blocked = this.host.blockedReason();
     if (blocked) throw new Error(blocked);
     const file = this.host.app.vault.getAbstractFileByPath(patch.path);
     if (!(file instanceof TFile)) throw new Error('File not found');

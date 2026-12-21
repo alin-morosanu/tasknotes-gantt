@@ -96,6 +96,21 @@ export class TaskNotesBridge {
     return this.status.writable;
   }
 
+  /** A TaskNotes field can be remapped while a baseline preview is open. */
+  get baselineCatalog(): TaskNotesCatalog | null {
+    const api = this.api;
+    if (!api) return null;
+    try {
+      const fieldMapping = api.model.config().fieldMapping;
+      const userFields = api.catalog.userFields();
+      if (!fieldMapping || !Array.isArray(userFields) || !api.hasCapability('settings.snapshot')) return null;
+      return buildCatalog({ fieldMapping, userFields, settings: api.settings.snapshot() });
+    } catch {
+      // A cached catalog is enough to draw the chart, but unsafe for direct writes.
+      return null;
+    }
+  }
+
   /**
    * Connect to TaskNotes, waiting for it to finish loading.
    *

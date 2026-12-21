@@ -108,8 +108,9 @@ read the diff.
 ## Requirements
 
 - Obsidian 1.10.0 or later, for the Bases view API.
-- TaskNotes 4.12 or later for editing. Earlier versions, or TaskNotes disabled, fall
-  back to a read-only chart with a banner explaining why.
+- Editing requires TaskNotes 4.12 or later with a compatible API. Check the minimum
+  Obsidian version for your TaskNotes release too. Without a writable connection,
+  you can still view the chart.
 
 ## Install
 

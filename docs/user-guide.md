@@ -20,7 +20,8 @@ the plan those fields already describe, and lets you change it by dragging.
 ## Getting started
 
 **Requirements:** Obsidian 1.10.0 or later, and TaskNotes 4.12 or later for editing.
-Older TaskNotes versions, or TaskNotes disabled, give you a read-only chart.
+Your TaskNotes release may require a newer Obsidian version. Older TaskNotes
+versions, or TaskNotes disabled, give you a read-only chart.
 
 There are three ways to see a chart.
 

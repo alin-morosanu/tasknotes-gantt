@@ -58,7 +58,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
     this.baselineWriter = new BaselineWriter({
       app: this.app,
       blockedReason: () => this.writer.blockedReason(),
-      catalog: () => this.bridge.catalog,
+      catalog: () => this.bridge.baselineCatalog,
       confirmThreshold: () => this.settings.confirmThreshold,
       confirm: (label, descriptions) => confirmChanges(this.app, label, descriptions)
     }, this.writer.history);

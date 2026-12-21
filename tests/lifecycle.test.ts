@@ -60,6 +60,16 @@ describe('plugin lifecycle', () => {
     expect(bridge.catalog.fieldMapping.due).toBe('deadline');
   });
 
+  it('reads current mappings for baselines even after a successful connection', async () => {
+    const { bridge, api } = setup();
+    await bridge.connect();
+    expect(bridge.baselineCatalog).toBeNull();
+    api.model.config = () => ({ fieldMapping: { due: 'ganttBaselineEnd' } });
+    expect(bridge.baselineCatalog?.fieldMapping.due).toBe('ganttBaselineEnd');
+    api.model.config = () => { throw Error('Unavailable'); };
+    expect(bridge.baselineCatalog).toBeNull();
+  });
+
   it('cancels queued refreshes and detaches each event from the correct service', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('window', globalThis);

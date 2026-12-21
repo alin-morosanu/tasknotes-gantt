@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TFile, type App } from 'obsidian';
 import { WriteHistory } from '../src/bridge/history';
-import { BaselineWriter, baselineFieldError } from '../src/bridge/frontmatter';
+import { BaselineWriter, baselineFieldError, type FrontmatterWriterHost } from '../src/bridge/frontmatter';
 import { buildCatalog } from '../src/bridge/catalog';
 import { DEFAULT_BASELINE_FIELDS as fields } from '../src/model/baseline';
 import { saveTextExport, saveBinaryExport } from '../src/export';
@@ -17,7 +17,7 @@ function baselineHarness() {
   const data: Record<string, unknown> = {};
   const processFrontMatter = vi.fn(async (_: TFile, cb: (fm: typeof data) => void) => cb(data));
   const app = { vault: { getAbstractFileByPath: () => file }, fileManager: { processFrontMatter } };
-  const host = { app: app as unknown as App, catalog: () => catalog,
+  const host: FrontmatterWriterHost = { app: app as unknown as App, catalog: () => catalog,
     blockedReason: (): string | null => null, confirmThreshold: () => 10, confirm: async () => true };
   const history = new WriteHistory();
   return { writer: new BaselineWriter(host, history), history, host, data, processFrontMatter };
@@ -52,6 +52,25 @@ describe('baseline write safety', () => {
     data[fields.end] = 'other data';
     expect((await writer.apply([patch], fields, 'snapshot')).written).toBe(0);
     expect(data).toEqual({ [fields.end]: 'other data' });
+  });
+  it('skips a note if TaskNotes claims the property during confirmation', async () => {
+    const { writer, host, data, history } = baselineHarness();
+    host.confirmThreshold = () => 0;
+    host.confirm = async () => {
+      host.catalog = () => buildCatalog({ fieldMapping: { due: fields.end } });
+      return true;
+    };
+    const result = await writer.apply([patch], fields, 'snapshot');
+    expect(result.written).toBe(0);
+    expect(result.failed[0]?.error).toContain('reserved');
+    expect(data).toEqual({});
+    expect(history.nextLabel).toBeNull();
+  });
+  it('refuses to write when current properties cannot be verified', async () => {
+    const { writer, host, processFrontMatter } = baselineHarness();
+    host.catalog = () => null;
+    expect((await writer.apply([patch], fields, 'snapshot')).cancelled).toBe(true);
+    expect(processFrontMatter).not.toHaveBeenCalled();
   });
 });
 

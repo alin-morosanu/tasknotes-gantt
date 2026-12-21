@@ -47,7 +47,8 @@ export class GanttSettingTab extends PluginSettingTab {
     const s = this.plugin.settings;
     const next = { ...s, [key]: input.value.trim() };
     const problem = baselineFieldError(
-      { start: next.baselineStartField, end: next.baselineEndField }, this.plugin.bridge.catalog,
+      { start: next.baselineStartField, end: next.baselineEndField },
+      this.plugin.bridge.baselineCatalog ?? this.plugin.bridge.catalog,
       key === 'baselineStartField' ? 'start' : 'end'
     );
     if (problem) {
