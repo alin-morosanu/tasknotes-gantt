@@ -11,6 +11,6 @@
     "eslint": "^9.39.5",
     "eslint-plugin-obsidianmd": "^0.6.0",
     "obsidian": "1.10.0",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   }
 }
