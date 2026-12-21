@@ -24,6 +24,14 @@ function baselineHarness() {
 }
 
 describe('baseline write safety', () => {
+  it('lets the user repair two conflicting settings one at a time while writes stay blocked', () => {
+    const names = { start: fields.start, end: 'due' };
+    expect(baselineFieldError(names, catalog, 'start')).toBeNull();
+    expect(baselineFieldError(names, catalog, 'end')).toBeTruthy();
+    expect(baselineFieldError(names, catalog)).toBeTruthy();
+    expect(baselineFieldError({ ...names, end: fields.start }, catalog, 'end')).toBeTruthy();
+    expect(baselineFieldError(fields, catalog)).toBeNull();
+  });
   it.each(['status', 'State', 'due', 'blockedBy', 'tags', 'aliases', 'isTask', 'initiative',
     'ganttMilestone', '__proto__', 'constructor', '', '  ', 'a\nb', 'GANTTBASELINEEND'])('rejects %j even from stored settings', async (start) => {
     const { writer, processFrontMatter } = baselineHarness();

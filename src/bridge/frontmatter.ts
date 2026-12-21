@@ -22,9 +22,11 @@ export interface FrontmatterWriterHost {
   confirm: (label: string, descriptions: string[]) => Promise<boolean>;
 }
 
-/** Check both the shipped names and the vault's live TaskNotes mapping. */
-export function baselineFieldError(fields: BaselineFields, catalog: TaskNotesCatalog): string | null {
-  const names = [fields.start, fields.end];
+/** Settings can repair one legacy name at a time. Writes always validate both. */
+export function baselineFieldError(
+  fields: BaselineFields, catalog: TaskNotesCatalog, editing?: keyof BaselineFields
+): string | null {
+  const names = editing ? [fields[editing]] : [fields.start, fields.end];
   if (names.some((name) => !name || name !== name.trim() ||
     /[:#[\]{}]/.test(name) || Array.from(name).some((ch) => ch.charCodeAt(0) < 32))) {
     return 'Choose two non-empty, plain property names for baselines.';

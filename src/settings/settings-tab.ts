@@ -47,7 +47,8 @@ export class GanttSettingTab extends PluginSettingTab {
     const s = this.plugin.settings;
     const next = { ...s, [key]: input.value.trim() };
     const problem = baselineFieldError(
-      { start: next.baselineStartField, end: next.baselineEndField }, this.plugin.bridge.catalog
+      { start: next.baselineStartField, end: next.baselineEndField }, this.plugin.bridge.catalog,
+      key === 'baselineStartField' ? 'start' : 'end'
     );
     if (problem) {
       new Notice(problem);
@@ -262,7 +263,7 @@ export class GanttSettingTab extends PluginSettingTab {
       );
     });
 
-    row('Baseline properties', 'Frontmatter properties this plugin writes the baseline to. They are its own, not TaskNotes\u2019.', (setting) => {
+    row('Baseline properties', 'Choose separate start and end properties for baselines. TaskNotes properties are reserved.', (setting) => {
       setting.addText((text) => {
         text.setPlaceholder('ganttBaselineStart').setValue(s.baselineStartField);
         text.inputEl.onchange = () => void this.saveBaselineName('baselineStartField', text.inputEl);
