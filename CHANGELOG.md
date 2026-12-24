@@ -11,6 +11,8 @@ the release whose tag matches `manifest.json` exactly.
 
 ### Fixed
 
+- Off-screen task arrows and their click targets stay clear of the vertical
+  scrollbar, including overlay scrollbars on macOS.
 - Task discovery skips folders excluded by TaskNotes before looking up cached
   metadata in Obsidian or opening notes in the CLI and MCP server.
 - The CLI and MCP server support custom vault configuration folders through

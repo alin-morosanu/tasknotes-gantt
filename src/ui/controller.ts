@@ -14,9 +14,10 @@ import {
   DEFAULT_METRICS,
   barRect,
   edgesAtPoint,
+  hitsOffscreenMarker,
   hitZone,
+  offscreenMarkers,
   offscreenSide,
-  OFFSCREEN_ZONE,
   prepareCanvas,
   renderChart,
   type ChartMetrics,
@@ -1136,14 +1137,12 @@ export class GanttController {
     const bar = hit?.row.bar;
     if (!hit || !bar || hit.row.kind === 'capacity') return null;
 
-    const rect = this.scrollEl.getBoundingClientRect();
-    const width = this.scrollEl.clientWidth;
-    const side = offscreenSide(bar, this.scale, this.scrollEl.scrollLeft, width);
+    const markers = offscreenMarkers(this.scrollEl);
+    const side = offscreenSide(bar, this.scale, this.scrollEl.scrollLeft, markers.width);
     if (side === null) return null;
 
-    const x = clientX - rect.left;
-    const inZone = side === 'left' ? x <= OFFSCREEN_ZONE : x >= width - OFFSCREEN_ZONE;
-    return inZone ? { row: hit.row, side } : null;
+    const x = clientX - this.scrollEl.getBoundingClientRect().left;
+    return hitsOffscreenMarker(markers, side, x) ? { row: hit.row, side } : null;
   }
 
   /** Scroll horizontally until a bar is comfortably in view. */
@@ -1740,6 +1739,7 @@ export class GanttController {
       palette: readPalette(this.containerEl),
       metrics: this.metrics,
       statuses: this.host.catalog().statuses,
+      markers: offscreenMarkers(this.scrollEl),
       viewport: {
         scrollTop: this.scrollEl.scrollTop,
         height: Math.max(0, height - this.metrics.headerHeight),
