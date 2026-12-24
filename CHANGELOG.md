@@ -9,11 +9,18 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-24
+
 ### Added
 
-- Use **Undo** and **Redo** in the chart to reverse and reapply task edits.
-  A group move or cascade counts as one action. With the timeline focused,
-  press Ctrl/Cmd+Z to undo and Ctrl/Cmd+Shift+Z to redo.
+- **Undo** and **Redo** now appear next to **Today** in the Gantt toolbar,
+  above Bases charts and in editable embeds. Hover over a button to see
+  which change it will affect.
+- With the timeline focused, press **Ctrl/Cmd+Z** to undo and
+  **Ctrl/Cmd+Shift+Z** to redo. Both actions are also in the command palette.
+- Restore or reapply the last 50 changes to dates, dependencies and baselines
+  across charts in the same vault. A group move or cascade counts as one
+  action. Reloading the plugin clears the history.
 
 ## [0.3.1] - 2026-12-24
 
@@ -144,7 +151,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.1...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.2...HEAD
+[0.3.2]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.1...0.3.2
 [0.3.1]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.0...0.3.1
 [0.3.0]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.2...0.2.0
