@@ -9,6 +9,12 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Added
+
+- Use **Undo** and **Redo** in the chart to reverse and reapply task edits.
+  A group move or cascade counts as one action. With the timeline focused,
+  press Ctrl/Cmd+Z to undo and Ctrl/Cmd+Shift+Z to redo.
+
 ## [0.3.1] - 2026-12-24
 
 ### Fixed

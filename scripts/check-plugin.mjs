@@ -74,6 +74,7 @@ assert.equal(plugin.bases, 'tasknotesGanttChart');
 assert.ok(plugin.settingsTab);
 assert.equal(plugin.language, 'tngantt');
 assert.ok(commands.has('open-gantt-view') && commands.has('undo-last-change'));
+assert.ok(commands.has('redo-last-change'));
 assert.equal(plugin.bridge.isWritable, false);
 assert.equal(plugin.readTasks().length, 1);
 await plugin.setBaseline();

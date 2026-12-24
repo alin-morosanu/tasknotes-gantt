@@ -290,3 +290,110 @@ describe('undo across changes', () => {
     expect(h.writer.canUndo).toBe(false);
   });
 });
+
+describe('redo across changes', () => {
+  it('replays successful edits in order and keeps each batch as one action', async () => {
+    const h = harness();
+    expect((await h.writer.redo()).cancelled).toBe(true);
+    h.failOn('b.md');
+    await h.writer.apply(['a.md', 'b.md', 'c.md'].map((p) => patch(p)), { label: 'Cascade' });
+    h.failOn(null);
+    await h.writer.addDependency('d.md', 'c.md', 'FINISHTOSTART');
+    await h.writer.undo();
+    await h.writer.undo();
+    expect(h.writer.nextRedoLabel).toBe('Cascade');
+    h.updates.length = 0;
+    expect((await h.writer.redo()).written).toBe(2);
+    expect(h.updates.map((u) => [u.path, u.fields])).toEqual([
+      ['a.md', { scheduled: '2026-04-15' }], ['c.md', { scheduled: '2026-04-15' }]
+    ]);
+    expect(h.writer.nextUndoLabel).toBe('Cascade');
+    expect(h.writer.nextRedoLabel).toBe('Link dependency');
+    await h.writer.redo();
+    expect(h.links).toEqual(['d.md:c:FINISHTOSTART:', 'd.md:c', 'd.md:c:FINISHTOSTART:']);
+    expect(h.writer.canRedo).toBe(false);
+    await h.writer.undo();
+    expect((await h.writer.undo()).written).toBe(2);
+    expect(h.writer.canUndo).toBe(false);
+  });
+
+  it('retains redo after blocked, cancelled or failed writes, then drops it after a new edit', async () => {
+    const h = harness();
+    await h.writer.apply([patch('a.md')], { label: 'First' });
+    await h.writer.undo();
+    h.setSafeMode(true);
+    expect((await h.writer.redo()).cancelled).toBe(true);
+    h.setSafeMode(false);
+    h.setThreshold(0);
+    h.setConfirmResult(false);
+    await h.writer.apply([patch('b.md')], { label: 'Cancelled' });
+    h.setConfirmResult(true);
+    h.failOn('b.md');
+    await h.writer.apply([patch('b.md')], { label: 'Failed' });
+    expect(h.writer.nextRedoLabel).toBe('First');
+    expect(h.updates).toHaveLength(2);
+    h.failOn(null);
+    await h.writer.apply([patch('b.md')], { label: 'Second' });
+    expect(h.writer.canRedo).toBe(false);
+    expect(h.writer.nextUndoLabel).toBe('Second');
+  });
+
+  it('retries only failed parts of redo and reunites the group on undo', async () => {
+    const h = harness();
+    await h.writer.apply([patch('a.md'), patch('b.md')], { label: 'Group' });
+    await h.writer.undo();
+    h.updates.length = 0;
+    h.failOn('b.md');
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.writer.nextRedoLabel).toBe('Group');
+    expect(h.writer.nextUndoLabel).toBe('Group');
+    h.failOn(null);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.writer.canRedo).toBe(false);
+    expect((await h.writer.undo()).written).toBe(2);
+    expect(h.updates.map((u) => u.path)).toEqual(['a.md', 'b.md', 'b.md', 'a.md']);
+  });
+
+  it('discards the undone portion of a split group when branching history', async () => {
+    const h = harness();
+    await h.writer.apply([patch('a.md'), patch('b.md')], { label: 'Group' });
+    h.failOn('b.md');
+    expect((await h.writer.undo()).written).toBe(1);
+    h.failOn(null);
+    await h.writer.apply([patch('c.md')], { label: 'New' });
+    await h.writer.undo();
+    await h.writer.undo();
+    h.updates.length = 0;
+    await h.writer.redo();
+    await h.writer.redo();
+    expect(h.updates.map((u) => u.path)).toEqual(['b.md', 'c.md']);
+  });
+
+  it('keeps the last 50 actions and does not grow the history through replays', async () => {
+    const h = harness();
+    for (let i = 1; i <= 51; i++) {
+      await h.writer.apply([patch(i + '.md')], { label: 'Move ' + i });
+    }
+    for (let i = 0; i < 50; i++) await h.writer.undo();
+    expect(h.writer.canUndo).toBe(false);
+    expect(h.writer.nextRedoLabel).toBe('Move 2');
+    for (let i = 0; i < 50; i++) await h.writer.redo();
+    expect(h.writer.canRedo).toBe(false);
+    expect(h.writer.nextUndoLabel).toBe('Move 51');
+  });
+
+  it('notifies controls while busy and rejects overlapping replays', async () => {
+    const h = harness();
+    await h.writer.apply([patch('a.md')], { label: 'Move' });
+    await h.writer.undo();
+    const states: boolean[] = [];
+    const dispose = h.writer.history.onChange(() => states.push(h.writer.history.isBusy));
+    const first = h.writer.redo();
+    expect((await h.writer.redo()).cancelled).toBe(true);
+    await first;
+    dispose();
+    await h.writer.undo();
+    expect(states).toEqual([true, false]);
+    expect(h.updates).toHaveLength(4);
+  });
+});

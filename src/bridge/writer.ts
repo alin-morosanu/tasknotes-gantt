@@ -40,6 +40,14 @@ export class GanttWriter {
     return this.history.nextLabel;
   }
 
+  get canRedo(): boolean {
+    return this.history.nextRedoLabel !== null;
+  }
+
+  get nextRedoLabel(): string | null {
+    return this.history.nextRedoLabel;
+  }
+
   /** Expire echo markers on use so a disabled plugin holds no cleanup timers. */
   isOwnEcho(correlationId: string | undefined, path: string | undefined): boolean {
     const now = Date.now();
@@ -80,6 +88,11 @@ export class GanttWriter {
   async undo(): Promise<WriteResult> {
     if (this.blocked()) return cancelled();
     return this.history.undo();
+  }
+
+  async redo(): Promise<WriteResult> {
+    if (this.blocked()) return cancelled();
+    return this.history.redo();
   }
 
   private async mutate(

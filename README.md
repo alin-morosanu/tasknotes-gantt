@@ -35,8 +35,9 @@ the plan those fields already describe — and lets you change it by dragging.
 - **AI-operable.** A headless CLI and an MCP server over the same scheduling engine, so
   an agent can read the plan, propose changes, check what they would break, and write
   them — with a dry run by default and an undo for every write.
-- **Editing controls.** Turn on safe mode for a read-only chart, confirm bulk changes,
-  and undo date, dependency and baseline edits within the current session.
+- **Editing controls.** Use **Undo** and **Redo** for date, dependency and baseline
+  edits in the current session. Confirm bulk changes or turn on safe mode for a
+  read-only chart.
 
 Full keyboard control, pinch to zoom on touch, and a print stylesheet.
 

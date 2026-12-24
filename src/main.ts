@@ -9,6 +9,7 @@ import { GanttEmbed } from './ui/view-embed';
 import { GANTT_BASES_VIEW_TYPE, GanttBasesView, ganttViewOptions } from './ui/view-bases';
 import type { GanttTask } from './types';
 import { GanttWriter } from './bridge/writer';
+import type { HistoryAction } from './bridge/history';
 import { TaskNotesEvents } from './bridge/events';
 import { confirmChanges } from './ui/confirm-modal';
 import { GanttSettingTab } from './settings/settings-tab';
@@ -110,7 +111,13 @@ export default class TaskNotesGanttPlugin extends Plugin {
     this.addCommand({
       id: 'undo-last-change',
       name: 'Undo last change',
-      callback: () => void this.undoLastChange()
+      callback: () => void this.replayChange('undo')
+    });
+
+    this.addCommand({
+      id: 'redo-last-change',
+      name: 'Redo last change',
+      callback: () => void this.replayChange('redo')
     });
 
     this.addCommand({
@@ -229,13 +236,13 @@ export default class TaskNotesGanttPlugin extends Plugin {
     }
   }
 
-  private async undoLastChange(): Promise<void> {
-    if (this.writer.canUndo) {
-      const result = await this.writer.undo();
-      if (result.written > 0) this.refreshViews();
+  private async replayChange(action: HistoryAction): Promise<void> {
+    if (!(action === 'undo' ? this.writer.canUndo : this.writer.canRedo)) {
+      new Notice(`TaskNotes Gantt Planner: nothing to ${action}.`);
       return;
     }
-    new Notice('TaskNotes Gantt Planner: nothing to undo.');
+    const result = await this.writer[action]();
+    if (result.written > 0) this.refreshViews();
   }
 
   private async toggleSafeMode(): Promise<void> {

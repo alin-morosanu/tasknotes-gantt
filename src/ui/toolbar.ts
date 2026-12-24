@@ -1,5 +1,7 @@
 import { setIcon, setTooltip } from 'obsidian';
 import type { GanttController } from './controller';
+import type { HistoryAction } from '../bridge/history';
+import type { GanttWriter } from '../bridge/writer';
 import type { GanttSettings } from '../settings/defaults';
 import type { GroupBy, SortKey } from '../render/layout';
 import { resourceGroupLabel } from '../model/filter';
@@ -50,6 +52,48 @@ function iconButton(
   return button;
 }
 
+/** All editable views share the same vault session history. */
+export function buildHistoryControls(
+  parent: HTMLElement, writer: GanttWriter, replay: (action: HistoryAction) => void
+): { refresh: () => void; dispose: () => void } {
+  const group = parent.createDiv({ cls: 'tng-history', attr: { role: 'group', 'aria-label': 'Chart history' } });
+  const actions = (['undo', 'redo'] as const).map((action) => {
+    const label = action === 'undo' ? 'Undo' : 'Redo';
+    const button = group.createEl('button', {
+      cls: 'tng-toolbar-button',
+      attr: {
+        type: 'button',
+        'data-action': action,
+        'aria-keyshortcuts': action === 'undo'
+          ? 'Control+Z Meta+Z'
+          : 'Control+Shift+Z Meta+Shift+Z Control+Y'
+      }
+    });
+    setIcon(button.createSpan(), action + '-2');
+    button.createSpan({ text: label });
+    button.addEventListener('click', () => replay(action));
+    return { action, label, button };
+  });
+  const refresh = () => {
+    const blocked = writer.blockedReason();
+    for (const { action, label, button } of actions) {
+      const next = action === 'undo' ? writer.nextUndoLabel : writer.nextRedoLabel;
+      button.disabled = writer.history.isBusy || blocked !== null || next === null;
+      const detail = blocked ?? next;
+      setTooltip(button, detail ? `${label} — ${detail}` : `Nothing to ${action}`);
+    }
+  };
+  refresh();
+  const unsubscribe = writer.history.onChange(refresh);
+  return {
+    refresh,
+    dispose: () => {
+      unsubscribe();
+      group.remove();
+    }
+  };
+}
+
 function select<T extends string>(
   parent: HTMLElement,
   labels: Record<T, string>,
@@ -85,6 +129,8 @@ export function buildToolbar(containerEl: HTMLElement, host: ToolbarHost): HTMLE
   iconButton(bar, 'zoom-in', 'Zoom in', () => host.controller.zoomIn());
   iconButton(bar, 'calendar-clock', 'Scroll to today', () => host.controller.scrollToToday());
 
+  bar.createDiv({ cls: 'tng-toolbar-divider' });
+  host.controller.mountHistory(bar);
   bar.createDiv({ cls: 'tng-toolbar-divider' });
 
   const groupLabels = { ...GROUP_LABELS, assignee: resourceGroupLabel(host.settings.resourceField) };
