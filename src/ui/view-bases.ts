@@ -58,6 +58,7 @@ export class GanttBasesView extends BasesView {
       },
       this.chartEl
     );
+    this.controller.mountHistory(this.bannersEl);
   }
 
   onunload(): void {

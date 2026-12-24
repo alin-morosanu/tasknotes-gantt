@@ -178,18 +178,34 @@ left is finish-to-start, left to left is start-to-start, and so on — all four 
 are supported. A link that would create a circular dependency turns the line red and is
 refused before anything is written.
 
+### Undo and redo
+
+Use **Undo** and **Redo** next to **Today** in the chart toolbar. Hover over
+either button to see the change it will affect. The same controls appear above
+Bases charts and editable embeds. You can also run **Undo last change** and
+**Redo last change** from the command palette.
+
+With the timeline focused, press **Cmd+Z** on Mac or **Ctrl+Z** on Windows and
+Linux to undo. Add **Shift** to redo. **Ctrl+Y** also works for redo. These
+shortcuts leave text editing in notes and filter fields alone.
+
+All charts in this vault share the last 50 successful changes in the current
+plugin session. Moves, resizes, dependency edits and baseline changes are
+included. A group move, cascade or scheduling batch counts as one action.
+Changing filters, zoom or selection leaves the history untouched.
+
+If a change partly fails, fix the problem and use the same button again to
+retry just the remaining tasks. A new successful edit clears Redo. Reloading
+the plugin clears both histories.
+
 ### Safety
 
-Editing writes to your real notes, so there are three gates:
+These settings control writes to your notes.
 
 - **Safe mode** is off by default. Turn it on from the command palette or settings
-  to block task edits, including baseline changes and undo. A banner shows when it is on.
+  to block task edits, including baseline changes, Undo and Redo. A banner shows when it is on.
 - **Confirmation** for any change touching more than the threshold number of tasks
   (default 10). The dialog lists every edit, not just a count.
-- **Undo last change** works backwards through the last 50 date, baseline and
-  dependency edits in this plugin session. A cascade counts as one change. Only
-  successful edits enter the history. If an undo partly fails, fix the problem and
-  run Undo again to retry the remaining tasks. Reloading the plugin clears the history.
 
 All date changes go through TaskNotes' own API, so it keeps `dateModified`, its caches
 and its other views correct.
@@ -408,6 +424,8 @@ The chart is fully operable without a pointer. Click it, or tab to it, then:
 | --- | --- |
 | ↑ / ↓ | Move between tasks |
 | Home / End | First / last task |
+| Ctrl/Cmd + Z | Undo the last chart edit |
+| Ctrl/Cmd + Shift + Z or Ctrl + Y | Redo the last undone edit |
 | S | Toggle Select mode |
 | Space | In Select mode, add or remove the focused task |
 | Shift + ↑ / ↓ | In Select mode, extend the selection by one task |

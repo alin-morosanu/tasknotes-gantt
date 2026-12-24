@@ -101,10 +101,11 @@ export class GanttEmbed extends MarkdownRenderChild {
     this.controller = null;
     this.containerEl.empty();
 
+    const editable = config.editable && this.plugin.writer.blockedReason() === null;
+    const controls = editable ? this.containerEl.createDiv({ cls: 'tng-toolbar' }) : null;
     const chartEl = this.containerEl.createDiv({ cls: 'tng-embed-chart' });
     chartEl.style.height = `${config.height}px`;
 
-    const editable = config.editable && this.plugin.writer.blockedReason() === null;
     this.controller = new GanttController(
       {
         app: this.plugin.app,
@@ -117,6 +118,7 @@ export class GanttEmbed extends MarkdownRenderChild {
       },
       chartEl
     );
+    if (controls) this.controller.mountHistory(controls);
     this.controller.setTasks(tasks);
 
     if (this.controller.taskCount === 0) {

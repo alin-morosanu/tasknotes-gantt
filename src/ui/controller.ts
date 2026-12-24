@@ -74,6 +74,8 @@ import { DailyFooter } from './daily-footer';
 import type { FullScheduleResult } from '../model/schedule';
 import { wouldCreateCycle } from '../model/graph';
 import type { GanttWriter } from '../bridge/writer';
+import type { HistoryAction } from '../bridge/history';
+import { buildHistoryControls } from './toolbar';
 
 /**
  * Owns chart state and drives the render loop.
@@ -168,6 +170,7 @@ export class GanttController {
   private includedTasks: GanttTask[] = [];
   private dailyLoad: DailyLoad | null = null;
   private footer: DailyFooter;
+  private historyControls?: ReturnType<typeof buildHistoryControls>;
   private capacity: CapacityResult | null = null;
   private baselines: Map<TaskPath, Baseline> = new Map();
   private variances: Map<TaskPath, Variance> = new Map();
@@ -303,6 +306,22 @@ export class GanttController {
   private pinchStartDistance = 0;
   private pinchStartPxPerDay = 0;
 
+  mountHistory(parent: HTMLElement): void {
+    if (!this.host.writer) return;
+    this.historyControls?.dispose();
+    this.historyControls = buildHistoryControls(parent, this.host.writer, (action) => {
+      this.scrollEl.focus({ preventScroll: true });
+      void this.replayChange(action);
+    });
+  }
+
+  private async replayChange(action: HistoryAction): Promise<void> {
+    const { writer } = this.host;
+    if (!writer || this.disposed || this.pointerId !== null || writer.history.isBusy) return;
+    const result = await writer[action]();
+    if (result.written && !this.disposed) this.host.onChanged?.();
+  }
+
   /** Move keyboard focus, keeping it on screen. */
   private moveFocus(delta: number, extend = false): void {
     if (this.rows.length === 0) return;
@@ -366,7 +385,15 @@ export class GanttController {
       return;
     }
     if (event.ctrlKey || event.metaKey) {
-      if (this.selecting && event.key.toLowerCase() === 'a') {
+      const key = event.key.toLowerCase();
+      const ctrlY = key === 'y' && event.ctrlKey && !event.shiftKey;
+      if (this.host.writer && !event.altKey && !event.isComposing && (key === 'z' || ctrlY)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) void this.replayChange(ctrlY || event.shiftKey ? 'redo' : 'undo');
+        return;
+      }
+      if (this.selecting && key === 'a') {
         event.preventDefault();
         event.stopPropagation();
         this.selectedIds = selectablePaths(this.rows);
@@ -625,6 +652,7 @@ export class GanttController {
 
   /** Replace the data set and rebuild everything derived from it. */
   setTasks(tasks: GanttTask[]): void {
+    this.historyControls?.refresh();
     this.unfiltered = tasks;
     // Filtering happens before progress and geometry so everything downstream — the
     // critical path, the load histogram, the exports — describes the visible set
@@ -1789,6 +1817,7 @@ export class GanttController {
 
   dispose(): void {
     this.disposed = true;
+    this.historyControls?.dispose();
     this.taskMenu?.hide();
     this.cancelGesture();
     this.resizeObserver?.disconnect();

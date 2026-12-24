@@ -108,6 +108,21 @@ describe('new vault files', () => {
 });
 
 describe('baseline undo', () => {
+  it('replays a baseline only if the original properties still match', async () => {
+    const { writer, data, history } = baselineHarness();
+    await writer.apply([patch], fields, 'snapshot');
+    await history.undo();
+    data[fields.start] = 'changed elsewhere';
+    expect((await history.redo()).failed).toHaveLength(1);
+    expect(data[fields.start]).toBe('changed elsewhere');
+    expect(history.nextRedoLabel).toBe('snapshot');
+    delete data[fields.start];
+    expect((await history.redo()).written).toBe(1);
+    expect(data).toEqual({ [fields.start]: patch.start, [fields.end]: patch.end });
+    expect(history.nextLabel).toBe('snapshot');
+    expect(history.nextRedoLabel).toBeNull();
+  });
+
   it('uses the original field names, retains blocked entries and skips failed writes', async () => {
     const { writer, host, data, history, processFrontMatter } = baselineHarness();
     const names = { ...fields };

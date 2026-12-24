@@ -54,6 +54,29 @@
   color: var(--text-normal);
 }
 
+.tng-history {
+  display: inline-flex;
+  gap: var(--size-2-2);
+}
+
+.tng-history .tng-toolbar-button {
+  gap: var(--size-2-2);
+  font-size: var(--font-ui-smaller);
+}
+
+.tng-history .tng-toolbar-button svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.tng-history .tng-toolbar-button:disabled {
+  color: var(--text-muted);
+  opacity: 0.55;
+  background: transparent;
+  cursor: default;
+}
+
 .tng-toolbar-button.is-active {
   color: var(--text-accent);
   border-color: var(--background-modifier-border);
@@ -657,6 +680,8 @@
   .tng-chart .tng-selection-box,
   .tng-chart .tng-grid-header .tng-select-mode,
   .tng-chart .tng-selection-check,
+  .tng-view .tng-history,
+  .tng-embed .tng-toolbar,
   .tng-view .tng-toolbar,
   .tng-chart .tng-splitter {
     display: none;
