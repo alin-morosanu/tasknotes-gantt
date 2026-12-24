@@ -378,20 +378,44 @@ the file to the format in CI:
 
 ## Releasing
 
+Only the repository owner, [@alin-morosanu](https://github.com/alin-morosanu),
+merges into `main` and creates release tags. Keep the owner as the sole account
+with write access. GitHub also grants [release management](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+to collaborators with write access, even when a tag already exists. Contributors
+can send pull requests from forks.
+
+Start with a clean branch containing the changes to release. Select the bump
+using [Versioning](#versioning). For a patch, run the following commands.
+
 ```sh
-npm version patch        # or minor, or major — see Versioning
-git push --follow-tags
+npm version patch --no-git-tag-version
+version=$(node -p "require('./manifest.json').version")
+git add package.json package-lock.json manifest.json versions.json CHANGELOG.md
+git diff --cached --check
+git commit -m "Prepare TaskNotes Gantt Planner $version"
+git push -u origin HEAD
 ```
 
-`npm version` refuses to run on a dirty tree. Then, in order:
+The version hooks check the changelog, run the tests, update the version files
+and move `[Unreleased]` into a dated section. The tag waits until after the merge.
 
-1. **`preversion`** checks the changelog has something under `[Unreleased]` and runs
-   the full test suite. Either failing stops the release before any file changes.
-2. npm bumps `package.json`.
-3. **`version`** writes the new version into `manifest.json` and `versions.json`, and
-   moves `[Unreleased]` into a dated section of `CHANGELOG.md`.
-4. npm commits all of it as one commit named after the version, and tags it — `0.1.1`,
-   with no `v`.
+Open a pull request against `main`. Keep it up to date, resolve review conversations
+and wait for the required GitHub Actions `verify` check. Merge the pull request as
+the owner. Run the following commands in the same shell and enter the release
+pull request number when prompted. The checks ensure that the tag points to the reviewed
+merge commit on `main` and that its version matches the planned release.
+
+```sh
+echo "Enter the merged release PR number"
+read -r pr &&
+  git fetch origin main &&
+  git switch main &&
+  git merge --ff-only origin/main &&
+  test "$(git rev-parse HEAD)" = "$(gh pr view "$pr" --json mergeCommit --jq '.mergeCommit.oid')" &&
+  test "$version" = "$(node -p "require('./manifest.json').version")" &&
+  git tag -a "$version" -m "TaskNotes Gantt Planner $version" HEAD &&
+  git push origin "refs/tags/$version"
+```
 
 Pushing the tag starts the **release workflow**, which runs the audit and the tests
 again, builds, refuses to continue if the tag and `manifest.json` disagree or the
@@ -399,6 +423,8 @@ changelog has no section for the version, and publishes `main.js`, `manifest.jso
 `styles.css` with that changelog section as the release notes. A separate job
 downloads the build output and creates GitHub build provenance attestations for
 all three files before publishing. The build job has read-only permissions.
+The publishing job checks that the owner pushed the tag and initiated the current
+run, including any rerun. GitHub lists `github-actions[bot]` as the publisher.
 
 To verify the downloaded files with the GitHub CLI, run the following in their folder.
 

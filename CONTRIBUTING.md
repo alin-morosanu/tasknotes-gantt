@@ -1,7 +1,15 @@
 # Contributing
 
-Thanks for wanting to improve TaskNotes Gantt Planner. [Development](docs/development.md) has
-the full setup; this page is what a pull request needs.
+Thanks for helping improve TaskNotes Gantt Planner. See [Development](docs/development.md)
+for setup instructions.
+
+Fork the repository, push your changes to a branch in your fork, and open a pull
+request against `main`. Explain what changed and how you tested it. Please keep
+the branch up to date and resolve review conversations.
+
+Only [@alin-morosanu](https://github.com/alin-morosanu) can merge into `main`.
+Every change, including the owner's, goes through a pull request and must pass
+the GitHub Actions `verify` check.
 
 ## Before you open a pull request
 
@@ -51,5 +59,5 @@ those sections describe.
 
 ## Releases
 
-Maintainers cut releases; you do not need to bump versions in a pull request. The
-process is in [Development → Releasing](docs/development.md#releasing).
+Leave version numbers and tags to the repository owner. See
+[Development → Releasing](docs/development.md#releasing) for the release process.
