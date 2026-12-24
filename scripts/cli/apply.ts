@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { GanttTask, ResolvedDependency, TaskNotesCatalog, TaskPath } from '../src/types';
-import { DEFAULT_REL_TYPE } from '../src/types';
-import { idFor, type IdMap } from '../src/agent/ids';
-import type { Operation, Proposal } from '../src/agent/proposal';
+import type { GanttTask, ResolvedDependency, TaskNotesCatalog, TaskPath } from '../../src/types';
+import { DEFAULT_REL_TYPE } from '../../src/types';
+import { idFor, type IdMap } from '../../src/agent/ids';
+import type { Operation, Proposal } from '../../src/agent/proposal';
 import { editFrontmatter, type KeyEdit, type YamlItem } from './frontmatter';
 import { parseFrontmatter, splitNote } from './vault';
 
@@ -31,6 +31,15 @@ export interface WritePlan {
   writes: FileWrite[];
   /** The proposal that returns the vault to its current state. */
   undo: Proposal;
+}
+
+function fieldValue(key: string, value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  // set_field cannot represent a list or map in the undo proposal.
+  throw new Error(`Cannot safely overwrite a structured field: ${key}`);
 }
 
 function sameDate(a: { raw: string } | null, b: { raw: string } | null): boolean {
@@ -132,12 +141,12 @@ export function planWrites(
       const was = previous.extra[key];
       const now = task.extra[key];
       if (was === now) continue;
-      edits.push({ key, value: now === undefined || now === null ? null : String(now) });
+      edits.push({ key, value: fieldValue(key, now) });
       undoOperations.push({
         op: 'set_field',
         id,
         field: key,
-        value: was === undefined || was === null ? null : String(was)
+        value: fieldValue(key, was)
       });
     }
 

@@ -1,7 +1,7 @@
 import type { App, CachedMetadata, TFile } from 'obsidian';
-import type { GanttTask, TaskIdentification, TaskNotesCatalog } from '../types';
+import type { GanttTask, TaskNotesCatalog } from '../types';
 import { normalizeTask, type NormalizeContext, type RawTaskRecord } from './normalize';
-import { frontmatterTags, isTaskNote as matchesIdentification } from './identify';
+import { frontmatterTags, isExcludedPath, matchesTaskMetadata } from './identify';
 
 /**
  * Reads tasks straight from Obsidian's metadata cache.
@@ -33,25 +33,6 @@ function collectTags(cache: CachedMetadata | null): string[] {
   return [...tags];
 }
 
-/**
- * Does this note qualify as a TaskNotes task?
- *
- * Delegates to the shared rule so the headless reader used by the CLI and this one
- * cannot disagree about which notes are tasks.
- */
-export function isTaskNote(
-  file: TFile,
-  cache: CachedMetadata | null,
-  ident: TaskIdentification
-): boolean {
-  return matchesIdentification(
-    file.path,
-    cache?.frontmatter ?? {},
-    collectTags(cache),
-    ident
-  );
-}
-
 export class VaultAdapter {
   constructor(
     private app: App,
@@ -70,11 +51,14 @@ export class VaultAdapter {
 
   /** Read one file as a task, or null when it does not qualify. */
   readTask(file: TFile): GanttTask | null {
+    const ident = this.catalog.identification;
+    if (isExcludedPath(file.path, ident)) return null;
     const cache = this.app.metadataCache.getFileCache(file);
-    if (!isTaskNote(file, cache, this.catalog.identification)) return null;
+    const frontmatter = cache?.frontmatter ?? {};
+    if (!matchesTaskMetadata(frontmatter, collectTags(cache), ident)) return null;
     const record: RawTaskRecord = {
       path: file.path,
-      frontmatter: cache?.frontmatter ?? {},
+      frontmatter,
       checklist: countChecklist(cache)
     };
     return normalizeTask(record, this.context);

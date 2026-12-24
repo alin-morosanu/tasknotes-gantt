@@ -27,8 +27,15 @@ node bin/tng.mjs help
 node bin/tng.mjs snapshot --vault ~/vault --project "PRJ-06"
 ```
 
-Without `--vault`, the CLI walks up from the working directory looking for a
-`.obsidian` directory.
+Without `--vault`, the tools walk up from the working directory looking for the
+vault configuration folder. Both default to `.obsidian`. If you've changed that
+folder, set `TNG_CONFIG_DIR` to its name when starting the CLI or MCP server.
+Use a single folder name inside the vault. This setting determines where the
+tools read TaskNotes exclusions, field mappings and the planner calendar.
+
+```sh
+TNG_CONFIG_DIR=.obsidian-work node bin/tng.mjs snapshot --vault ~/vault
+```
 
 MCP registration, for Claude Code's `.mcp.json`:
 
@@ -42,6 +49,11 @@ MCP registration, for Claude Code's `.mcp.json`:
   }
 }
 ```
+
+For a custom folder, add `"env": {"TNG_CONFIG_DIR": ".obsidian-work"}` alongside
+`"command"` in the server configuration. The tools skip the configuration folder
+and hidden folders during discovery. They keep paths for link resolution but skip
+reading notes in TaskNotes' excluded folders.
 
 The server reads the vault fresh on every call — about 0.2 seconds for 1,300 notes —
 so it never answers from a plan that has since changed on disk.

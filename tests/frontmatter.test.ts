@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { editFrontmatter } from '../cli/frontmatter';
-import { parseFrontmatter, splitNote } from '../cli/vault';
+import { editFrontmatter } from '../scripts/cli/frontmatter';
+import { parseFrontmatter, splitNote } from '../scripts/cli/vault';
 
 /**
  * A note in the shape the reference vault really uses: quoted title with a colon in
@@ -191,9 +191,11 @@ describe('editFrontmatter', () => {
   });
 
   it('escapes every control character in a value', () => {
-    const value = 'a\tb\rc\u0007d';
+    const value = 'a\tb\rc\u0007d\u0000\u001f\u007f\u0085"\\';
     const { text } = editFrontmatter(NOTE, [{ key: 'initiative', value }]);
     expect(fm(text)['initiative']).toBe(value);
+    expect(text).not.toContain('\u007f');
+    expect(text).not.toContain('\u0085');
     expect(text.split('\n').filter((l) => l.startsWith('initiative:'))).toHaveLength(1);
   });
 

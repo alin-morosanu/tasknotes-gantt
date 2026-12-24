@@ -9,6 +9,22 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Fixed
+
+- Task discovery skips folders excluded by TaskNotes before looking up cached
+  metadata in Obsidian or opening notes in the CLI and MCP server.
+- The CLI and MCP server support custom vault configuration folders through
+  `TNG_CONFIG_DIR`. They also refuse to overwrite structured fields that Undo
+  cannot restore.
+- Screen-reader rows stay available and chart controls stay hidden in print
+  without relying on partially supported CSS.
+
+### Changed
+
+- GitHub Actions now attests all three plugin files before publishing a release.
+- The CLI and MCP server live under `scripts/` with their own type-aware checks.
+  Their launch commands stay the same.
+
 ## [0.3.0] - 2026-12-24
 
 ### Changed

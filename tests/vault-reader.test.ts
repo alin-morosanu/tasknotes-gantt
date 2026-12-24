@@ -1,13 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { App } from 'obsidian';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { VaultAdapter } from '../src/data/adapter-vault';
+import { note, removeScratchVaults, scratchVault } from './fixtures/vault';
 import {
   countChecklist,
+  findVault,
+  readVault,
   makeResolver,
   parseFrontmatter,
   splitNote
-} from '../cli/vault';
-import { frontmatterTags, inlineTags, isTaskNote } from '../src/data/identify';
+} from '../scripts/cli/vault';
+import { frontmatterTags, inlineTags, isExcludedPath, matchesTaskMetadata } from '../src/data/identify';
 import { normalizeTask, type NormalizeContext } from '../src/data/normalize';
-import { isTaskNote as cliIsTaskNote } from '../cli/identify';
+import { matchesNoteContent } from '../scripts/cli/identify';
 import { ALL_RECORDS, CATALOG, KNOWN_PATHS, makeResolver as fixtureResolver } from './fixtures/tasks';
 
 /**
@@ -146,29 +153,29 @@ describe('task identification', () => {
   const ident = CATALOG.identification;
 
   it('identifies by frontmatter tag', () => {
-    expect(cliIsTaskNote('TaskNotes/Tasks/a.md', { tags: ['task'] }, '', ident)).toBe(true);
-    expect(cliIsTaskNote('TaskNotes/Tasks/a.md', { tags: ['note'] }, '', ident)).toBe(false);
+    expect(matchesNoteContent({ tags: ['task'] }, '', ident)).toBe(true);
+    expect(matchesNoteContent({ tags: ['note'] }, '', ident)).toBe(false);
   });
 
   it('identifies by an inline tag in the body', () => {
-    expect(cliIsTaskNote('Notes/a.md', {}, 'Some text #task here', ident)).toBe(true);
+    expect(matchesNoteContent({}, 'Some text #task here', ident)).toBe(true);
   });
 
   it('ignores a tag inside a code block', () => {
-    expect(cliIsTaskNote('Notes/a.md', {}, '```\n#task\n```', ident)).toBe(false);
+    expect(matchesNoteContent({}, '```\n#task\n```', ident)).toBe(false);
   });
 
   it('honours excluded folders', () => {
-    // The reference vault excludes templates, archive and root.
-    expect(cliIsTaskNote('templates/a.md', { tags: ['task'] }, '', ident)).toBe(false);
-    expect(cliIsTaskNote('archive/a.md', { tags: ['task'] }, '', ident)).toBe(false);
+    expect(isExcludedPath('templates/a.md', ident)).toBe(true);
+    expect(isExcludedPath('notes/archive/a.md', ident)).toBe(true);
+    expect(isExcludedPath('notes/archived/a.md', ident)).toBe(false);
   });
 
   it('supports property identification', () => {
     const byProperty = { ...ident, method: 'property' as const, propertyName: 'isTask', propertyValue: 'true' };
-    expect(isTaskNote('a.md', { isTask: true }, [], byProperty)).toBe(true);
-    expect(isTaskNote('a.md', { isTask: false }, [], byProperty)).toBe(false);
-    expect(isTaskNote('a.md', {}, [], byProperty)).toBe(false);
+    expect(matchesTaskMetadata({ isTask: true }, [], byProperty)).toBe(true);
+    expect(matchesTaskMetadata({ isTask: false }, [], byProperty)).toBe(false);
+    expect(matchesTaskMetadata({}, [], byProperty)).toBe(false);
   });
 
   it('normalizes tags written with a hash or in mixed case', () => {
@@ -179,6 +186,64 @@ describe('task identification', () => {
   it('does not treat a bare number as a tag', () => {
     expect(inlineTags('issue #123 fixed')).toEqual([]);
   });
+});
+
+describe('vault discovery', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    removeScratchVaults();
+  });
+
+  it('skips excluded folders before requesting metadata from Obsidian', () => {
+    const paths = ['archive/a.md', 'notes/templates/b.md', 'notes/c.md'];
+    const getFileCache = vi.fn(() => ({ frontmatter: { tags: ['task'] } }));
+    const app = {
+      vault: { getMarkdownFiles: () => paths.map((path) => ({ path })) },
+      metadataCache: { getFileCache }
+    } as unknown as App;
+    const reader = new VaultAdapter(app, CATALOG, () => null);
+    expect(reader.readAll().map((task) => task.path)).toEqual(['notes/c.md']);
+    expect(getFileCache).toHaveBeenCalledTimes(1);
+    expect(getFileCache).toHaveBeenCalledWith({ path: 'notes/c.md' });
+  });
+
+  it('respects custom config folders and avoids opening excluded notes on disk', () => {
+    const root = scratchVault({ 'a.md': note('A', {}) });
+    const config = path.join(root, 'My settings');
+    fs.renameSync(path.join(root, '.obsidian'), config);
+    fs.writeFileSync(path.join(config, 'private.md'), note('Private', {}));
+    fs.writeFileSync(path.join(config, 'plugins/tasknotes/data.json'),
+      JSON.stringify({ excludedFolders: [' Work/Drafts/ '] }));
+    const planner = path.join(config, 'plugins/tasknotes-gantt-planner');
+    fs.mkdirSync(planner);
+    fs.writeFileSync(path.join(planner, 'data.json'), JSON.stringify({ gridWidth: 410 }));
+    const excluded = path.join(root, 'Work/Drafts/skip.md');
+    fs.mkdirSync(path.dirname(excluded), { recursive: true });
+    fs.writeFileSync(excluded, note('Draft', {}));
+    vi.stubEnv('TNG_CONFIG_DIR', 'My settings');
+    expect(findVault(path.join(root, 'TaskNotes/Tasks'))).toBe(root);
+    const reads = vi.spyOn(fs, 'readFileSync');
+    const data = readVault(root);
+    expect(reads.mock.calls.map(([file]) => file)).not.toContain(excluded);
+    expect(reads.mock.calls.map(([file]) => file)).not.toContain(path.join(config, 'private.md'));
+    expect(data.settings.gridWidth).toBe(410);
+    expect(data.tasks.map((task) => task.path)).toEqual(['TaskNotes/Tasks/a.md']);
+  });
+
+  it('refuses invalid TaskNotes settings before scanning the vault', () => {
+    const root = scratchVault({});
+    fs.writeFileSync(path.join(root, '.obsidian/plugins/tasknotes/data.json'), '[]');
+    expect(() => readVault(root)).toThrow(/TaskNotes settings not found/);
+  });
+
+  it.each(['', '.', '..', '.. ', '../elsewhere', 'C:\\other', 'x/y', '/other'])(
+    'rejects invalid config folder %j before looking up the vault', (dir) => {
+      vi.stubEnv('TNG_CONFIG_DIR', dir);
+      expect(() => findVault('.')).toThrow(/TNG_CONFIG_DIR/);
+      expect(() => readVault('.')).toThrow(/TNG_CONFIG_DIR/);
+    }
+  );
 });
 
 describe('parity with the plugin reader', () => {

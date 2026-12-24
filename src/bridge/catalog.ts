@@ -121,7 +121,10 @@ export function parseIdentification(input: Record<string, unknown>): TaskIdentif
     unknown
   >;
   const method = src['method'] ?? input['taskIdentificationMethod'];
-  const excluded = input['excludedFolders'];
+  const excluded = input['excludedFolders'] ?? src['excludedFolders'];
+  const folders: unknown[] = typeof excluded === 'string'
+    ? excluded.split(',')
+    : Array.isArray(excluded) ? excluded : [];
 
   return {
     method: method === 'property' ? 'property' : 'tag',
@@ -134,13 +137,10 @@ export function parseIdentification(input: Record<string, unknown>): TaskIdentif
       src['propertyValue'] ?? input['taskPropertyValue'],
       DEFAULT_IDENTIFICATION.propertyValue
     ),
-    excludedFolders:
-      typeof excluded === 'string'
-        ? excluded
-            .split(',')
-            .map((f) => f.trim())
-            .filter((f) => f !== '')
-        : []
+    excludedFolders: folders
+      .filter((f): f is string => typeof f === 'string')
+      .map((f) => f.trim().replace(/^\/+|\/+$/g, ''))
+      .filter((f) => f !== '')
   };
 }
 

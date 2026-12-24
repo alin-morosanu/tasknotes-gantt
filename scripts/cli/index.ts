@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import process from 'node:process';
 import { findVault, readVault, type VaultData } from './vault';
-import { renderBrief } from '../src/agent/brief';
-import { parseTaskDate } from '../src/model/dates';
-import { buildIdMap } from '../src/agent/ids';
-import { renderReport } from '../src/agent/diff';
-import { autoschedule, buildScheduleProposal } from '../src/agent/autoschedule';
+import { renderBrief } from '../../src/agent/brief';
+import { parseTaskDate } from '../../src/model/dates';
+import { buildIdMap } from '../../src/agent/ids';
+import { renderReport } from '../../src/agent/diff';
+import { autoschedule, buildScheduleProposal } from '../../src/agent/autoschedule';
 import { writePlan } from './apply';
 import {
   applyScope,
@@ -247,9 +247,7 @@ function commandSchedule(args: Args): string {
     ...(args.flags.get('rounds') === undefined
       ? {}
       : { levellingRounds: Number(args.flags.get('rounds')) }),
-    ...(args.flags.get('resource') === undefined
-      ? {}
-      : { resourceField: args.flags.get('resource') as string })
+    resourceField: args.flags.get('resource')
   });
 
   const ids = buildIdMap(scope.tasks);
@@ -352,6 +350,7 @@ Output
 
 Other
   --vault PATH      The vault to read. Defaults to the nearest one above the cwd.
+  TNG_CONFIG_DIR    Environment variable for the vault config folder (default .obsidian).
 
 The same four capabilities are available to an AI agent over MCP: run
 bin/tng-mcp.mjs --vault <path> and see docs/development.md for the registration.

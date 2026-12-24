@@ -20,6 +20,18 @@ export default [
     }
   },
   {
+    // The CLI and MCP server run under Node. Check them against their own
+    // TypeScript project, including the types of external SDKs and YAML input.
+    files: ['scripts/cli/**/*.ts', 'scripts/mcp/**/*.ts'],
+    languageOptions: {
+      parserOptions: { project: './tsconfig.mcp.json', tsconfigRootDir: import.meta.dirname }
+    },
+    rules: {
+      'no-control-regex': 'error',
+      ...tsPlugin.configs['recommended-type-checked-only'].rules
+    }
+  },
+  {
     // Build scripts run in a terminal; printing is how they report.
     files: ['scripts/**/*.mjs', '*.mjs'],
     rules: { 'no-console': 'off' }

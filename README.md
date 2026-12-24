@@ -118,8 +118,9 @@ read the diff.
 
 ## Install
 
-**From the community plugin browser** (once listed): **Settings → Community plugins →
-Browse**, search for *TaskNotes Gantt Planner*, install, and enable.
+Open [TaskNotes Gantt Planner in the community directory](https://community.obsidian.md/plugins/tasknotes-gantt-planner)
+or go to **Settings → Community plugins → Browse** in Obsidian. Search for
+*TaskNotes Gantt Planner*, then install and enable it.
 
 **Manually:** download `main.js`, `manifest.json` and `styles.css` from the
 [latest release](https://github.com/alin-morosanu/tasknotes-gantt/releases/latest)
@@ -187,6 +188,16 @@ Use a scratch vault — this plugin writes to task notes. See
 
 The plugin runs entirely locally. It makes no network requests and collects no
 telemetry, and neither does the CLI or the MCP server.
+
+Tasks can be tagged or marked by a property anywhere in your vault. For the
+standalone chart, embeds and vault-wide commands, the plugin lists Markdown paths
+and checks Obsidian's cached metadata. It skips folders excluded by TaskNotes
+before looking up metadata. Task discovery does not open note bodies. Bases charts
+use the entries returned by your query.
+
+The optional CLI and MCP server run separately in Node.js. They read Markdown
+files from disk because they have no access to Obsidian's metadata cache. See
+[vault configuration](docs/tools-reference.md#running-them) for folder settings.
 
 The MCP server is a local process that speaks to whatever agent you point at it. What
 that agent then does with your task data is between you and it — a snapshot of a

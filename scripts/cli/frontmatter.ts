@@ -87,8 +87,7 @@ function needsQuotes(value: string): boolean {
   return false;
 }
 
- 
-const CONTROL = /[\u0000-\u001f\u007f]/;
+const CONTROL = /\p{Cc}/u;
 
 function renderScalar(value: YamlScalar, preferQuotes = false): string {
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
@@ -96,15 +95,10 @@ function renderScalar(value: YamlScalar, preferQuotes = false): string {
   // frontmatter block — so a single string could rewrite other keys or inject text into
   // the note body. Control characters are always escaped inside double quotes.
   if (!preferQuotes && !CONTROL.test(value) && !needsQuotes(value)) return value;
-  const escaped = value
-    .replace(/\\/g, '\\\\')
-    .replace(/"/g, '\\"')
-    .replace(/\n/g, '\\n')
-    .replace(/\r/g, '\\r')
-    .replace(/\t/g, '\\t')
-     
-    .replace(/[\u0000-\u001f\u007f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`);
-  return `"${escaped}"`;
+  // YAML accepts JSON string escapes. Escape DEL and C1 controls left by JSON too.
+  return JSON.stringify(value).replace(/\p{Cc}/gu, (c) =>
+    `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
 }
 
 /**
