@@ -301,7 +301,7 @@ function commandSchedule(args: Args): string {
   return lines.join('\n');
 }
 
-const HELP = `tng — TaskNotes Gantt, headless
+const HELP = `tng — TaskNotes Gantt Planner, headless
 
 Reads a vault with the same code the Gantt chart uses, so what you see here is what
 the chart sees.

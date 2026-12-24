@@ -89,9 +89,9 @@ describe('new vault files', () => {
   }
   it('keeps both reports and creates no folder in the root', async () => {
     const { app, names, vault } = vaultHarness();
-    names.add('TaskNotes Gantt report.md');
-    const file = await saveTextExport(app, 'TaskNotes Gantt report.md', 'new');
-    expect(file?.path).toBe('TaskNotes Gantt report (2).md');
+    names.add('TaskNotes Gantt Planner report.md');
+    const file = await saveTextExport(app, 'TaskNotes Gantt Planner report.md', 'new');
+    expect(file?.path).toBe('TaskNotes Gantt Planner report (2).md');
     expect(vault.createFolder).not.toHaveBeenCalled();
   });
   it('handles simultaneous binary exports without overwriting', async () => {

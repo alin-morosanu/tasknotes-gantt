@@ -17,7 +17,7 @@ import { planBaseline, planClearBaseline, summariseSlippage } from './model/base
 import { computeBars } from './model/geometry';
 import { calendarFrom } from './settings/defaults';
 
-const REPORT_PATH = 'TaskNotes Gantt report.md';
+const REPORT_PATH = 'TaskNotes Gantt Planner report.md';
 
 /** Obsidian's Bases plugin may not be loaded when we are; retry rather than give up. */
 const BASES_RETRY_MS = 2000;
@@ -130,7 +130,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       this.app.workspace.onLayoutReady(() => {
         if (this.unloaded) return;
         void this.connect().catch(() => {
-          if (!this.unloaded) new Notice('TaskNotes Gantt: could not connect to TaskNotes.');
+          if (!this.unloaded) new Notice('TaskNotes Gantt Planner: could not connect to TaskNotes.');
         }).finally(resolve);
       });
     });
@@ -148,7 +148,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
     const status = await this.bridge.connect();
     if (this.unloaded) return;
     this.vaultAdapter.setCatalog(this.bridge.catalog);
-    if (status.mode !== 'api') new Notice(`TaskNotes Gantt: ${status.reason}`, 8000);
+    if (status.mode !== 'api') new Notice(`TaskNotes Gantt Planner: ${status.reason}`, 8000);
 
     // Listen for changes made anywhere else in Obsidian. The writer filters out the
     // echo of our own writes, so a drag does not re-render on top of itself.
@@ -201,7 +201,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       `Set baseline for ${patches.length} tasks`
     );
     if (result.written > 0) {
-      new Notice(`TaskNotes Gantt: baseline set for ${result.written} tasks.`);
+      new Notice(`TaskNotes Gantt Planner: baseline set for ${result.written} tasks.`);
       this.refreshViews();
     }
   }
@@ -214,7 +214,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       .filter((p): p is NonNullable<typeof p> => p !== null);
 
     if (patches.length === 0) {
-      new Notice('TaskNotes Gantt: no task has a baseline.');
+      new Notice('TaskNotes Gantt Planner: no task has a baseline.');
       return;
     }
 
@@ -224,7 +224,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       `Clear baseline from ${patches.length} tasks`
     );
     if (result.written > 0) {
-      new Notice(`TaskNotes Gantt: baseline cleared from ${result.written} tasks.`);
+      new Notice(`TaskNotes Gantt Planner: baseline cleared from ${result.written} tasks.`);
       this.refreshViews();
     }
   }
@@ -235,7 +235,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       if (result.written > 0) this.refreshViews();
       return;
     }
-    new Notice('TaskNotes Gantt: nothing to undo.');
+    new Notice('TaskNotes Gantt Planner: nothing to undo.');
   }
 
   private async toggleSafeMode(): Promise<void> {
@@ -243,8 +243,8 @@ export default class TaskNotesGanttPlugin extends Plugin {
     await this.saveSettings();
     new Notice(
       this.settings.safeMode
-        ? 'TaskNotes Gantt: safe mode ON — the chart is read-only.'
-        : 'TaskNotes Gantt: safe mode OFF — dragging will edit your notes.'
+        ? 'TaskNotes Gantt Planner: safe mode ON — the chart is read-only.'
+        : 'TaskNotes Gantt Planner: safe mode OFF — dragging will edit your notes.'
     );
     this.refreshViews();
   }
@@ -349,7 +349,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
 
     const file = await saveTextExport(this.app, REPORT_PATH, report);
     if (!file) return;
-    new Notice(`TaskNotes Gantt: report written to ${file.path}.`);
+    new Notice(`TaskNotes Gantt Planner: report written to ${file.path}.`);
     await this.app.workspace.getLeaf(true).openFile(file);
   }
 

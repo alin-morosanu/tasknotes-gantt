@@ -35,7 +35,7 @@ MCP registration, for Claude Code's `.mcp.json`:
 ```json
 {
   "mcpServers": {
-    "tasknotes-gantt": {
+    "tasknotes-gantt-planner": {
       "command": "node",
       "args": ["/path/to/TaskNotes-Gantt-Chart/bin/tng-mcp.mjs", "--vault", "/path/to/vault"]
     }

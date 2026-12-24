@@ -211,6 +211,21 @@ function applyTo(root: string, operations: unknown[]) {
 
 afterEach(removeScratchVaults);
 
+describe('planner settings', () => {
+  it('ignores the other Gantt plugin even when both plugins are installed', () => {
+    const root = scratchVault({});
+    const writeSettings = (id: string, gridWidth: number) => {
+      const dir = path.join(root, '.obsidian/plugins', id);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify({ gridWidth }));
+    };
+    writeSettings('tasknotes-gantt', 500);
+    expect(readVault(root).settings.gridWidth).toBe(DEFAULT_SETTINGS.gridWidth);
+    writeSettings('tasknotes-gantt-planner', 440);
+    expect(readVault(root).settings.gridWidth).toBe(440);
+  });
+});
+
 describe('apply, end to end on a scratch vault', () => {
   const NOTES = {
     'BEL-0001 First.md': NOTE('BEL-0001', {

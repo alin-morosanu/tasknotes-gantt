@@ -47,7 +47,7 @@ export class WriteHistory {
   private async execute(entry: Entry, edits?: Edit[]): Promise<WriteResult> {
     // Don't let two overlapping commands race to change the same notes or journal.
     if (this.busy) {
-      new Notice('TaskNotes Gantt: wait for the current change to finish.');
+      new Notice('TaskNotes Gantt Planner: wait for the current change to finish.');
       return cancelled();
     }
     this.busy = true;
@@ -86,7 +86,7 @@ export class WriteHistory {
         }
       }
       if (failed.length) {
-        new Notice(`TaskNotes Gantt: ${failed.length} of ${steps.length} changes failed. ${failed[0]?.error ?? ''}`, 8000);
+        new Notice(`TaskNotes Gantt Planner: ${failed.length} of ${steps.length} changes failed. ${failed[0]?.error ?? ''}`, 8000);
       }
       return { written: done.size, failed, cancelled: false };
     } finally {

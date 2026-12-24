@@ -9,6 +9,19 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+### Changed
+
+- **One-time migration for existing users.** TaskNotes Gantt is now
+  **TaskNotes Gantt Planner**. Install it in `.obsidian/plugins/tasknotes-gantt-planner/`.
+  Another community plugin uses the previous ID. Follow the
+  [migration guide](https://github.com/alin-morosanu/tasknotes-gantt/blob/0.3.0/docs/user-guide.md#updating)
+  to preserve your settings and reassign hotkeys. Existing task notes, Bases views
+  and `tngantt` blocks continue to work.
+- The standalone chart has its own view ID. The CLI and MCP server read settings
+  only from the planner's folder.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added
@@ -105,7 +118,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.2.0...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.0...HEAD
+[0.3.0]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.2...0.2.0
 [0.1.2]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.1...0.1.2
 [0.1.1]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.0...0.1.1
