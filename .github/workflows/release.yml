@@ -52,6 +52,8 @@ jobs:
 
   release:
     needs: build
+    # Re-runs retain the original actor's privileges. Check who requested this run too.
+    if: github.actor_id == github.repository_owner_id && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     # Keep publishing and signing credentials out of dependency and build scripts.
     permissions:
