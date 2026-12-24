@@ -4,7 +4,7 @@ import { DEFAULT_CALENDAR } from '../src/model/calendar';
 import { parseTaskDate } from '../src/model/dates';
 import { computeBar, type GeometryOptions } from '../src/model/geometry';
 import { buildAdjacency } from '../src/model/graph';
-import { planCascade, planDrag } from '../src/model/reschedule';
+import { planCascade, planDrag, planSelection } from '../src/model/reschedule';
 import { makeTask } from './fixtures/build';
 
 const task = (path: string, scheduled: string, due: string) =>
@@ -57,6 +57,22 @@ function cascade(f: Fixture, path: string, dayDelta: number, excluded: string[] 
 
 // 2026-04-13 is a Monday.
 describe('planCascade', () => {
+  it('keeps selected tasks together and cascades once using the strongest predecessor', () => {
+    const f = fixture([
+      ['a', '2026-04-13', '2026-04-17'],
+      ['b', '2026-04-14', '2026-04-14'],
+      ['c', '2026-04-15', '2026-04-15'],
+      ['d', '2026-04-16', '2026-04-16']
+    ], [edge('a', 'b'), edge('a', 'c'), edge('b', 'c'), edge('c', 'd')]);
+    for (const paths of [['a', 'b'], ['b', 'a']]) {
+      const selected = planSelection(new Set(paths), f.tasks, f.bars, 'move', 3);
+      const result = planCascade(selected, { ...f, calendar: cal, excluded: new Set() });
+      expect(result.map(p => p.patch.path).sort()).toEqual(['a', 'b', 'c', 'd']);
+      expect(result.find(p => p.patch.path === 'b')?.patch.scheduled).toBe('2026-04-17');
+      expect(result.find(p => p.patch.path === 'c')?.patch.scheduled).toBe('2026-04-20');
+      expect(result.find(p => p.patch.path === 'd')?.inverse.scheduled).toBe('2026-04-16');
+    }
+  });
   it('pushes a successor that the move would otherwise overrun', () => {
     const f = fixture(
       [

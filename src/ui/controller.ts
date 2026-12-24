@@ -13,13 +13,15 @@ import {
 import {
   DEFAULT_METRICS,
   barRect,
+  edgesAtPoint,
   hitZone,
   offscreenSide,
   OFFSCREEN_ZONE,
   prepareCanvas,
   renderChart,
   type ChartMetrics,
-  type HitZone
+  type HitZone,
+  type RoutedEdge
 } from '../render/canvas';
 import { readPalette } from '../render/theme';
 import {
@@ -33,10 +35,12 @@ import {
 } from '../render/timescale';
 import { addDays, DAY_MS, startOfDay } from '../model/dates';
 import { TaskGrid } from './grid';
-import { Notice } from 'obsidian';
+import { DependencyInspector } from './dependencies';
+import { selectablePaths, selectionRect, tasksInBox, type Point } from './selection';
+import { Menu, Notice } from 'obsidian';
 import {
   planCascade,
-  planDrag,
+  planSelection,
   relTypeFor,
   type DragMode,
   type ReversiblePatch
@@ -106,12 +110,17 @@ export interface ControllerHost {
 
 /** An in-progress bar drag. */
 interface DragState {
-  path: TaskPath;
-  rowIndex: number;
+  paths: ReadonlySet<TaskPath>;
   mode: DragMode;
-  originBar: Bar;
   startClientX: number;
   dayDelta: number;
+  moved: boolean;
+}
+
+interface BoxGesture {
+  start: Point;
+  original: Set<TaskPath>;
+  additive: boolean;
   moved: boolean;
 }
 
@@ -166,6 +175,14 @@ export class GanttController {
   private metrics: ChartMetrics;
   private hoveredId: string | null = null;
   private selectedIds = new Set<string>();
+  private selecting = false;
+  private box: BoxGesture | null = null;
+  private boxEl: HTMLElement;
+  private pointerId: number | null = null;
+  private selectionStatus: HTMLElement;
+  private inspector: DependencyInspector;
+  private routes: RoutedEdge[] = [];
+  private taskMenu: Menu | null = null;
   private drag: DragState | null = null;
   private suppressClick = false;
   private link: LinkState | null = null;
@@ -206,7 +223,9 @@ export class GanttController {
         calendar: calendarFrom(host.settings),
         onToggleGroup: (id) => this.toggleGroup(id),
         onToggleGroupVisible: (id) => this.toggleGroupVisible(id),
-        onSelect: (id) => this.select(id),
+        onSelect: (index) => this.selectRow(index),
+        onContextMenu: (index, event) => this.openTaskMenu(index, event),
+        onToggleSelection: host.writer ? () => this.toggleSelection() : undefined,
         onOpen: (id) => host.onOpenTask(id),
         onWheel: (event) => this.forwardWheel(event),
         onResize: () => this.requestRender(),
@@ -228,6 +247,10 @@ export class GanttController {
     );
 
     this.timelineEl = this.rootEl.createDiv({ cls: 'tng-timeline' });
+    this.inspector = new DependencyInspector(this.rootEl, (paths) => {
+      this.grid.setConnected(paths);
+      this.requestRender();
+    });
     this.footer = new DailyFooter(this.rootEl);
     this.canvas = this.timelineEl.createEl('canvas', { cls: 'tng-canvas' });
     this.resizeObserver = new ResizeObserver(() => this.requestRender());
@@ -239,6 +262,9 @@ export class GanttController {
     this.scrollEl = this.timelineEl.createDiv({ cls: 'tng-scroll' });
     this.scrollEl.style.top = `${this.metrics.headerHeight}px`;
     this.spacerEl = this.scrollEl.createDiv({ cls: 'tng-spacer' });
+    this.boxEl = this.timelineEl.createDiv({ cls: 'tng-selection-box' });
+    this.boxEl.hide();
+    this.selectionStatus = this.timelineEl.createDiv({ cls: 'tng-a11y', attr: { role: 'status' } });
 
     // An off-screen mirror of the visible rows. Canvas is invisible to screen readers,
     // so without this the chart would be entirely unusable with one.
@@ -250,10 +276,12 @@ export class GanttController {
     this.scrollEl.addEventListener('pointerdown', this.onPointerDown);
     this.scrollEl.addEventListener('pointermove', this.onPointerMove);
     this.scrollEl.addEventListener('pointerup', this.onPointerUp);
-    this.scrollEl.addEventListener('pointercancel', this.onPointerUp);
+    this.scrollEl.addEventListener('pointercancel', this.onPointerCancel);
+    this.scrollEl.addEventListener('lostpointercapture', this.onPointerCancel);
     this.scrollEl.addEventListener('pointerleave', this.onPointerLeave);
     this.scrollEl.addEventListener('dblclick', this.onDoubleClick);
     this.scrollEl.addEventListener('click', this.onClick);
+    this.scrollEl.addEventListener('contextmenu', this.onContextMenu);
     this.scrollEl.addEventListener('wheel', this.onWheel, { passive: false });
     this.scrollEl.addEventListener('keydown', this.onKeyDown);
 
@@ -275,16 +303,25 @@ export class GanttController {
   private pinchStartPxPerDay = 0;
 
   /** Move keyboard focus, keeping it on screen. */
-  private moveFocus(delta: number): void {
+  private moveFocus(delta: number, extend = false): void {
     if (this.rows.length === 0) return;
-    const next = Math.min(
+    let next = Math.min(
       this.rows.length - 1,
       Math.max(0, (this.focusedRow < 0 ? 0 : this.focusedRow + delta))
     );
+    if (this.selecting) {
+      while (this.rows[next] && this.rows[next]?.kind !== 'task') next += delta < 0 ? -1 : 1;
+      if (!this.rows[next]) return;
+      const previous = this.rows[this.focusedRow];
+      if (extend && previous?.kind === 'task' && previous.bar) this.selectedIds.add(previous.id);
+    }
     this.focusedRow = next;
     const row = this.rows[next];
     if (row) {
-      this.select(row.id);
+      if (this.selecting) {
+        if (extend && row.bar) this.selectedIds.add(row.id);
+        this.syncSelection();
+      } else this.selectRow(next);
       if (row.bar) this.ensureRowVisible(next, row.bar);
     }
   }
@@ -312,14 +349,48 @@ export class GanttController {
   private onKeyDown = (event: KeyboardEvent): void => {
     const row = this.focusedRow >= 0 ? this.rows[this.focusedRow] : null;
 
+    if (event.key === 'Escape' && (this.selecting || this.pointerId !== null)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (this.pointerId !== null) this.cancelGesture();
+      else this.toggleSelection();
+      return;
+    }
+    if (this.pointerId !== null) return;
+    if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
+      if (row?.kind === 'task') {
+        event.preventDefault();
+        this.openTaskMenu(this.focusedRow);
+      }
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) {
+      if (this.selecting && event.key.toLowerCase() === 'a') {
+        event.preventDefault();
+        event.stopPropagation();
+        this.selectedIds = selectablePaths(this.rows);
+        this.syncSelection();
+      }
+      return;
+    }
+    if (event.key.toLowerCase() === 's' && !event.altKey && this.host.writer) {
+      event.preventDefault();
+      if (!event.repeat) this.toggleSelection();
+      return;
+    }
+    if (this.selecting && event.key === ' ') {
+      event.preventDefault();
+      if (!event.repeat) this.selectRow(this.focusedRow);
+      return;
+    }
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
-        this.moveFocus(this.focusedRow < 0 ? 0 : 1);
+        this.moveFocus(this.focusedRow < 0 ? 0 : 1, event.shiftKey);
         return;
       case 'ArrowUp':
         event.preventDefault();
-        this.moveFocus(-1);
+        this.moveFocus(-1, event.shiftKey);
         return;
       case 'Home':
         event.preventDefault();
@@ -343,6 +414,14 @@ export class GanttController {
       case 'ArrowLeft':
       case 'ArrowRight': {
         const direction = event.key === 'ArrowRight' ? 1 : -1;
+        if (this.selecting && this.selectedIds.size) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (!event.altKey && !event.repeat && this.canEdit) {
+            void this.commitMove(new Set(this.selectedIds), 'move', direction);
+          }
+          return;
+        }
         // Plain arrows pan; with a modifier they move the focused task by a day.
         if (!event.shiftKey && !event.altKey) {
           event.preventDefault();
@@ -350,18 +429,10 @@ export class GanttController {
           this.requestRender();
           return;
         }
-        if (row?.kind !== 'task' || !row.bar || !this.canEdit) return;
+        if (this.selecting || row?.kind !== 'task' || !row.bar || !this.canEdit) return;
         event.preventDefault();
         const mode: DragMode = event.altKey ? 'resize-end' : 'move';
-        void this.commitDrag({
-          path: row.id,
-          rowIndex: this.focusedRow,
-          mode,
-          originBar: row.bar,
-          startClientX: 0,
-          dayDelta: direction,
-          moved: true
-        });
+        void this.commitMove(new Set([row.id]), mode, direction);
         return;
       }
       default:
@@ -371,6 +442,7 @@ export class GanttController {
 
   private onTouchStart = (event: TouchEvent): void => {
     if (event.touches.length !== 2) return;
+    this.cancelGesture();
     const [a, b] = [event.touches[0], event.touches[1]];
     if (!a || !b) return;
     this.pinchStartDistance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
@@ -386,6 +458,7 @@ export class GanttController {
     const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
     const ratio = distance / this.pinchStartDistance;
     const pxPerDay = Math.min(120, Math.max(0.5, this.pinchStartPxPerDay * ratio));
+    this.clearRoutes();
     this.scale = { ...this.scale, pxPerDay };
     this.updateDailyTime();
     this.updateSpacer();
@@ -566,6 +639,7 @@ export class GanttController {
       this.host.settings.progressOrder
     );
     tasks = this.tasks;
+    this.inspector.setTasks(tasks);
     this.bars = computeBars(tasks, this.geometry);
     this.rebuildBaselines();
 
@@ -608,6 +682,8 @@ export class GanttController {
   }
 
   private rebuildRows(): void {
+    this.taskMenu?.hide();
+    this.clearRoutes();
     const settings = this.host.settings;
     const catalog = this.host.catalog();
     const priorityWeight = (value: string) =>
@@ -630,7 +706,15 @@ export class GanttController {
       },
       compare
     );
+    const focusId = this.rows[this.focusedRow]?.id;
     this.rows = result.rows;
+    if (focusId !== this.rows[this.focusedRow]?.id) {
+      this.focusedRow = this.rows.findIndex(row => row.id === focusId);
+    }
+    if (this.box || this.drag) this.cancelGesture();
+    const visible = selectablePaths(this.rows);
+    for (const path of this.selectedIds) if (!visible.has(path)) this.selectedIds.delete(path);
+    this.syncSelection();
     this.includedTasks = result.includedTasks;
     this.dailyLoad = null;
     this.updateDailyTime();
@@ -915,6 +999,7 @@ export class GanttController {
   }
 
   setZoom(zoom: ZoomLevel): void {
+    this.clearRoutes();
     // Keep the instant at the viewport's left edge fixed, so zooming does not throw
     // the user to an unrelated part of the timeline.
     const anchorMs = msOf(this.scale, this.scrollEl.scrollLeft);
@@ -959,6 +1044,7 @@ export class GanttController {
   }
 
   private onScroll = (): void => {
+    this.clearRoutes();
     this.grid.setScrollTop(this.scrollEl.scrollTop);
     this.requestRender();
   };
@@ -976,10 +1062,42 @@ export class GanttController {
     this.scrollEl.scrollLeft += event.deltaX;
   }
 
-  private select(id: string): void {
+  private toggleSelection(): void {
+    this.cancelGesture();
+    this.inspector.clear();
+    this.selecting = !this.selecting;
     this.selectedIds.clear();
-    this.selectedIds.add(id);
-    this.grid.setSelected(id);
+    this.rootEl.toggleClass('is-selecting', this.selecting);
+    this.liveRegion.setAttribute('aria-multiselectable', String(this.selecting));
+    this.scrollEl.setAttribute('aria-label', this.selecting
+      ? 'Select tasks. Space toggles a task. Left and right move the selection by one day. Escape exits.'
+      : 'Gantt chart. Use arrow keys to move between tasks.');
+    this.scrollEl.focus({ preventScroll: true });
+    if (this.selecting) {
+      // Entering Select should leave the current date range and rows in view.
+      const first = Math.floor(this.scrollEl.scrollTop / this.metrics.rowHeight);
+      const end = Math.ceil((this.scrollEl.scrollTop + this.scrollEl.clientHeight) / this.metrics.rowHeight);
+      if (this.focusedRow < first || this.focusedRow >= end || this.rows[this.focusedRow]?.kind !== 'task') {
+        this.focusedRow = this.rows.findIndex((row, i) => i >= first && row.kind === 'task' && !!row.bar);
+      }
+    }
+    this.syncSelection();
+  }
+
+  private selectRow(index: number): void {
+    const row = this.rows[index];
+    if (!row || (this.selecting && (row.kind !== 'task' || !row.bar))) return;
+    this.focusedRow = index;
+    if (!this.selecting) this.selectedIds.clear();
+    if (!this.selectedIds.delete(row.id)) this.selectedIds.add(row.id);
+    this.scrollEl.focus({ preventScroll: true });
+    this.syncSelection();
+  }
+
+  private syncSelection(): void {
+    this.grid.setSelection(this.selectedIds, this.selecting, this.focusedRow);
+    const label = this.rows[this.focusedRow]?.label ?? '';
+    this.selectionStatus.setText(this.selecting ? `${label}. ${this.selectedIds.size} selected.` : '');
     this.requestRender();
   }
 
@@ -997,7 +1115,10 @@ export class GanttController {
     const hit = this.rowAt(clientY);
     if (!hit) return null;
     const bar = hit.row.bar;
-    const zone = bar ? hitZone(bar, this.scale, this.timelineX(clientX)) : null;
+    const y = clientY - this.scrollEl.getBoundingClientRect().top + this.scrollEl.scrollTop;
+    const centre = (hit.index + 0.5) * this.metrics.rowHeight;
+    const zone = bar && Math.abs(y - centre) <= this.metrics.barHeight / 2 + 1
+      ? hitZone(bar, this.scale, this.timelineX(clientX)) : null;
     return { ...hit, zone };
   }
 
@@ -1043,14 +1164,37 @@ export class GanttController {
   }
 
   private onPointerDown = (event: PointerEvent): void => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || this.pointerId !== null || !event.isPrimary) return;
+    this.suppressClick = false;
+    this.inspector.clear();
     // The marker strips take precedence over dragging, so a bar that happens to end
     // under one cannot be grabbed by accident.
     if (this.offscreenHit(event.clientX, event.clientY)) return;
     const hit = this.hitTest(event.clientX, event.clientY);
+    if (this.selecting) {
+      this.scrollEl.focus({ preventScroll: true });
+      this.pointerId = event.pointerId;
+      this.scrollEl.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      if (hit?.row.kind === 'task' && hit.zone && this.selectedIds.has(hit.row.id) && this.canEdit) {
+        this.focusedRow = hit.index;
+        this.drag = {
+          paths: new Set(this.selectedIds), mode: 'move', startClientX: event.clientX,
+          dayDelta: 0, moved: false
+        };
+      } else {
+        this.box = {
+          start: this.chartPoint(event), original: new Set(this.selectedIds),
+          additive: event.shiftKey || event.metaKey || event.ctrlKey, moved: false
+        };
+      }
+      return;
+    }
     if (!hit || hit.row.kind !== 'task' || !hit.row.bar || hit.zone === null) return;
     if (!this.canEdit) return;
 
+    this.pointerId = event.pointerId;
+    this.scrollEl.focus({ preventScroll: true });
     this.scrollEl.setPointerCapture(event.pointerId);
 
     // Shift turns a drag into a dependency link rather than a reschedule. The end you
@@ -1077,10 +1221,8 @@ export class GanttController {
     const mode: DragMode =
       hit.zone === 'start' ? 'resize-start' : hit.zone === 'end' ? 'resize-end' : 'move';
     this.drag = {
-      path: hit.row.id,
-      rowIndex: hit.index,
+      paths: new Set([hit.row.id]),
       mode,
-      originBar: hit.row.bar,
       startClientX: event.clientX,
       dayDelta: 0,
       moved: false
@@ -1088,9 +1230,44 @@ export class GanttController {
     event.preventDefault();
   };
 
+  private chartPoint(event: MouseEvent): Point {
+    const rect = this.scrollEl.getBoundingClientRect();
+    return {
+      x: event.clientX - rect.left + this.scrollEl.scrollLeft,
+      y: event.clientY - rect.top + this.scrollEl.scrollTop
+    };
+  }
+
+  private updateBox(event: PointerEvent, box: BoxGesture): void {
+    const { scrollLeft, scrollTop, clientWidth, clientHeight } = this.scrollEl;
+    const { x, y } = this.chartPoint(event);
+    const rect = selectionRect(box.start, {
+      x: Math.max(scrollLeft, Math.min(x, scrollLeft + clientWidth)),
+      y: Math.max(scrollTop, Math.min(y, scrollTop + clientHeight))
+    });
+    if (!box.moved && Math.max(rect.width, rect.height) < 4) return;
+    box.moved = true;
+    this.boxEl.show();
+    this.boxEl.setCssStyles({
+      left: `${rect.x - this.scrollEl.scrollLeft}px`,
+      top: `${rect.y + this.metrics.headerHeight - this.scrollEl.scrollTop}px`,
+      width: `${rect.width}px`, height: `${rect.height}px`
+    });
+    this.selectedIds = tasksInBox(this.rows, this.scale, this.metrics, rect,
+      box.additive ? box.original : undefined);
+    this.syncSelection();
+  }
+
   private onPointerMove = (event: PointerEvent): void => {
+    if (this.pointerId !== null && event.pointerId !== this.pointerId) return;
+    if (this.box) {
+      this.updateBox(event, this.box);
+      return;
+    }
     if (this.drag) {
       const deltaPx = event.clientX - this.drag.startClientX;
+      // At quarter zoom a single day is only 1.6px wide.
+      if (!this.drag.moved && Math.abs(deltaPx) < Math.min(4, Math.max(2, this.scale.pxPerDay))) return;
       // Snap to whole days: every date in the vault is all-day, so a sub-day drag has
       // nothing to express.
       const dayDelta = Math.round(deltaPx / this.scale.pxPerDay);
@@ -1123,6 +1300,7 @@ export class GanttController {
     const marker = this.offscreenHit(event.clientX, event.clientY);
     this.scrollEl.toggleClass('tng-over-marker', Boolean(marker));
     if (marker) {
+      this.inspector.clear();
       this.scrollEl.style.removeProperty('cursor');
       this.scrollEl.title = `${marker.row.label} — off screen to the ${marker.side}. Click to scroll to it.`;
       if (marker.row.id !== this.hoveredId) {
@@ -1134,20 +1312,25 @@ export class GanttController {
     }
 
     const hit = this.hitTest(event.clientX, event.clientY);
-    const id = hit?.row.id ?? null;
+    const edges = hit?.zone ? [] : this.connectionsAt(event);
+    this.inspector.show(edges, event, this.selecting);
+    const id = edges.length ? null : hit?.row.id ?? null;
     if (id !== this.hoveredId) {
       this.hoveredId = id;
       this.grid.setHovered(id);
       this.requestRender();
     }
-    this.scrollEl.style.cursor = this.cursorFor(hit, event.shiftKey);
-    this.scrollEl.title = hit ? this.describeRow(hit.row) : '';
+    this.scrollEl.style.cursor = edges.length && !this.selecting ? 'pointer' : this.cursorFor(hit, event.shiftKey);
+    this.scrollEl.title = hit && !edges.length ? this.describeRow(hit.row) : '';
   };
 
   private cursorFor(
     hit: { row: Row; zone: HitZone | null } | null,
     shift: boolean
   ): string {
+    if (this.selecting) {
+      return hit?.zone && this.selectedIds.has(hit.row.id) && this.canEdit ? 'grab' : 'crosshair';
+    }
     if (!hit) return 'default';
     if (hit.row.kind === 'group') return 'pointer';
     if (hit.zone === null || !this.canEdit) return 'pointer';
@@ -1156,21 +1339,47 @@ export class GanttController {
     return 'grab';
   }
 
-  private onPointerUp = (event: PointerEvent): void => {
-    if (this.scrollEl.hasPointerCapture(event.pointerId)) {
-      this.scrollEl.releasePointerCapture(event.pointerId);
-    }
-
-    const drag = this.drag;
-    const link = this.link;
+  private endGesture(): void {
+    const pointer = this.pointerId;
+    this.pointerId = null;
     this.drag = null;
     this.link = null;
+    this.box = null;
+    this.boxEl.hide();
+    if (pointer !== null && this.scrollEl.hasPointerCapture(pointer)) {
+      this.scrollEl.releasePointerCapture(pointer);
+    }
+    this.requestRender();
+  }
+
+  private cancelGesture(): void {
+    if (this.pointerId === null) return;
+    if (this.box) this.selectedIds = this.box.original;
+    this.suppressClick = true;
+    this.endGesture();
+    this.syncSelection();
+  }
+
+  private onPointerCancel = (event: PointerEvent): void => {
+    if (this.pointerId === event.pointerId) this.cancelGesture();
+  };
+
+  private onPointerUp = (event: PointerEvent): void => {
+    if (this.pointerId !== event.pointerId) return;
+    const { drag, link, box } = this;
+    this.endGesture();
+    if (box) {
+      this.suppressClick = box.moved;
+      if (box.moved) {
+        this.focusedRow = this.rows.findIndex(row => this.selectedIds.has(row.id));
+        this.syncSelection();
+      }
+      return;
+    }
 
     if (drag) {
       this.suppressClick = drag.moved;
-      if (drag.moved) void this.commitDrag(drag);
-      else this.select(drag.path);
-      this.requestRender();
+      if (drag.moved) void this.commitMove(drag.paths, drag.mode, drag.dayDelta);
       return;
     }
 
@@ -1181,23 +1390,21 @@ export class GanttController {
     }
   };
 
-  private async commitDrag(drag: DragState): Promise<void> {
+  private async commitMove(paths: ReadonlySet<TaskPath>, mode: DragMode, days: number): Promise<void> {
     const writer = this.host.writer;
-    const task = this.tasks.find((t) => t.path === drag.path);
-    if (!writer || !task) return;
-
-    const planned = planDrag(task, drag.originBar, drag.mode, drag.dayDelta);
-    if (!planned) return;
-
-    const label =
-      drag.mode === 'move' ? `Reschedule ${task.title}` : `Resize ${task.title}`;
+    if (!writer || this.disposed || !days) return;
+    const taskMap = new Map(this.tasks.map((t) => [t.path, t]));
+    const planned = planSelection(paths, taskMap, this.bars, mode, days);
+    const first = planned[0];
+    if (!first) return;
+    const target = planned.length > 1 ? `${planned.length} tasks` : taskMap.get(first.patch.path)?.title;
+    const label = mode === 'move' ? `Reschedule ${target}` : `Resize ${target}`;
 
     // Cascade pushes successors that the move would otherwise contradict. It is opt-in
     // because it can rewrite many notes from one gesture; the writer's threshold then
     // shows exactly which.
-    let patches: ReversiblePatch[] = [planned];
+    let patches: ReversiblePatch[] = planned;
     if (this.host.settings.cascadeDependents) {
-      const taskMap = new Map(this.tasks.map((t) => [t.path, t]));
       const excluded = new Set<TaskPath>();
       for (const cycle of this.cycles) for (const member of cycle) excluded.add(member);
       patches = planCascade(planned, {
@@ -1209,8 +1416,9 @@ export class GanttController {
       });
     }
 
+    const extra = patches.length - planned.length;
     const result = await writer.apply(patches, {
-      label: patches.length > 1 ? `${label} and ${patches.length - 1} dependent` : label
+      label: extra ? `${label} and ${extra} dependent${extra > 1 ? 's' : ''}` : label
     });
     if (result.written > 0) this.host.onChanged?.();
   }
@@ -1231,12 +1439,83 @@ export class GanttController {
   }
 
   private onPointerLeave = (): void => {
+    this.inspector.clear();
     this.scrollEl.removeClass('tng-over-marker');
     if (this.hoveredId === null) return;
     this.hoveredId = null;
     this.grid.setHovered(null);
     this.requestRender();
   };
+
+  private clearRoutes(): void {
+    this.routes = [];
+    this.inspector.clear();
+  }
+
+  private connectionsAt(event: MouseEvent): Edge[] {
+    const { x, y } = this.chartPoint(event);
+    return edgesAtPoint(this.routes, x, y);
+  }
+
+  private onContextMenu = (event: MouseEvent): void => {
+    const hit = this.rowAt(event.clientY);
+    if (hit?.row.kind === 'task') this.openTaskMenu(hit.index, event);
+  };
+
+  private openTaskMenu(index: number, event?: MouseEvent): void {
+    const row = this.rows[index];
+    if (row?.kind !== 'task') return;
+    event?.preventDefault();
+    event?.stopPropagation();
+    this.cancelGesture();
+    this.inspector.clear();
+    this.taskMenu?.hide();
+    const menu = new Menu();
+    this.taskMenu = menu;
+    menu.onHide(() => { if (this.taskMenu === menu) this.taskMenu = null; });
+    const paths = this.selecting && this.selectedIds.has(row.id)
+      ? new Set(this.selectedIds) : new Set([row.id]);
+    const edges = [...(this.adjacency.predecessors.get(row.id) ?? []),
+      ...(this.adjacency.successors.get(row.id) ?? [])];
+    const currentIndex = () => this.rows.findIndex(r => r.id === row.id);
+    menu.addItem(item => item.setTitle('Open task note').setIcon('file-text')
+      .onClick(() => this.host.onOpenTask(row.id)));
+    menu.addItem(item => item.setTitle('Show on timeline').setIcon('locate-fixed')
+      .setDisabled(!row.bar).onClick(() => {
+        const i = currentIndex();
+        const bar = this.rows[i]?.bar;
+        if (!bar) return;
+        this.focusedRow = i;
+        this.ensureRowVisible(i, bar);
+        this.scrollToBar(bar);
+        this.scrollEl.focus({ preventScroll: true });
+        this.syncSelection();
+      }));
+    menu.addItem(item => item.setTitle(`Show dependencies (${edges.length})`).setIcon('git-branch')
+      .setDisabled(!edges.length).onClick(() => this.inspector.inspect(this.host.app, edges, this.host.onOpenTask)));
+    if (this.host.writer && row.bar) {
+      menu.addSeparator();
+      const selected = this.selecting && this.selectedIds.has(row.id);
+      menu.addItem(item => item.setTitle(selected ? 'Remove from selection' : 'Add to selection')
+        .setIcon(selected ? 'square-minus' : 'square-plus').onClick(() => {
+          if (!this.selecting) this.toggleSelection();
+          this.selectRow(currentIndex());
+        }));
+      const target = paths.size === 1 ? 'task' : `${paths.size} tasks`;
+      for (const days of [-1, 1]) {
+        menu.addItem(item => item.setTitle(`Move ${target} one day ${days < 0 ? 'earlier' : 'later'}`)
+          .setIcon(days < 0 ? 'arrow-left' : 'arrow-right').setDisabled(!this.canEdit)
+          .onClick(() => this.commitMove(paths, 'move', days)));
+      }
+    }
+    if (event) menu.showAtMouseEvent(event);
+    else {
+      const rect = this.scrollEl.getBoundingClientRect();
+      menu.showAtPosition({
+        x: rect.left, y: rect.top + (index + 0.5) * this.metrics.rowHeight - this.scrollEl.scrollTop
+      }, this.scrollEl.ownerDocument);
+    }
+  }
 
   private onClick = (event: MouseEvent): void => {
     // The pointer handlers already resolved a drag or link; a synthesized click on
@@ -1248,21 +1527,36 @@ export class GanttController {
     const marker = this.offscreenHit(event.clientX, event.clientY);
     if (marker?.row.bar) {
       this.scrollToBar(marker.row.bar);
-      this.select(marker.row.id);
+      if (!this.selecting) this.selectRow(this.rows.indexOf(marker.row));
       return;
     }
 
+    if (!this.selecting && !this.hitTest(event.clientX, event.clientY)?.zone) {
+      const edges = this.connectionsAt(event);
+      if (edges.length) {
+        this.inspector.inspect(this.host.app, edges, this.host.onOpenTask);
+        return;
+      }
+    }
+
     const hit = this.rowAt(event.clientY);
-    if (!hit) return;
+    if (!hit) {
+      if (this.selecting) {
+        this.selectedIds.clear();
+        this.syncSelection();
+      }
+      return;
+    }
     if (hit.row.kind === 'capacity') return;
     if (hit.row.kind === 'group') {
       this.toggleGroup(hit.row.id);
       return;
     }
-    this.select(hit.row.id);
+    this.selectRow(hit.index);
   };
 
   private onDoubleClick = (event: MouseEvent): void => {
+    if (this.selecting) return;
     const hit = this.rowAt(event.clientY);
     if (hit?.row.kind === 'task') this.host.onOpenTask(hit.row.id);
   };
@@ -1306,6 +1600,12 @@ export class GanttController {
         : `${row.label} — ${fmt(bar.startMs)} to ${fmt(bar.endMs)}${kind}`;
 
     const extras: string[] = [];
+    if (this.host.settings.showDependencies) {
+      const incoming = this.adjacency.predecessors.get(row.id);
+      const outgoing = this.adjacency.successors.get(row.id);
+      if (incoming?.length) extras.push(`Depends on ${this.inspector.names(incoming, 'from')}`);
+      if (outgoing?.length) extras.push(`Blocks ${this.inspector.names(outgoing, 'to')}`);
+    }
 
     // Announced as well as drawn: a screen-reader user gets the same "there is
     // something here you cannot see" cue the marker gives everyone else.
@@ -1359,6 +1659,7 @@ export class GanttController {
       const el = this.liveRegion.createDiv({ cls: 'tng-a11y-row' });
       el.setAttribute('role', 'row');
       el.setAttribute('aria-rowindex', String(i + 1));
+      if (row.kind === 'task') el.setAttribute('aria-selected', String(this.selectedIds.has(row.id)));
       el.tabIndex = -1;
       el.setText(this.describeRow(row));
     }
@@ -1402,15 +1703,9 @@ export class GanttController {
   private rowsForRender(): readonly Row[] {
     const drag = this.drag;
     if (!drag || drag.dayDelta === 0) return this.rows;
-    const rows = [...this.rows];
-    const row = rows[drag.rowIndex];
-    if (row?.bar) {
-      rows[drag.rowIndex] = {
-        ...row,
-        bar: this.previewBar(drag.originBar, drag.mode, drag.dayDelta)
-      };
-    }
-    return rows;
+    return this.rows.map(row => row.kind === 'task' && row.bar && drag.paths.has(row.id)
+      ? { ...row, bar: this.previewBar(row.bar, drag.mode, drag.dayDelta) }
+      : row);
   }
 
   private render(): void {
@@ -1438,7 +1733,7 @@ export class GanttController {
     const ctx = prepareCanvas(this.canvas, width, height);
     if (!ctx) return;
 
-    renderChart(ctx, {
+    this.routes = renderChart(ctx, {
       rows: this.rowsForRender(),
       edges: this.edges,
       scale: this.scale,
@@ -1456,6 +1751,7 @@ export class GanttController {
       todayMs: Date.now(),
       hoveredId: this.hoveredId,
       selectedIds: this.selectedIds,
+      inspectedEdges: this.inspector.active,
       showDependencies: this.host.settings.showDependencies,
       showArrowheads: this.host.settings.showArrowheads,
       critical: this.host.settings.showCriticalPath
@@ -1493,6 +1789,8 @@ export class GanttController {
 
   dispose(): void {
     this.disposed = true;
+    this.taskMenu?.hide();
+    this.cancelGesture();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     if (this.frame !== 0) this.containerEl.win.cancelAnimationFrame(this.frame);
@@ -1500,10 +1798,12 @@ export class GanttController {
     this.scrollEl.removeEventListener('pointerdown', this.onPointerDown);
     this.scrollEl.removeEventListener('pointermove', this.onPointerMove);
     this.scrollEl.removeEventListener('pointerup', this.onPointerUp);
-    this.scrollEl.removeEventListener('pointercancel', this.onPointerUp);
+    this.scrollEl.removeEventListener('pointercancel', this.onPointerCancel);
+    this.scrollEl.removeEventListener('lostpointercapture', this.onPointerCancel);
     this.scrollEl.removeEventListener('pointerleave', this.onPointerLeave);
     this.scrollEl.removeEventListener('dblclick', this.onDoubleClick);
     this.scrollEl.removeEventListener('click', this.onClick);
+    this.scrollEl.removeEventListener('contextmenu', this.onContextMenu);
     this.scrollEl.removeEventListener('wheel', this.onWheel);
     this.scrollEl.removeEventListener('keydown', this.onKeyDown);
     this.scrollEl.removeEventListener('touchstart', this.onTouchStart);

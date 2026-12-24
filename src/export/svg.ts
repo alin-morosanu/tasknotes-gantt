@@ -2,8 +2,8 @@ import type { Bar, Edge, StatusDef, TaskPath } from '../types';
 import type { DailyLoad } from '../model/capacity';
 import { showDailyTime, timeCell, timeHeading } from '../render/daily-time';
 import type { Row } from '../render/layout';
-import { anchorsFor, routeEdge, type ChartMetrics } from '../render/canvas';
-import { majorTicks, minorTicks, weekendBands, xOf, type Timescale } from '../render/timescale';
+import { anchorsFor, routeBetweenRows, type ChartMetrics } from '../render/canvas';
+import { calendarDividers, majorTicks, minorTicks, weekendBands, xOf, type Timescale } from '../render/timescale';
 import type { Palette } from '../render/theme';
 
 /**
@@ -125,6 +125,15 @@ export function exportSvg(options: SvgOptions): string {
       );
     }
   }
+  for (const divider of calendarDividers(scale, startX, endX)) {
+    const annual = scale.zoom === 'month' || scale.zoom === 'quarter';
+    const top = annual && !divider.year ? metrics.headerHeight / 2 : 0;
+    const headEnd = scale.zoom === 'week' ? metrics.headerHeight / 2 : metrics.headerHeight;
+    parts.push(
+      `<path d="M${divider.x} ${top} V${headEnd} M${divider.x} ${metrics.headerHeight} V${bodyEnd}" ` +
+        `stroke="${palette.textMuted}" stroke-width="${divider.width}" opacity="${divider.opacity}"/>`
+    );
+  }
   const majors = majorTicks(scale, startX, endX);
   for (const [index, tick] of majors.entries()) {
     // The first month usually starts to the left of the exported date range.
@@ -172,7 +181,7 @@ export function exportSvg(options: SvgOptions): string {
       rectOf(toBar, toIdx),
       metrics
     );
-    const points = routeEdge(from, to);
+    const points = routeBetweenRows(from, to, fromIdx, toIdx, drawable, scale, metrics);
     const d = points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x} ${p.y}`).join(' ');
     const isCritical = critical.has(edge.from) && critical.has(edge.to);
     parts.push(

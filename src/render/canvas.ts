@@ -2,6 +2,7 @@ import type { Bar, Edge, StatusDef } from '../types';
 import type { Row } from './layout';
 import { visibleRows, type Viewport } from './layout';
 import {
+  calendarDividers,
   majorTicks,
   minorTicks,
   weekendBands,
@@ -46,6 +47,7 @@ export interface RenderInput {
   height: number;
   todayMs: number;
   hoveredId: string | null;
+  inspectedEdges?: ReadonlySet<Edge>;
   selectedIds: ReadonlySet<string>;
   showDependencies: boolean;
   showArrowheads: boolean;
@@ -202,19 +204,13 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
   ctx.fillRect(0, 0, width, metrics.headerHeight);
 
   ctx.translate(-scrollLeft, 0);
-  ctx.font = '11px sans-serif';
+  ctx.font = '600 11px sans-serif';
   ctx.textBaseline = 'middle';
 
   const majors = majorTicks(scale, fromX, toX);
   for (let i = 0; i < majors.length; i += 1) {
     const tick = majors[i];
     if (!tick) continue;
-    ctx.strokeStyle = palette.gridLineStrong;
-    ctx.beginPath();
-    ctx.moveTo(Math.round(tick.x) + 0.5, 0);
-    ctx.lineTo(Math.round(tick.x) + 0.5, metrics.headerHeight);
-    ctx.stroke();
-
     // Pin the label to the viewport's left edge while its span is still on screen.
     // Drawn at `tick.x` it would scroll away, leaving the ruler with no year or month
     // context at all once the user scrolls past the boundary.
@@ -227,6 +223,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
     }
   }
 
+  ctx.font = '11px sans-serif';
   for (const tick of minorTicks(scale, fromX, toX)) {
     ctx.strokeStyle = palette.gridLine;
     ctx.beginPath();
@@ -253,6 +250,8 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
     ctx.fillText(tick.label, centre, metrics.headerHeight - lineHeight / 2);
   }
 
+  // Weekly labels can straddle a month boundary. Keep the rule above that label.
+  drawDividers(ctx, input, scale.zoom === 'week' ? topHeight : metrics.headerHeight, topHeight);
   ctx.restore();
 
   ctx.strokeStyle = palette.border;
@@ -260,6 +259,23 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
   ctx.moveTo(0, metrics.headerHeight + 0.5);
   ctx.lineTo(width, metrics.headerHeight + 0.5);
   ctx.stroke();
+}
+
+function drawDividers(ctx: CanvasRenderingContext2D, input: RenderInput, height: number, top = 0): void {
+  const { palette, scrollLeft, width, scale } = input;
+  const annual = scale.zoom === 'month' || scale.zoom === 'quarter';
+  ctx.save();
+  ctx.strokeStyle = palette.textMuted;
+  for (const divider of calendarDividers(scale, scrollLeft, scrollLeft + width)) {
+    const x = Math.round(divider.x) + 0.5;
+    ctx.globalAlpha = divider.opacity;
+    ctx.lineWidth = divider.width;
+    ctx.beginPath();
+    ctx.moveTo(x, annual && !divider.year ? top : 0);
+    ctx.lineTo(x, height);
+    ctx.stroke();
+  }
+  ctx.restore();
 }
 
 function drawGrid(ctx: CanvasRenderingContext2D, input: RenderInput, contentHeight: number): void {
@@ -282,6 +298,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, input: RenderInput, contentHeig
     ctx.lineTo(Math.round(tick.x) + 0.5, contentHeight);
     ctx.stroke();
   }
+  drawDividers(ctx, input, contentHeight);
 
   ctx.restore();
 }
@@ -576,6 +593,66 @@ export function routeEdge(from: Anchor, to: Anchor): { x: number; y: number }[] 
   ];
 }
 
+/** Cross intervening rows in empty space. Turn only in the gutters between rows. */
+export function routeBetweenRows(
+  from: Anchor, to: Anchor, source: number, target: number, rows: readonly Row[],
+  scale: Timescale, metrics: ChartMetrics
+): Point[] {
+  const direct = routeEdge(from, to);
+  if (Math.abs(source - target) < 2) return direct;
+  const exit = direct[1];
+  const approach = direct[direct.length - 2];
+  if (!exit || !approach) return direct;
+  const step = Math.sign(target - source);
+  const path = [{ x: from.x, y: from.y }, exit];
+  let x = exit.x;
+  for (let i = source + step; i !== target; i += step) {
+    const bar = rows[i]?.bar;
+    if (!bar) continue;
+    const rect = barRect(bar, i, scale, metrics);
+    const radius = bar.kind === 'milestone' ? metrics.barHeight / 2 : 0;
+    const left = rect.x - radius - 8;
+    const right = rect.x + (radius || rect.width) + 8;
+    if (x <= left || x >= right) continue;
+    const y = (i + (step < 0 ? 1 : 0)) * metrics.rowHeight;
+    const next = x - left < right - x ? left : right;
+    path.push({ x, y }, { x: next, y });
+    x = next;
+  }
+  if (x !== approach.x) {
+    const y = to.y - step * metrics.rowHeight / 2;
+    path.push({ x, y }, { x: approach.x, y });
+  }
+  path.push(approach, { x: to.x, y: to.y });
+  return path;
+}
+
+interface Point { x: number; y: number }
+
+export interface RoutedEdge {
+  edge: Edge;
+  points: Point[];
+}
+
+/** Hit-test the paths actually drawn, including every link sharing a segment. */
+export function edgesAtPoint(routes: readonly RoutedEdge[], x: number, y: number): Edge[] {
+  const hits: Edge[] = [];
+  for (const { edge, points } of routes) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      if (!a || !b) continue;
+      const dx = Math.max(0, Math.min(a.x, b.x) - x, x - Math.max(a.x, b.x));
+      const dy = Math.max(0, Math.min(a.y, b.y) - y, y - Math.max(a.y, b.y));
+      if (dx * dx + dy * dy <= 16) {
+        hits.push(edge);
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
 /** Stroke a polyline with rounded corners, clamped so short segments stay square. */
 function strokeRoutedPath(
   ctx: CanvasRenderingContext2D,
@@ -609,8 +686,7 @@ function strokeRoutedPath(
 }
 
 /** A filled arrowhead at the target, pointing the way the line arrives. */
-function drawArrowhead(ctx: CanvasRenderingContext2D, to: Anchor): void {
-  const size = 5;
+function drawArrowhead(ctx: CanvasRenderingContext2D, to: Anchor, size = 5): void {
   ctx.beginPath();
   ctx.moveTo(to.x, to.y);
   ctx.lineTo(to.x - to.dir * size, to.y - size * 0.65);
@@ -625,14 +701,14 @@ function drawEdges(
   rowIndexById: Map<string, number>,
   firstRow: number,
   lastRow: number
-): void {
+): RoutedEdge[] {
   const { palette, metrics, scale, rows } = input;
+  const routes: RoutedEdge[] = [];
   ctx.save();
   ctx.lineJoin = 'round';
 
-  // Hovering or selecting a task brings ITS OWN dependencies forward. Everything else
-  // keeps its usual weight: fading the rest made the surrounding arrows harder to read
-  // at exactly the moment the user was studying that part of the chart.
+  // Pointing at a connector takes precedence over the row behind it.
+  const inspecting = Boolean(input.inspectedEdges?.size);
   const focus = input.hoveredId ?? (input.selectedIds.size === 1
     ? [...input.selectedIds][0] ?? null
     : null);
@@ -650,6 +726,7 @@ function drawEdges(
   // Draw in order of prominence so an emphasised arrow is never buried under a faint
   // one: background first, then critical, then whatever is focused.
   const rank = (edge: Edge): number => {
+    if (inspecting) return input.inspectedEdges?.has(edge) ? 2 : 0;
     if (focus !== null && (edge.from === focus || edge.to === focus)) return 2;
     return input.criticalEdges.has(edge) ? 1 : 0;
   };
@@ -675,19 +752,26 @@ function drawEdges(
       : isCritical
         ? palette.critical
         : palette.textMuted;
-    // Emphasis is added, never subtracted: an unrelated arrow looks the same whether
-    // or not something else is hovered.
-    const alpha = emphasised ? 1 : isCritical ? 0.85 : 0.45;
+    const alpha = emphasised ? 1 : inspecting ? 0.18 : isCritical ? 0.85 : 0.45;
 
-    ctx.strokeStyle = withAlpha(base, alpha);
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = base;
     ctx.fillStyle = ctx.strokeStyle;
     ctx.lineWidth = emphasised ? 2 : isCritical ? 1.75 : 1;
 
-    strokeRoutedPath(ctx, routeEdge(from, to));
-    if (input.showArrowheads) drawArrowhead(ctx, to);
+    const points = routeBetweenRows(from, to, fromIndex, toIndex, rows, scale, metrics);
+    routes.push({ edge, points });
+    strokeRoutedPath(ctx, points);
+    if (inspecting && emphasised) {
+      ctx.beginPath();
+      ctx.arc(from.x + from.dir * 3, from.y, 3, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    if (input.showArrowheads) drawArrowhead(ctx, to, inspecting && emphasised ? 8 : 5);
   }
 
   ctx.restore();
+  return routes;
 }
 
 function drawLinkLine(
@@ -804,7 +888,7 @@ function drawOffscreenMarkers(
 }
 
 /** Paint one frame. */
-export function renderChart(ctx: CanvasRenderingContext2D, input: RenderInput): void {
+export function renderChart(ctx: CanvasRenderingContext2D, input: RenderInput): RoutedEdge[] {
   const { palette, metrics, rows, viewport, width, height, scrollLeft } = input;
 
   ctx.clearRect(0, 0, width, height);
@@ -846,15 +930,14 @@ export function renderChart(ctx: CanvasRenderingContext2D, input: RenderInput): 
     if (!row) continue;
     const y = i * metrics.rowHeight;
 
-    if (row.kind === 'group') {
-      ctx.fillStyle = withAlpha(palette.textMuted, 0.06);
+    const selected = input.selectedIds.has(row.id);
+    if (row.kind !== 'task' || input.hoveredId === row.id || selected) {
+      // Themes can supply computed accent colors that cannot be split into RGB channels.
+      ctx.save();
+      ctx.fillStyle = row.kind === 'task' ? palette.accent : palette.textMuted;
+      ctx.globalAlpha = row.kind === 'capacity' ? 0.03 : selected ? 0.12 : 0.06;
       ctx.fillRect(scrollLeft, y, width, metrics.rowHeight);
-    } else if (row.kind === 'capacity') {
-      ctx.fillStyle = withAlpha(palette.textMuted, 0.03);
-      ctx.fillRect(scrollLeft, y, width, metrics.rowHeight);
-    } else if (input.hoveredId === row.id) {
-      ctx.fillStyle = withAlpha(palette.accent, 0.06);
-      ctx.fillRect(scrollLeft, y, width, metrics.rowHeight);
+      ctx.restore();
     }
 
     ctx.strokeStyle = withAlpha(palette.gridLine, 0.6);
@@ -864,9 +947,7 @@ export function renderChart(ctx: CanvasRenderingContext2D, input: RenderInput): 
     ctx.stroke();
   }
 
-  if (input.showDependencies) {
-    drawEdges(ctx, input, rowIndexById, edgeFrom, edgeTo);
-  }
+  const routes = input.showDependencies ? drawEdges(ctx, input, rowIndexById, edgeFrom, edgeTo) : [];
 
   for (let i = slice.start; i < slice.end; i += 1) {
     const row = rows[i];
@@ -893,4 +974,5 @@ export function renderChart(ctx: CanvasRenderingContext2D, input: RenderInput): 
   ctx.restore();
 
   drawRuler(ctx, input);
+  return routes;
 }

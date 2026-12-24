@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createTimescale,
+  calendarDividers,
   majorTicks,
   minorTicks,
   msOf,
@@ -15,6 +16,18 @@ import {
 import { DAY_MS, parseTaskDate } from '../src/model/dates';
 
 const at = (s: string) => parseTaskDate(s)!.ms;
+
+describe('calendar boundaries', () => {
+  it.each(['day', 'week', 'month', 'quarter'] as const)('marks exact month and year starts at %s zoom', (zoom) => {
+    const scale = createTimescale(at('2026-11-27'), zoom);
+    const lines = calendarDividers(scale, 0, xOf(scale, at('2027-01-31')));
+    expect(lines.map(line => line.x)).toEqual([xOf(scale, at('2026-12-01')), xOf(scale, at('2027-01-01'))]);
+    expect(lines.map(line => line.year)).toEqual([false, true]);
+    expect(lines[1]!.width).toBeGreaterThan(lines[0]!.width);
+    expect(lines[1]!.opacity).toBeGreaterThan(lines[0]!.opacity);
+    expect(calendarDividers(scale, lines[0]!.x + 1, lines[1]!.x - 1)).toEqual([]);
+  });
+});
 
 describe('coordinate mapping', () => {
   it('places the origin at x = 0', () => {
