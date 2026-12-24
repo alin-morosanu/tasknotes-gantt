@@ -50,8 +50,8 @@ async function buildNodeEntry(entry, outfile) {
 
 /** The two Node entries: the CLI, and the MCP server that wraps the same core. */
 async function buildNodeEntries() {
-  await buildNodeEntry('cli/main.ts', 'bin/tng.mjs');
-  await buildNodeEntry('mcp/main.ts', 'bin/tng-mcp.mjs');
+  await buildNodeEntry('scripts/cli/main.ts', 'bin/tng.mjs');
+  await buildNodeEntry('scripts/mcp/main.ts', 'bin/tng-mcp.mjs');
 }
 
 const context = await esbuild.context({

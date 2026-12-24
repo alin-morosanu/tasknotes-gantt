@@ -303,7 +303,10 @@ collapse both sidebars, and clip `Page.captureScreenshot` to
   or Electron in the plugin. The CLI and MCP server use separate Node bundles.
 - **TypeScript** checks the project, the MCP server with bundler resolution, and
   the plugin against the minimum API via `tsconfig.minimum.json`.
-- **ESLint** uses the root configuration for the project. The Obsidian rules use
+- **ESLint** uses the root configuration for the project, including type-aware
+  checks against `tsconfig.mcp.json` for both standalone Node tools in `scripts/`.
+  This follows the [directory's distinction between plugin code and scripts](https://docs.obsidian.md/community-directory/faq).
+  The Obsidian rules use
   their own lockfile under `tools/obsidian-lint` so their ESLint peer dependencies
   can be updated independently. Keep the Obsidian package there pinned to
   `minAppVersion` when raising the minimum.
@@ -393,7 +396,20 @@ git push --follow-tags
 Pushing the tag starts the **release workflow**, which runs the audit and the tests
 again, builds, refuses to continue if the tag and `manifest.json` disagree or the
 changelog has no section for the version, and publishes `main.js`, `manifest.json` and
-`styles.css` with that changelog section as the release notes.
+`styles.css` with that changelog section as the release notes. A separate job
+downloads the build output and creates GitHub build provenance attestations for
+all three files before publishing. The build job has read-only permissions.
+
+To verify the downloaded files with the GitHub CLI, run the following in their folder.
+
+```sh
+tag=$(node -p "require('./manifest.json').version")
+for file in main.js manifest.json styles.css; do
+  gh attestation verify "$file" --repo alin-morosanu/tasknotes-gantt \
+    --signer-workflow alin-morosanu/tasknotes-gantt/.github/workflows/release.yml \
+    --source-ref "refs/tags/$tag" || break
+done
+```
 
 **If a release fails** after the tag is pushed, fix the cause and release the next
 patch. Do not move or reuse the tag — anyone who saw it has the old one.

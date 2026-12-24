@@ -44,16 +44,17 @@ export function inlineTags(body: string): string[] {
     .filter((t) => t !== '' && !/^\d+$/.test(t));
 }
 
-export function isTaskNote(
-  notePath: string,
+/** Check before fetching metadata or opening a note. Match complete folder names. */
+export function isExcludedPath(notePath: string, ident: TaskIdentification): boolean {
+  const path = '/' + notePath;
+  return ident.excludedFolders.some((folder) => path.includes('/' + folder + '/'));
+}
+
+export function matchesTaskMetadata(
   frontmatter: Record<string, unknown>,
   tags: readonly string[],
   ident: TaskIdentification
 ): boolean {
-  for (const folder of ident.excludedFolders) {
-    if (folder !== '' && notePath.split('/').includes(folder)) return false;
-  }
-
   if (ident.method === 'property') {
     const value = frontmatter[ident.propertyName];
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return false;

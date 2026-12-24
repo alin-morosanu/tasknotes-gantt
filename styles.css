@@ -570,7 +570,6 @@
   height: 1px;
   overflow: hidden;
   clip: rect(0 0 0 0);
-  clip-path: inset(50%);
   white-space: nowrap;
 }
 
@@ -654,13 +653,13 @@
  * since a dark theme prints as a solid black page otherwise.
  */
 @media print {
-  .tng-dependency-card,
-  .tng-selection-box,
-  .tng-select-mode,
-  .tng-selection-check,
-  .tng-toolbar,
-  .tng-splitter {
-    display: none !important;
+  .tng-chart .tng-dependency-card,
+  .tng-chart .tng-selection-box,
+  .tng-chart .tng-grid-header .tng-select-mode,
+  .tng-chart .tng-selection-check,
+  .tng-view .tng-toolbar,
+  .tng-chart .tng-splitter {
+    display: none;
   }
 
   .tng-view {

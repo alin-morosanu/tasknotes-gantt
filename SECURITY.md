@@ -17,6 +17,9 @@ Knowing the boundaries makes it easier to tell a vulnerability from intended beh
 **The Obsidian plugin**
 
 - Makes no network requests and collects no telemetry.
+- Lists Markdown paths with `Vault.getMarkdownFiles()` for vault-wide task discovery.
+  It skips TaskNotes exclusions before requesting cached tags, frontmatter or
+  checklist counts. Bases views use the entries in the Bases query.
 - Changes TaskNotes fields — dates, status, dependencies — only through the TaskNotes
   API. It writes its own baseline fields directly into task frontmatter.
 - Edits only task notes. It creates exports in the folder you choose and writes
@@ -28,6 +31,9 @@ Knowing the boundaries makes it easier to tell a vulnerability from intended beh
 - Reads the vault you point it at and writes only with `--write`, editing only the
   frontmatter keys a proposal names.
 - Takes file paths only from your own command line (`--out`, `--undo-out`).
+- Shares its reader with the MCP server. Both list Markdown paths for link
+  resolution and skip excluded notes before reading their contents. Set
+  `TNG_CONFIG_DIR` to use a custom configuration folder.
 
 **The MCP server** (`bin/tng-mcp.mjs`)
 

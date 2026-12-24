@@ -92,7 +92,7 @@ src/
     diff.ts             Before/after: errors, regressions, improvements.
     autoschedule.ts     Lay out a schedule forward, backward, or levelled.
 
-cli/                    Node only. Never imported by the plugin bundle.
+scripts/cli/            Node only. Never imported by the plugin bundle.
   vault.ts              Read a vault from disk, the counterpart to adapter-vault.
   identify.ts           Task identification, shared with the plugin.
   frontmatter.ts        Surgical YAML key edits, in place.
@@ -105,16 +105,16 @@ scripts/
   changelog.mjs         Keep a Changelog: check, release, notes, lint.
   demo-vault.mjs        Build a vault of made-up projects, for README screenshots.
 
-mcp/
-  server.ts             Four tools over cli/session.ts.
+scripts/mcp/
+  server.ts             Four tools over scripts/cli/session.ts.
   main.ts               serveStdio entry.
 ```
 
-`cli/` and `mcp/` are separate esbuild entries producing `bin/tng.mjs` and
-`bin/tng-mcp.mjs`. `yaml`, `zod`, the MCP SDK and `node:fs` must never enter the plugin
-bundle, which is why the split exists at all.
+`scripts/cli/` and `scripts/mcp/` are separate esbuild entries producing `bin/tng.mjs`
+and `bin/tng-mcp.mjs`. They use Node.js and share pure code from `src/` with
+the plugin. Only `src/main.ts` is an entry point for the Obsidian bundle.
 
-**`cli/session.ts` is the reason the two front doors cannot disagree.** The CLI maps
+**`scripts/cli/session.ts` is the reason the two front doors cannot disagree.** The CLI maps
 flags onto it and the MCP server maps tool arguments onto it; neither reasons about a
 vault on its own. When `apply` writes, it writes the very simulation whose consequences
 `validate` printed — there is no second implementation of what an operation means.

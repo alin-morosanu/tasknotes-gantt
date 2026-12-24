@@ -16,5 +16,5 @@
     "allowSyntheticDefaultImports": true,
     "lib": ["ES2021", "DOM"]
   },
-  "include": ["src/**/*.ts", "tests/**/*.ts", "cli/**/*.ts", "mcp/**/*.ts"]
+  "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/cli/**/*.ts", "scripts/mcp/**/*.ts"]
 }

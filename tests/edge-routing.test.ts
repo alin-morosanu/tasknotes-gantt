@@ -9,6 +9,8 @@ import {
   anchorsFor,
   DEFAULT_METRICS,
   edgesAtPoint,
+  hitsOffscreenMarker,
+  offscreenMarkers,
   offscreenSide,
   routeBetweenRows,
   routeEdge,
@@ -301,6 +303,34 @@ describe('routeEdge: staying clear of the target bar', () => {
     const beforeLast = points[points.length - 2];
     expect(beforeLast?.x).toBeGreaterThan(600);
     expect(approachLength(points, 100)).toBeLessThanOrEqual(12);
+  });
+});
+
+describe('off-screen task arrows', () => {
+  const scroll = { offsetWidth: 400, clientWidth: 400, scrollHeight: 800, clientHeight: 300 };
+
+  it('leaves room for an overlay scrollbar without shrinking the visible date range', () => {
+    const markers = offscreenMarkers(scroll);
+    expect(markers.width).toBe(400);
+    expect(markers.right + 7).toBeLessThan(384);
+    expect(hitsOffscreenMarker(markers, 'right', markers.right)).toBe(true);
+    expect(hitsOffscreenMarker(markers, 'right', 394)).toBe(false);
+  });
+
+  it('uses the available width beside a wide native scrollbar and counts it only once', () => {
+    const markers = offscreenMarkers({ ...scroll, clientWidth: 376 });
+    expect(markers.width).toBe(376);
+    expect(markers.right).toBe(367);
+    expect(hitsOffscreenMarker(markers, 'right', 374)).toBe(true);
+    expect(hitsOffscreenMarker(markers, 'right', 377)).toBe(false);
+  });
+
+  it('keeps both arrows against the edges when all rows fit', () => {
+    const markers = offscreenMarkers({ ...scroll, scrollHeight: 300 });
+    expect(markers.right).toBe(400 - markers.left);
+    expect(hitsOffscreenMarker(markers, 'left', 6)).toBe(true);
+    expect(hitsOffscreenMarker(markers, 'right', 394)).toBe(true);
+    expect(hitsOffscreenMarker(markers, 'right', 200)).toBe(false);
   });
 });
 

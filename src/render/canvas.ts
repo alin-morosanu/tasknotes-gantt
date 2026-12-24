@@ -42,6 +42,7 @@ export interface RenderInput {
   metrics: ChartMetrics;
   statuses: readonly StatusDef[];
   viewport: Viewport;
+  markers: OffscreenMarkers;
   scrollLeft: number;
   width: number;
   height: number;
@@ -65,8 +66,35 @@ export interface RenderInput {
   linkLine: { fromX: number; fromY: number; toX: number; toY: number; valid: boolean } | null;
 }
 
-/** Width of the clickable strip at each edge that holds off-screen markers. */
-export const OFFSCREEN_ZONE = 18;
+/** Each marker has a 14px backing and a slightly wider click target. */
+const MARKER_HIT_RADIUS = 9;
+const OVERLAY_SCROLLBAR_WIDTH = 16;
+
+interface OffscreenMarkers {
+  /** Actual visible timeline width, used to decide whether a bar is off screen. */
+  width: number;
+  /** Marker centres in canvas coordinates. */
+  left: number;
+  right: number;
+}
+
+/** Native scrollbars reduce clientWidth. Overlay scrollbars cover the canvas
+ * without changing it, so leave clearance whenever the chart scrolls vertically. */
+export function offscreenMarkers(
+  scroll: Pick<HTMLElement, 'offsetWidth' | 'clientWidth' | 'scrollHeight' | 'clientHeight'>
+): OffscreenMarkers {
+  const { offsetWidth, clientWidth, scrollHeight, clientHeight } = scroll;
+  const clearance = scrollHeight > clientHeight ? OVERLAY_SCROLLBAR_WIDTH : 0;
+  const rightEdge = Math.min(clientWidth, offsetWidth - clearance);
+  const left = Math.min(MARKER_HIT_RADIUS, clientWidth / 2);
+  return { width: clientWidth, left, right: Math.max(left, rightEdge - MARKER_HIT_RADIUS) };
+}
+
+export function hitsOffscreenMarker(
+  markers: OffscreenMarkers, side: 'left' | 'right', x: number
+): boolean {
+  return Math.abs(x - markers[side]) <= MARKER_HIT_RADIUS;
+}
 
 /**
  * Is this bar outside the horizontal viewport, and if so which way?
@@ -856,19 +884,19 @@ function drawOffscreenMarkers(
   fromRow: number,
   toRow: number
 ): void {
-  const { rows, metrics, scale, palette, scrollLeft, width } = input;
+  const { rows, metrics, scale, palette, scrollLeft, markers } = input;
 
   ctx.save();
   for (let i = fromRow; i < toRow; i += 1) {
     const row = rows[i];
     if (!row?.bar || row.kind === 'capacity') continue;
-    const side = offscreenSide(row.bar, scale, scrollLeft, width);
+    const side = offscreenSide(row.bar, scale, scrollLeft, markers.width);
     if (side === null) continue;
 
     const cy = i * metrics.rowHeight + metrics.rowHeight / 2;
     const color = fillFor(row.bar, row, input);
     const size = 5;
-    const x = side === 'left' ? 6 : width - 6;
+    const x = markers[side];
     const dir = side === 'left' ? -1 : 1;
 
     // A backing pill keeps the marker legible over the grid lines and weekend bands.

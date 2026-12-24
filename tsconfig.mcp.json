@@ -4,5 +4,5 @@
     "moduleResolution": "bundler",
     "noEmit": true
   },
-  "include": ["mcp/**/*.ts", "cli/**/*.ts", "src/**/*.ts"]
+  "include": ["scripts/mcp/**/*.ts", "scripts/cli/**/*.ts", "src/**/*.ts"]
 }

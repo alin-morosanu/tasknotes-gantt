@@ -1,12 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import manifest from '../manifest.json';
+import process from 'node:process';
+import manifest from '../../manifest.json';
 import { parse as parseYaml } from 'yaml';
-import type { GanttTask, TaskNotesCatalog } from '../src/types';
-import { buildCatalog } from '../src/bridge/catalog';
-import { normalizeTask, type NormalizeContext, type RawTaskRecord } from '../src/data/normalize';
-import { isTaskNote } from './identify';
-import { DEFAULT_SETTINGS, mergeSettings, type GanttSettings } from '../src/settings/defaults';
+import type { GanttTask, TaskNotesCatalog } from '../../src/types';
+import { buildCatalog } from '../../src/bridge/catalog';
+import { normalizeTask, type NormalizeContext, type RawTaskRecord } from '../../src/data/normalize';
+import { matchesNoteContent } from './identify';
+import { isExcludedPath } from '../../src/data/identify';
+import { DEFAULT_SETTINGS, mergeSettings, type GanttSettings } from '../../src/settings/defaults';
 
 /**
  * Reads an Obsidian vault from disk.
@@ -17,8 +19,15 @@ import { DEFAULT_SETTINGS, mergeSettings, type GanttSettings } from '../src/sett
  * test over the shared fixtures holds them to that.
  */
 
-const TASKNOTES_DATA = '.obsidian/plugins/tasknotes/data.json';
-const GANTT_DATA = `.obsidian/plugins/${manifest.id}/data.json`;
+// No Obsidian host is running here to provide Vault.configDir. Only the
+// person starting the CLI or MCP server can override the vault-local folder.
+function configDir(): string {
+  const name = process.env.TNG_CONFIG_DIR ?? '.obsidian';
+  if (!name || name.trim() !== name || name === '.' || name === '..' || /[\\/:]|\p{Cc}/u.test(name)) {
+    throw new Error('TNG_CONFIG_DIR must name a single folder inside the vault.');
+  }
+  return name;
+}
 
 export interface VaultData {
   vaultPath: string;
@@ -31,9 +40,10 @@ export interface VaultData {
 
 /** Walk up from a directory looking for a vault root. */
 export function findVault(from: string): string | null {
+  const config = configDir();
   let current = path.resolve(from);
   for (let depth = 0; depth < 40; depth += 1) {
-    if (fs.existsSync(path.join(current, '.obsidian'))) return current;
+    if (fs.statSync(path.join(current, config), { throwIfNoEntry: false })?.isDirectory()) return current;
     const parent = path.dirname(current);
     if (parent === current) return null;
     current = parent;
@@ -41,10 +51,14 @@ export function findVault(from: string): string | null {
   return null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function readJson(file: string): Record<string, unknown> | null {
   try {
-    if (!fs.existsSync(file)) return null;
-    return JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>;
+    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return isRecord(parsed) ? parsed : null;
   } catch {
     return null;
   }
@@ -73,13 +87,11 @@ export function parseFrontmatter(block: string | null): Record<string, unknown> 
     // `date: {{date:DD-MM-YYYY}}`, which YAML reads as a nested map and warns about.
     // Those notes are not tasks, and a warning about one has no business appearing in
     // output an agent is reading.
-    const parsed = parseYaml(block, { logLevel: 'silent' });
+    const parsed: unknown = parseYaml(block, { logLevel: 'silent' });
     // An array is also an object, and YAML recovers from malformed input by producing
     // one — `- [}` parses to `[[]]`. Handed downstream as frontmatter it would break
     // every field lookup after it, silently.
-    return typeof parsed === 'object' && parsed !== null && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : {};
+    return isRecord(parsed) ? parsed : {};
   } catch {
     return {};
   }
@@ -95,7 +107,7 @@ export function countChecklist(body: string): { done: number; total: number } {
 }
 
 /** Every markdown file in the vault, excluding Obsidian's own directory. */
-function markdownFiles(root: string): string[] {
+function markdownFiles(root: string, config: string): string[] {
   const out: string[] = [];
   const walk = (dir: string) => {
     let entries: fs.Dirent[];
@@ -105,7 +117,7 @@ function markdownFiles(root: string): string[] {
       return;
     }
     for (const entry of entries) {
-      if (entry.name.startsWith('.')) continue;
+      if (entry.name.startsWith('.') || (dir === root && entry.name === config)) continue;
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.isFile() && entry.name.endsWith('.md')) out.push(full);
@@ -152,14 +164,16 @@ export function makeResolver(relativePaths: readonly string[]): (target: string)
 /** Read a vault: settings, catalog and every task note. */
 export function readVault(vaultPath: string): VaultData {
   const root = path.resolve(vaultPath);
-  if (!fs.existsSync(path.join(root, '.obsidian'))) {
-    throw new Error(`Not an Obsidian vault (no .obsidian directory): ${root}`);
+  const config = configDir();
+  if (!fs.statSync(path.join(root, config), { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`Not an Obsidian vault (no ${config} directory): ${root}`);
   }
 
-  const taskNotesData = readJson(path.join(root, TASKNOTES_DATA));
+  const taskNotesPath = path.join(config, 'plugins', 'tasknotes', 'data.json');
+  const taskNotesData = readJson(path.join(root, taskNotesPath));
   if (taskNotesData === null) {
     throw new Error(
-      `TaskNotes settings not found at ${TASKNOTES_DATA}. Is TaskNotes installed in this vault?`
+      `TaskNotes settings not found at ${taskNotesPath}. Is TaskNotes installed in this vault?`
     );
   }
 
@@ -173,10 +187,10 @@ export function readVault(vaultPath: string): VaultData {
 
   // The plugin's own settings, so the agent reasons with the user's working calendar
   // and capacity rather than defaults.
-  const ganttData = readJson(path.join(root, GANTT_DATA));
+  const ganttData = readJson(path.join(root, config, 'plugins', manifest.id, 'data.json'));
   const settings = ganttData === null ? { ...DEFAULT_SETTINGS } : mergeSettings(ganttData);
 
-  const absolute = markdownFiles(root);
+  const absolute = markdownFiles(root, config);
   const relative = absolute.map((p) => path.relative(root, p).split(path.sep).join('/'));
   const resolve = makeResolver(relative);
   const context: NormalizeContext = { catalog, resolveLink: (target) => resolve(target) };
@@ -188,12 +202,14 @@ export function readVault(vaultPath: string): VaultData {
     const file = absolute[i];
     const rel = relative[i];
     if (file === undefined || rel === undefined) continue;
+    // Keep paths available for link resolution without opening excluded notes.
+    if (isExcludedPath(rel, catalog.identification)) continue;
 
     try {
       const text = fs.readFileSync(file, 'utf8');
       const { frontmatter, body } = splitNote(text);
       const parsed = parseFrontmatter(frontmatter);
-      if (!isTaskNote(rel, parsed, body, catalog.identification)) continue;
+      if (!matchesNoteContent(parsed, body, catalog.identification)) continue;
 
       const record: RawTaskRecord = {
         path: rel,

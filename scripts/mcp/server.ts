@@ -1,6 +1,6 @@
 import path from 'node:path';
 import process from 'node:process';
-import manifest from '../manifest.json';
+import manifest from '../../manifest.json';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
@@ -17,10 +17,10 @@ import {
   type Scope,
   type ScopeOptions
 } from '../cli/session';
-import { renderBrief } from '../src/agent/brief';
-import { renderReport } from '../src/agent/diff';
-import { parseTaskDate } from '../src/model/dates';
-import { autoschedule, buildScheduleProposal } from '../src/agent/autoschedule';
+import { renderBrief } from '../../src/agent/brief';
+import { renderReport } from '../../src/agent/diff';
+import { parseTaskDate } from '../../src/model/dates';
+import { autoschedule, buildScheduleProposal } from '../../src/agent/autoschedule';
 
 /**
  * The Gantt chart's scheduling brain, over MCP.
@@ -166,7 +166,7 @@ export function createServer(options: ServerOptions): McpServer {
       }),
       annotations: { readOnlyHint: true }
     },
-    async (args) => {
+    (args) => {
       try {
         const { vault, scope } = scoped(options, args);
         const snapshot = snapshotFor(vault, scope);
@@ -210,7 +210,7 @@ export function createServer(options: ServerOptions): McpServer {
       inputSchema: z.object({ ...SCOPE_SHAPE, proposal: PROPOSAL_SHAPE }),
       annotations: { readOnlyHint: true }
     },
-    async (args) => {
+    (args) => {
       try {
         const { vault, scope } = scoped(options, args);
         const { report } = evaluateProposal(vault, scope, args.proposal);
@@ -251,7 +251,7 @@ export function createServer(options: ServerOptions): McpServer {
       }),
       annotations: { destructiveHint: true }
     },
-    async (args) => {
+    (args) => {
       try {
         const { vault, scope } = scoped(options, args);
         const evaluation = evaluateProposal(vault, scope, args.proposal);
@@ -346,7 +346,7 @@ export function createServer(options: ServerOptions): McpServer {
       }),
       annotations: { readOnlyHint: true }
     },
-    async (args) => {
+    (args) => {
       try {
         const start = parseTaskDate(args.start);
         const deadline = parseTaskDate(args.deadline);

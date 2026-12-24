@@ -7,8 +7,8 @@ import { parseTaskDate } from '../src/model/dates';
 import { buildIdMap } from '../src/agent/ids';
 import { parseProposal } from '../src/agent/proposal';
 import { simulate } from '../src/agent/simulate';
-import { planWrites, renderDependencies, writePlan } from '../cli/apply';
-import { readVault } from '../cli/vault';
+import { planWrites, renderDependencies, writePlan } from '../scripts/cli/apply';
+import { readVault } from '../scripts/cli/vault';
 import { makeTask } from './fixtures/build';
 import { CATALOG } from './fixtures/tasks';
 import { note as NOTE, readAll, removeScratchVaults, scratchVault } from './fixtures/vault';
@@ -44,6 +44,13 @@ function plan(tasks: GanttTask[], operations: unknown[], rationale?: string) {
 }
 
 describe('planWrites', () => {
+  it('refuses to overwrite a structured field that undo cannot restore', () => {
+    const tasks = [task('BEL-0001', { extra: { initiative: { name: 'Health' } } })];
+    expect(() => plan(tasks, [
+      { op: 'set_field', id: 'BEL-0001', field: 'initiative', value: 'Work' }
+    ])).toThrow(/structured field: initiative/);
+  });
+
   it('writes only the keys that actually changed', () => {
     const tasks = [task('BEL-0001')];
     const { writes } = plan(tasks, [

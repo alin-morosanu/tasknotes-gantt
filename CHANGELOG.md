@@ -9,6 +9,26 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-24
+
+### Fixed
+
+- Off-screen task arrows and their click targets stay clear of the vertical
+  scrollbar, including overlay scrollbars on macOS.
+- Task discovery skips folders excluded by TaskNotes before looking up cached
+  metadata in Obsidian or opening notes in the CLI and MCP server.
+- The CLI and MCP server support custom vault configuration folders through
+  `TNG_CONFIG_DIR`. They also refuse to overwrite structured fields that Undo
+  cannot restore.
+- Screen-reader rows stay available and chart controls stay hidden in print
+  without relying on partially supported CSS.
+
+### Changed
+
+- GitHub Actions now attests all three plugin files before publishing a release.
+- The CLI and MCP server live under `scripts/` with their own type-aware checks.
+  Their launch commands stay the same.
+
 ## [0.3.0] - 2026-12-24
 
 ### Changed
@@ -118,7 +138,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.0...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.1...HEAD
+[0.3.1]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.0...0.3.1
 [0.3.0]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.2.0...0.3.0
 [0.2.0]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.2...0.2.0
 [0.1.2]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.1...0.1.2
