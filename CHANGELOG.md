@@ -9,6 +9,8 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
 ### Added
 
 - Turn on **Select** to pick tasks individually or draw a box around bars.
@@ -103,7 +105,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.2...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.2.0...HEAD
+[0.2.0]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.2...0.2.0
 [0.1.2]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.1...0.1.2
 [0.1.1]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.1.0...0.1.1
 [0.1.0]: https://github.com/alin-morosanu/tasknotes-gantt/releases/tag/0.1.0
