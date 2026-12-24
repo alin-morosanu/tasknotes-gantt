@@ -22,7 +22,7 @@ export function buildDiagnosticsReport(
   const lines: string[] = [];
   const push = (s = '') => lines.push(s);
 
-  push('# TaskNotes Gantt — data report');
+  push('# TaskNotes Gantt Planner — data report');
   push();
   push(`Generated: ${new Date().toISOString()}`);
   push();

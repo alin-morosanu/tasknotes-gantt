@@ -1,5 +1,6 @@
 import path from 'node:path';
 import process from 'node:process';
+import manifest from '../manifest.json';
 import { z } from 'zod';
 import { McpServer } from '@modelcontextprotocol/server';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
@@ -127,7 +128,7 @@ function scoped(options: ServerOptions, args: Record<string, unknown>): {
 
 export function createServer(options: ServerOptions): McpServer {
   const server = new McpServer(
-    { name: 'tasknotes-gantt', version: '0.1.0' },
+    { name: manifest.id, version: manifest.version },
     { capabilities: { tools: {} } }
   );
 

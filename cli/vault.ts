@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import manifest from '../manifest.json';
 import { parse as parseYaml } from 'yaml';
 import type { GanttTask, TaskNotesCatalog } from '../src/types';
 import { buildCatalog } from '../src/bridge/catalog';
@@ -17,7 +18,7 @@ import { DEFAULT_SETTINGS, mergeSettings, type GanttSettings } from '../src/sett
  */
 
 const TASKNOTES_DATA = '.obsidian/plugins/tasknotes/data.json';
-const GANTT_DATA = '.obsidian/plugins/tasknotes-gantt/data.json';
+const GANTT_DATA = `.obsidian/plugins/${manifest.id}/data.json`;
 
 export interface VaultData {
   vaultPath: string;

@@ -1,11 +1,12 @@
 import { Notice } from 'obsidian';
+import manifest from '../../manifest.json';
 import type { RawDependency, RelType, TaskPath } from '../types';
 import type { TaskDatePatch, ReversiblePatch } from '../model/reschedule';
 import type { TaskNotesBridge } from './tasknotes';
 import type { MutationContext, TaskNotesRuntimeApi } from './tasknotes-api';
 import { cancelled, WriteHistory, type WriteResult } from './history';
 
-export const WRITE_SOURCE = 'tasknotes-gantt';
+export const WRITE_SOURCE = manifest.id;
 const ECHO_WINDOW_MS = 2500;
 const CONCURRENCY = 4;
 
@@ -55,7 +56,7 @@ export class GanttWriter {
 
   private blocked(): boolean {
     const reason = this.blockedReason();
-    if (reason !== null) new Notice(`TaskNotes Gantt: ${reason}`);
+    if (reason !== null) new Notice(`TaskNotes Gantt Planner: ${reason}`);
     return reason !== null;
   }
 

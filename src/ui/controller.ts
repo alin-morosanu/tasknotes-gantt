@@ -786,7 +786,7 @@ export class GanttController {
     });
 
     if (patches.length === 0) {
-      new Notice('TaskNotes Gantt: nothing to reschedule.');
+      new Notice('TaskNotes Gantt Planner: nothing to reschedule.');
       return;
     }
 
@@ -794,7 +794,7 @@ export class GanttController {
       label: `Reschedule ${patches.length} task${patches.length === 1 ? '' : 's'} to respect dependencies`
     });
     if (result.written > 0) {
-      new Notice(`TaskNotes Gantt: rescheduled ${result.written} tasks.`);
+      new Notice(`TaskNotes Gantt Planner: rescheduled ${result.written} tasks.`);
       this.host.onChanged?.();
     }
   }
@@ -832,14 +832,14 @@ export class GanttController {
     // the setting that would fix it.
     if (run.lanes === 0) {
       new Notice(
-        `TaskNotes Gantt: nothing to level. No visible task has a value for "${field}", ` +
+        `TaskNotes Gantt Planner: nothing to level. No visible task has a value for "${field}", ` +
           'so there is no resource to be over capacity. Change the resource field in settings.'
       );
       return;
     }
 
     if (run.patches.length === 0) {
-      new Notice('TaskNotes Gantt: no resource is over capacity.');
+      new Notice('TaskNotes Gantt Planner: no resource is over capacity.');
       return;
     }
 
@@ -851,7 +851,7 @@ export class GanttController {
     const settled = run.settled
       ? ''
       : ` ${run.remaining} still sit on an over-capacity day after ${run.rounds} rounds.`;
-    new Notice(`TaskNotes Gantt: levelled ${result.written} tasks.${settled}`);
+    new Notice(`TaskNotes Gantt Planner: levelled ${result.written} tasks.${settled}`);
     this.host.onChanged?.();
   }
 
@@ -883,13 +883,13 @@ export class GanttController {
 
     const breaks = this.proposedCycleBreaks();
     if (breaks.length === 0) {
-      new Notice('TaskNotes Gantt: no circular dependencies to break.');
+      new Notice('TaskNotes Gantt Planner: no circular dependencies to break.');
       return;
     }
 
     const blocked = writer.blockedReason();
     if (blocked !== null) {
-      new Notice(`TaskNotes Gantt: ${blocked}`);
+      new Notice(`TaskNotes Gantt Planner: ${blocked}`);
       return;
     }
 
@@ -910,18 +910,18 @@ export class GanttController {
       return [{ successor, dependency: { uid, reltype, ...(gap ? { gap } : {}) } }];
     });
     if (links.length !== breaks.length) {
-      new Notice('TaskNotes Gantt: a dependency is missing or ambiguous. Refresh before trying again.');
+      new Notice('TaskNotes Gantt Planner: a dependency is missing or ambiguous. Refresh before trying again.');
       return;
     }
     const { written: removed } = await writer.removeDependencies(links);
 
     if (removed === 0) {
       // Silence here would look like success while the banner stayed put.
-      new Notice('TaskNotes Gantt: no dependency could be removed.', 8000);
+      new Notice('TaskNotes Gantt Planner: no dependency could be removed.', 8000);
       return;
     }
     new Notice(
-      `TaskNotes Gantt: removed ${removed} dependenc${removed === 1 ? 'y' : 'ies'}.`
+      `TaskNotes Gantt Planner: removed ${removed} dependenc${removed === 1 ? 'y' : 'ies'}.`
     );
     this.host.onChanged?.();
   }
@@ -1431,7 +1431,7 @@ export class GanttController {
     const target = this.tasks.find((task) => task.path === link.targetPath);
     if (!target || target.dependencies.some((dep) =>
       dep.path === link.fromPath || dep.uid === link.fromPath.replace(/\.md$/, ''))) {
-      new Notice('TaskNotes Gantt: this dependency already exists or the task is unavailable.');
+      new Notice('TaskNotes Gantt Planner: this dependency already exists or the task is unavailable.');
       return;
     }
     const ok = await writer.addDependency(link.targetPath, link.fromPath, reltype);

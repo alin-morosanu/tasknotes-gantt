@@ -20,7 +20,7 @@ Knowing the boundaries makes it easier to tell a vulnerability from intended beh
 - Changes TaskNotes fields — dates, status, dependencies — only through the TaskNotes
   API. It writes its own baseline fields directly into task frontmatter.
 - Edits only task notes. It creates exports in the folder you choose and writes
-  `TaskNotes Gantt report.md` at the vault root. If the name is taken, the new file
+  `TaskNotes Gantt Planner report.md` at the vault root. If the name is taken, the new file
   gets a numbered suffix.
 
 **The CLI** (`bin/tng.mjs`, from a clone of this repository)

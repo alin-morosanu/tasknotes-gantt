@@ -1,4 +1,5 @@
 import { ItemView, TFile, WorkspaceLeaf } from 'obsidian';
+import manifest from '../../manifest.json';
 import type TaskNotesGanttPlugin from '../main';
 import { GanttController } from './controller';
 import { buildBanner, buildToolbar } from './toolbar';
@@ -18,7 +19,7 @@ import { calendarFrom } from '../settings/defaults';
 import { Notice } from 'obsidian';
 import type { GanttSettings } from '../settings/defaults';
 
-export const GANTT_VIEW_TYPE = 'tasknotes-gantt-view';
+export const GANTT_VIEW_TYPE = `${manifest.id}-view`;
 
 /**
  * The full-tab Gantt.
@@ -154,7 +155,7 @@ export class GanttStandaloneView extends ItemView {
         endX: snapshot.bounds.endX,
         labelWidth: 260,
         todayMs: Date.now(),
-        title: 'TaskNotes Gantt',
+        title: 'TaskNotes Gantt Planner',
         showArrowheads: settings.showArrowheads
       });
 
@@ -167,7 +168,7 @@ export class GanttStandaloneView extends ItemView {
       case 'png': {
         const png = await svgToPng(buildSvg());
         if (!png) {
-          new Notice('TaskNotes Gantt: the chart was too large to rasterise.');
+          new Notice('TaskNotes Gantt Planner: the chart was too large to rasterise.');
           return;
         }
         file = await saveBinaryExport(this.app, path, png);
@@ -191,7 +192,7 @@ export class GanttStandaloneView extends ItemView {
           path,
           mermaidCodeBlock(
             exportMermaid(snapshot.rows, snapshot.bars, {
-              title: 'TaskNotes Gantt',
+              title: 'TaskNotes Gantt Planner',
               critical: snapshot.critical
             })
           )
@@ -200,7 +201,7 @@ export class GanttStandaloneView extends ItemView {
     }
 
     if (file) {
-      new Notice(`TaskNotes Gantt: exported to ${file.path}`);
+      new Notice(`TaskNotes Gantt Planner: exported to ${file.path}`);
       await this.app.workspace.getLeaf('tab').openFile(file);
     }
   }

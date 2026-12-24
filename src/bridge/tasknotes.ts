@@ -1,4 +1,5 @@
 import type { App } from 'obsidian';
+import manifest from '../../manifest.json';
 import type { TaskNotesCatalog } from '../types';
 import {
   buildCatalog,
@@ -80,7 +81,7 @@ export class TaskNotesBridge {
     if (this.connection.mode === 'api' && !this.api) {
       return {
         ...this.connection, mode: 'unavailable', writable: false,
-        reason: 'TaskNotes disconnected. Enable TaskNotes and reload TaskNotes Gantt.'
+        reason: 'TaskNotes disconnected. Enable TaskNotes and reload TaskNotes Gantt Planner.'
       };
     }
     return this.connection;
@@ -206,7 +207,7 @@ export class TaskNotesBridge {
     if (!api.extensions || !api.hasCapability('extensions.register')) return;
     try {
       this.extensionHandle = api.extensions.register({
-        id: 'tasknotes-gantt',
+        id: manifest.id,
         namespace: 'gantt',
         version: this.version,
         api: {}

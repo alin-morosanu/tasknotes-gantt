@@ -3,7 +3,7 @@
 > the model met real data — see [architecture.md](architecture.md) for what was
 > actually built and why.
 
-# TaskNotes Gantt — Implementation Plan
+# TaskNotes Gantt Planner — Implementation Plan
 
 ## Context
 
@@ -144,7 +144,7 @@ This is the safety-critical boundary:
 
 Going through the API for TaskNotes fields is what gets us `dateModified` maintenance, field-mapping respect, reverse-dependency bookkeeping, webhooks and event emission for free. Hand-editing that frontmatter would silently desync TaskNotes' caches.
 
-Every mutation carries `{ source: "tasknotes-gantt", correlationId, reason }`. **Echo suppression:** the writer records in-flight correlationIds; the event listener drops any `task.*` event carrying one of ours. Without this, drag → write → event → re-render → drag is a feedback loop.
+Every mutation carries `{ source: "tasknotes-gantt-planner", correlationId, reason }`. **Echo suppression:** the writer records in-flight correlationIds; the event listener drops any `task.*` event carrying one of ours. Without this, drag → write → event → re-render → drag is a feedback loop.
 
 **Guard rails on batch writes** (we are editing 166 real notes in a live vault):
 - Confirmation modal for any operation touching more than `confirmThreshold` tasks (default 10), listing exactly which files and which field changes.
@@ -252,7 +252,7 @@ Adopt the sibling `content-dragger` setup wholesale — it is already tuned for 
 - **Lint:** the same three-rule flat `eslint.config.mjs`. No Prettier/Biome.
 - **CSS:** single root `styles.css`, prefix `tng-`, **Obsidian CSS variables only** — no hardcoded colors, no separate light/dark blocks. `render/theme.ts` reads the computed vars so canvas paint matches the active theme.
 - **Release:** `version-bump.mjs` on the npm `version` lifecycle; the two GitHub workflows (CI: lint/test/build/artifact-check on Node 20; Release: tag-triggered `gh release create main.js manifest.json styles.css`).
-- **Manifest:** `id: tasknotes-gantt`, name "TaskNotes Gantt", author Alin Morosanu / github.com/alin-morosanu, MIT, `minAppVersion: "1.10.0"` (the `registerBasesView` floor), `isDesktopOnly: false` with drag-editing gated to desktop until Phase 6.
+- **Manifest:** `id: tasknotes-gantt-planner`, name "TaskNotes Gantt Planner", author Alin Morosanu / github.com/alin-morosanu, MIT, `minAppVersion: "1.10.0"` (the `registerBasesView` floor), `isDesktopOnly: false` with drag-editing gated to desktop until Phase 6.
 - **`docs/plan.md`** written before implementation, matching the shape used for content-dragger (Summary → Behavior & Interfaces → Implementation → Test & Release → Assumptions and Boundaries).
 - **Close the deploy gap:** `content-dragger` has no vault-copy step and instructs a manual copy in its README. Add `scripts/deploy.mjs` driven by an `OBSIDIAN_VAULT` env var, wired as a post-build step and into esbuild watch — targeting a **scratch test vault**, not `the reference vault`, until Phase 2 write paths are proven.
 

@@ -24,6 +24,7 @@ if (!target) {
   process.exit(2);
 }
 const TASKNOTES_FROM = process.env.TASKNOTES_FROM;
+const { id: pluginId } = JSON.parse(fs.readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 
 // --- dates: whole working days relative to this week's Monday -----------------------
 const monday = (() => {
@@ -168,13 +169,13 @@ if (TASKNOTES_FROM) {
     if (fs.existsSync(from)) fs.copyFileSync(from, path.join(root, '.obsidian/plugins/tasknotes', f));
   }
 }
-write('.obsidian/plugins/tasknotes-gantt/data.json', `${JSON.stringify({
+write(`.obsidian/plugins/${pluginId}/data.json`, `${JSON.stringify({
   groupBy: 'project', zoom: 'week', gridWidth: 440, showCriticalPath: true, showCapacity: false,
   resourceField: 'assignee'
 }, null, 2)}\n`);
 // Full-width notes, so a block's timeline is not squeezed beside the task list.
 write('.obsidian/app.json', `${JSON.stringify({ readableLineLength: false }, null, 2)}\n`);
-write('.obsidian/community-plugins.json', '["tasknotes","tasknotes-gantt"]\n');
+write('.obsidian/community-plugins.json', `${JSON.stringify(['tasknotes', pluginId])}\n`);
 
 console.log(`Demo vault: ${root} — ${TASKS.length} tasks across 3 projects, week of ${workday(0)}.`);
 if (!TASKNOTES_FROM) {

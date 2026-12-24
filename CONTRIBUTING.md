@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for wanting to improve TaskNotes Gantt. [Development](docs/development.md) has
+Thanks for wanting to improve TaskNotes Gantt Planner. [Development](docs/development.md) has
 the full setup; this page is what a pull request needs.
 
 ## Before you open a pull request

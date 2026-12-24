@@ -531,7 +531,7 @@ left or right edge of its row and click it.
 **The chart says read-only.** Either safe mode is on, or the plugin could not reach
 TaskNotes' API. The banner says which. Without the API the chart still renders from your
 vault, but nothing can be edited. If TaskNotes was disabled while the chart was open,
-enable TaskNotes and reload TaskNotes Gantt to reconnect.
+enable TaskNotes and reload TaskNotes Gantt Planner to reconnect.
 
 **My `blockedBy` entries changed format.** TaskNotes accepts two shapes — a bare
 `"[[link]]"` and a `{uid, reltype}` mapping — and its own serializer normalizes to the
@@ -550,11 +550,34 @@ none can start. Open the named tasks and remove one of the `blockedBy` entries.
 
 ## Updating
 
+### Moving from TaskNotes Gantt 0.2.0 or earlier
+
+Starting with 0.3.0, **TaskNotes Gantt Planner** uses the ID
+`tasknotes-gantt-planner`. The old ID `tasknotes-gantt` belongs to a different
+community plugin. The planner and its command-line tools leave that folder alone.
+
+1. Check the old folder's `manifest.json`. Continue only if the name is
+   **TaskNotes Gantt** and the author is **Alin Morosanu**. If the folder belongs
+   to another project, leave it in place and install the planner separately.
+2. Disable the old plugin, close Obsidian and move that old folder outside your
+   vault as a backup.
+3. Install the planner in `.obsidian/plugins/tasknotes-gantt-planner/` using
+   the [manual installation steps](../README.md#install). If you use a custom
+   configuration folder, substitute its name for `.obsidian`.
+4. To keep your settings, copy only `data.json` from the verified backup into
+   the new folder before enabling the planner. Back up any existing planner
+   settings first. Check safe mode and your working calendar before editing.
+5. Reopen Obsidian, enable **TaskNotes Gantt Planner** and run **Open chart**.
+   Reassign custom hotkeys if needed. Existing notes, `tngantt` blocks and Bases
+   views need no changes.
+
+### Later updates
+
 What changed in each version is in [the changelog](../CHANGELOG.md). Versions follow
 [Semantic Versioning](https://semver.org): while the version starts with `0.`, a change
 to the second number (0.1 → 0.2) may need you to adjust something — a renamed option, a
 changed block syntax — and the changelog says what. A change to the third number
 (0.1.0 → 0.1.1) is safe to take: fixes and additions only.
 
-Settings carry over between versions. When an option is renamed, your saved value is
+Settings carry over within the same plugin ID. When an option is renamed, your saved value is
 moved to the new name automatically.

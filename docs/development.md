@@ -54,7 +54,7 @@ cp -R /path/to/vault/.obsidian/plugins/tasknotes "$V/.obsidian/plugins/tasknotes
 for f in app.json core-plugins.json types.json; do
   cp "/path/to/vault/.obsidian/$f" "$V/.obsidian/$f"
 done
-echo '["tasknotes","tasknotes-gantt"]' > "$V/.obsidian/community-plugins.json"
+echo '["tasknotes","tasknotes-gantt-planner"]' > "$V/.obsidian/community-plugins.json"
 ```
 
 Bases must stay enabled in `core-plugins.json` for the Bases view to register.
@@ -133,7 +133,7 @@ is confidently wrong.
 ```json
 {
   "mcpServers": {
-    "tasknotes-gantt": {
+    "tasknotes-gantt-planner": {
       "command": "node",
       "args": ["/path/to/TaskNotes-Gantt-Chart/bin/tng-mcp.mjs", "--vault", "/path/to/vault"]
     }
@@ -237,12 +237,12 @@ Useful expressions once connected:
 
 ```js
 // Reload the plugin after a deploy (there is no Hot Reload plugin in the test vault).
-await app.plugins.disablePlugin('tasknotes-gantt'); await app.plugins.enablePlugin('tasknotes-gantt');
+await app.plugins.disablePlugin('tasknotes-gantt-planner'); await app.plugins.enablePlugin('tasknotes-gantt-planner');
 // Open a note in reading view, in its own tab.
 const leaf = app.workspace.getLeaf('tab');
 await leaf.openFile(app.vault.getFileByPath('Gantt block test.md'), { state: { mode: 'preview' } });
 // Run any command.
-app.commands.executeCommandById('tasknotes-gantt:open-gantt-view');
+app.commands.executeCommandById('tasknotes-gantt-planner:open-gantt-view');
 ```
 
 **Safety.** Bind the port to `127.0.0.1` only, and relaunch Obsidian normally when you
@@ -284,7 +284,7 @@ echo '{"vaults":{"demo":{"path":"'"$PWD"'/../gantt-demo-vault","ts":0,"open":tru
 ```
 
 A new vault opens in restricted mode; `await app.plugins.setEnable(true)` and
-`app.plugins.enablePluginAndSave(id)` for `tasknotes` and `tasknotes-gantt` turn the
+`app.plugins.enablePluginAndSave(id)` for `tasknotes` and `tasknotes-gantt-planner` turn the
 plugins on. Then fix the viewport with
 `Emulation.setDeviceMetricsOverride({ width: 1400, height: 940, deviceScaleFactor: 2 })`,
 collapse both sidebars, and clip `Page.captureScreenshot` to

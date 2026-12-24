@@ -1,4 +1,4 @@
-# TaskNotes Gantt
+# TaskNotes Gantt Planner
 
 Gantt chart, critical path and resource planning for
 [TaskNotes](https://github.com/callumalpass/tasknotes) projects in Obsidian.
@@ -119,15 +119,19 @@ read the diff.
 ## Install
 
 **From the community plugin browser** (once listed): **Settings → Community plugins →
-Browse**, search for *TaskNotes Gantt*, install, and enable.
+Browse**, search for *TaskNotes Gantt Planner*, install, and enable.
 
 **Manually:** download `main.js`, `manifest.json` and `styles.css` from the
 [latest release](https://github.com/alin-morosanu/tasknotes-gantt/releases/latest)
-into `<vault>/.obsidian/plugins/tasknotes-gantt/`, then enable the plugin in
+into `<vault>/.obsidian/plugins/tasknotes-gantt-planner/`, then enable the plugin in
 **Settings → Community plugins**. (`.obsidian` is the default name of the vault's
 config folder; use yours if you have renamed it.)
 
 TaskNotes must be installed and enabled for editing. Without it the chart is read-only.
+
+**Upgrading from 0.2.0 or earlier?** The plugin ID and installation folder changed
+in 0.3.0. Follow the [one-time migration steps](docs/user-guide.md#updating) to
+preserve your settings. Another project uses the old ID in the community directory.
 
 ## Versioning
 

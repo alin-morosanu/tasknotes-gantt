@@ -82,7 +82,7 @@ async function saveNewFile(app: App, path: string, data: string | ArrayBuffer): 
       }
     }
   } catch (error) {
-    new Notice('TaskNotes Gantt: could not write ' + path + '. ' +
+    new Notice('TaskNotes Gantt Planner: could not write ' + path + '. ' +
       (error instanceof Error ? error.message : String(error)), 8000);
     return null;
   }
