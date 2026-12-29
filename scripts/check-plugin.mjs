@@ -34,7 +34,7 @@ class Plugin {
   addRibbonIcon() {}
   registerView(type) { this.view = type; }
   registerMarkdownCodeBlockProcessor(language) { this.language = language; }
-  registerBasesView(type) { this.bases = type; return true; }
+  registerBasesView(type, registration) { this.bases = type; this.basesOptions = registration.options; return true; }
   registerEvent() {}
   register(callback) { cleanup.push(callback); }
 }
@@ -71,6 +71,9 @@ await plugin.onload();
 await plugin.whenReady();
 assert.equal(plugin.view, `${manifest.id}-view`);
 assert.equal(plugin.bases, 'tasknotesGanttChart');
+const keys = plugin.basesOptions().flatMap(group => group.items.map(item => item.key));
+assert.ok(keys.includes('ganttGroupBy'));
+assert.ok(!keys.includes('groupBy'), 'Bases reserves groupBy for a structured value');
 assert.ok(plugin.settingsTab);
 assert.equal(plugin.language, 'tngantt');
 assert.ok(commands.has('open-gantt-view') && commands.has('undo-last-change'));

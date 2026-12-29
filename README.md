@@ -13,12 +13,13 @@ the plan those fields already describe — and lets you change it by dragging.
 - **Three surfaces.** A Bases view that inherits any `.base` file's filters, a
   standalone tab covering the whole vault, and a `tngantt` block that draws a live
   chart inside any note.
-- **Editing.** Drag to reschedule, drag ends to resize, Shift-drag to create
-  dependencies. All four ICS relation types.
+- **Editing.** Drag a bar to reschedule or its ends to resize. Drag a connector
+  dot or Shift-drag between bars to create any of the four dependency types.
 - **Group moves.** Turn on **Select**, click tasks or draw a box around bars,
   then drag the selection or use ← / →. One Undo restores the whole group.
-- **Task details.** Hover over a dependency line to see both task names and the
-  direction of the link. Right-click any task for its note, dependencies and actions.
+- **Dependencies.** Select an arrow to see both tasks. Right-click to change its
+  type, adjust the lead or lag, or remove it. Overlapping lines let you choose
+  the exact connection. Right-click any task for its note, dependencies and actions.
 - **Critical path** with float, dependency-conflict detection, cycle reporting, and
   optional cascade — with one-click fixes for conflicts and circular chains.
 - **Capacity.** A daily load histogram per group against per-resource capacity, and

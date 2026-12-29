@@ -48,6 +48,8 @@ export interface RenderInput {
   height: number;
   todayMs: number;
   hoveredId: string | null;
+  /** Only interactive charts supply an index. Exports never draw edit controls. */
+  connectorRow?: number;
   inspectedEdges?: ReadonlySet<Edge>;
   selectedIds: ReadonlySet<string>;
   showDependencies: boolean;
@@ -158,6 +160,7 @@ export type HitZone = 'start' | 'body' | 'end';
 
 /** Width of the resize grab area at each end of a bar. */
 export const HANDLE_PX = 7;
+const MILESTONE_HIT_RADIUS = HANDLE_PX + 2;
 
 /**
  * Hit-test a bar against a timeline x coordinate.
@@ -175,7 +178,7 @@ export function hitZone(
   const width = Math.max(right - left, 2);
   // Milestones are a diamond centred on their instant, so they get a fixed target.
   if (bar.kind === 'milestone') {
-    return Math.abs(x - left) <= HANDLE_PX + 2 ? 'body' : null;
+    return Math.abs(x - left) <= MILESTONE_HIT_RADIUS ? 'body' : null;
   }
   if (x < left - 2 || x > left + width + 2) return null;
   if (width < HANDLE_PX * 3) return 'body';
@@ -515,7 +518,7 @@ export interface Anchor {
  * A milestone is a diamond centred on its instant rather than a rectangle, so its
  * anchors sit on the diamond's points, not on a 2px box.
  */
-function anchorOn(
+export function anchorOn(
   bar: Bar,
   rect: { x: number; width: number; y: number; height: number },
   side: 'start' | 'finish',
@@ -527,6 +530,25 @@ function anchorOn(
     return { x: side === 'start' ? rect.x - r : rect.x + r, y };
   }
   return { x: side === 'start' ? rect.x : rect.x + rect.width, y };
+}
+
+/** Start and finish sit outside the resize hit area, even on a one-pixel task. */
+export function connectors(bar: Bar, rect: ReturnType<typeof barRect>, metrics: ChartMetrics) {
+  return (['start', 'finish'] as const).map(end => {
+    const { x, y } = anchorOn(bar, rect, end, metrics);
+    return { end, x: x + (end === 'start' ? -10 : 10), y };
+  });
+}
+
+export function connectorAt(
+  bar: Bar, rect: ReturnType<typeof barRect>, metrics: ChartMetrics, x: number, y: number
+): 'start' | 'finish' | null {
+  // Keep the dots visible as the pointer crosses the gap from the diamond.
+  const milestone = bar.kind === 'milestone';
+  if (milestone && Math.abs(x - rect.x) <= MILESTONE_HIT_RADIUS) return null;
+  const reach = milestone ? metrics.barHeight / 2 + 3 : 8;
+  return connectors(bar, rect, metrics)
+    .find(dot => Math.abs(x - dot.x) < reach && Math.abs(y - dot.y) <= metrics.barHeight / 2 + 1)?.end ?? null;
 }
 
 /**
@@ -989,6 +1011,19 @@ export function renderChart(ctx: CanvasRenderingContext2D, input: RenderInput): 
     const baseline = input.baselines.get(row.id);
     if (baseline) drawBaseline(ctx, baseline, i * metrics.rowHeight, input);
     drawBar(ctx, row, row.bar, i * metrics.rowHeight, input);
+    if (row.kind === 'task' && i === input.connectorRow) {
+      ctx.save();
+      ctx.fillStyle = input.palette.background;
+      ctx.strokeStyle = input.palette.accent;
+      ctx.lineWidth = 2;
+      for (const dot of connectors(row.bar, barRect(row.bar, i, input.scale, metrics), metrics)) {
+        ctx.beginPath();
+        ctx.arc(dot.x, dot.y, 4.5, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   if (input.linkLine) drawLinkLine(ctx, input, input.linkLine);

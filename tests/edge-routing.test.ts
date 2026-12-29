@@ -7,8 +7,11 @@ import { connectionText, taskLabels } from '../src/ui/dependencies';
 import { makeTask } from './fixtures/build';
 import {
   anchorsFor,
+  connectorAt,
+  connectors,
   DEFAULT_METRICS,
   edgesAtPoint,
+  hitZone,
   hitsOffscreenMarker,
   offscreenMarkers,
   offscreenSide,
@@ -18,6 +21,41 @@ import {
 } from '../src/render/canvas';
 
 const metrics = DEFAULT_METRICS;
+
+describe('dependency connectors', () => {
+  it.each(['planned', 'milestone'] as const)('keeps %s endpoints distinct on tiny bars', kind => {
+    const task = bar(kind);
+    const r = rect(50, 2, 8);
+    const [start, finish] = connectors(task, r, metrics);
+    expect(start?.end).toBe('start');
+    expect(finish?.end).toBe('finish');
+    for (const dot of [start, finish]) {
+      if (!dot) throw new Error('Missing connector');
+      expect(connectorAt(task, r, metrics, dot.x, dot.y)).toBe(dot.end);
+      expect(connectorAt(task, r, metrics, dot.x, dot.y + 14)).toBeNull();
+    }
+    expect(connectorAt(task, r, metrics, 50, 16)).toBeNull();
+    expect(connectorAt(task, r, metrics, 52, 16)).toBeNull();
+  });
+
+  it('leaves both resize handles and the bar body free', () => {
+    const r = rect(20, 80, 8);
+    for (let x = 18; x <= 102; x++) expect(connectorAt(bar(), r, metrics, x, 16)).toBeNull();
+  });
+
+  it('keeps a continuous path from a milestone to either dot without stealing a move', () => {
+    const task = bar('milestone');
+    const scale = createTimescale(task.displayStartMs, 'day');
+    task.displayStartMs = task.displayEndMs = scale.originMs;
+    const r = rect(0, 2, 8);
+    for (const dot of connectors(task, r, metrics)) {
+      for (let x = 0; Math.abs(x) <= Math.abs(dot.x); x += Math.sign(dot.x)) {
+        const zone = hitZone(task, scale, x);
+        expect(connectorAt(task, r, metrics, x, dot.y)).toBe(zone ? null : dot.end);
+      }
+    }
+  });
+});
 
 function bar(kind: Bar['kind'] = 'planned'): Bar {
   return { path: 'p', startMs: 0, endMs: 1, displayStartMs: 0, displayEndMs: 1, kind };

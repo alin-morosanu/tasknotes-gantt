@@ -54,6 +54,7 @@ export class GanttBasesView extends BasesView {
         catalog: () => this.plugin.bridge.catalog,
         onOpenTask: (path) => void this.openTask(path),
         writer: this.plugin.writer,
+        dependencyTasks: () => this.plugin.readTasks(),
         onChanged: () => this.onDataUpdated()
       },
       this.chartEl
@@ -89,7 +90,10 @@ export class GanttBasesView extends BasesView {
 
     // Per-view options override the plugin defaults for this view only.
     const defaults = this.plugin.settings;
-    this.viewSettings.groupBy = this.option('groupBy', defaults.groupBy);
+    // Bases reserves groupBy for a structured value. Older charts used a string.
+    const legacyGroup = this.config?.get('groupBy');
+    this.viewSettings.groupBy = this.option('ganttGroupBy',
+      typeof legacyGroup === 'string' ? legacyGroup as GanttSettings['groupBy'] : defaults.groupBy);
     this.viewSettings.sortKey = this.option('sortKey', defaults.sortKey);
     this.viewSettings.zoom = this.option('zoom', defaults.zoom);
     this.viewSettings.showDependencies = this.option('showDependencies', defaults.showDependencies);
@@ -182,7 +186,7 @@ export function ganttViewOptions(resourceField: () => string) {
       type: 'group',
       items: [
         {
-          key: 'groupBy',
+          key: 'ganttGroupBy',
           displayName: 'Group by',
           type: 'dropdown',
           default: 'project',

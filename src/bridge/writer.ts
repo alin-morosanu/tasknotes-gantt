@@ -1,10 +1,11 @@
 import { Notice } from 'obsidian';
 import manifest from '../../manifest.json';
 import type { RawDependency, RelType, TaskPath } from '../types';
+import { sameDependency, sameDependencyList, type DependencyLink } from '../model/dependencies';
 import type { TaskDatePatch, ReversiblePatch } from '../model/reschedule';
 import type { TaskNotesBridge } from './tasknotes';
 import type { MutationContext, TaskNotesRuntimeApi } from './tasknotes-api';
-import { cancelled, WriteHistory, type WriteResult } from './history';
+import { cancelled, WriteHistory, type Edit, type WriteResult } from './history';
 
 export const WRITE_SOURCE = manifest.id;
 const ECHO_WINDOW_MS = 2500;
@@ -122,32 +123,90 @@ export class GanttWriter {
     return this.mutate(patch.path, reason, (tasks, ctx) => tasks.update(patch.path, fields, ctx));
   }
 
-  private link(path: TaskPath, dependency: RawDependency): Promise<void> {
-    return this.mutate(path, 'link dependency', (tasks, ctx) => tasks.addDependency(path, dependency, ctx));
+  /** Follow only the proposed predecessor's upstream chain, including notes outside the chart. */
+  private async checkNewLink(predecessor: TaskPath, successor: TaskPath): Promise<void> {
+    const ancestors = new Set([predecessor]);
+    for (const path of ancestors) {
+      if (path === successor) throw new Error('This link would create a circular dependency.');
+      for (const parent of await this.host.bridge.readPredecessors(path)) ancestors.add(parent);
+    }
   }
 
-  private unlink(path: TaskPath, uid: string): Promise<void> {
-    return this.mutate(path, 'unlink dependency', (tasks, ctx) => tasks.removeDependency(path, uid, ctx));
+  /** Both directions re-read the note. A replay can never blindly replace a later edit. */
+  private dependencyEdit(
+    path: TaskPath, predecessor: TaskPath, before: RawDependency | null, after: RawDependency | null
+  ): Edit {
+    const { bridge } = this.host;
+    let position: number | undefined;
+    let unverified: RawDependency[] | undefined;
+    const change = async (from: RawDependency | null, to: RawDependency | null) => {
+      // Revalidate creation on Redo. Undoing a deliberate cycle repair must still be possible.
+      if (!from && !before) await this.checkNewLink(predecessor, path);
+      const uid = (from ?? to)?.uid;
+      const list = await bridge.readDependencies(path);
+      if (!uid || bridge.resolveLink(uid, path) !== predecessor) {
+        throw new Error('The dependency target changed or no longer exists.');
+      }
+      if (unverified) {
+        // A previous attempt reached TaskNotes but both verification reads failed.
+        // Complete that history step only if the exact intended list is now present.
+        const saved = sameDependencyList(list, unverified);
+        unverified = undefined;
+        if (saved) return;
+      }
+      // An alias of the same predecessor could make a removed link impossible to restore.
+      const matches = list.filter(dep => dep.uid === uid || bridge.resolveLink(dep.uid, path) === predecessor);
+      const entry = matches[0];
+      if (from ? !entry || matches.length !== 1 || !sameDependency(entry, from)
+        : matches.length > 0) {
+        throw new Error('The dependency changed, is missing or is duplicated. Refresh before trying again.');
+      }
+      const expected = [...list];
+      if (entry) position = list.indexOf(entry);
+      const index = Math.min(position ?? list.length, list.length);
+      expected.splice(index, from ? 1 : 0, ...(to ? [to] : []));
+      if (!to) {
+        await this.mutate(path, 'unlink dependency', (tasks, ctx) => tasks.removeDependency(path, uid, ctx));
+      } else if (!from && index === list.length) {
+        await this.mutate(path, 'link dependency', (tasks, ctx) => tasks.addDependency(path, to, ctx));
+      } else {
+        // A type/gap edit or restoration in the middle of a list is one write.
+        await this.mutate(path, 'update dependency', (tasks, ctx) => tasks.update(path, { blockedBy: expected }, ctx));
+      }
+      // Retry only the read. Never repeat the mutation on a transient read failure.
+      unverified = expected;
+      const saved = await bridge.readDependencies(path).catch(() => bridge.readDependencies(path));
+      unverified = undefined;
+      if (!sameDependencyList(saved, expected)) {
+        throw new Error('Could not verify the saved dependencies. Check the task note.');
+      }
+    };
+    return { path, run: () => change(before, after), revert: () => change(after, before) };
   }
 
   async addDependency(successor: TaskPath, predecessor: TaskPath, reltype: RelType): Promise<boolean> {
     if (this.blocked()) return false;
     const uid = predecessor.replace(/\.md$/, '');
-    const result = await this.history.apply('Link dependency', [{
-      path: successor,
-      run: () => this.link(successor, { uid, reltype }),
-      revert: () => this.unlink(successor, uid)
-    }]);
+    const result = await this.history.apply('Link dependency', [
+      this.dependencyEdit(successor, predecessor, null, { uid, reltype })
+    ]);
     return result.written === 1;
   }
 
-  /** Break all confirmed cycles as one operation, retaining the authored UID and lag. */
-  async removeDependencies(links: { successor: TaskPath; dependency: RawDependency }[]): Promise<WriteResult> {
+  async updateDependency(link: DependencyLink, reltype: RelType, gap?: string): Promise<WriteResult> {
     if (this.blocked()) return cancelled();
-    return this.history.apply('Remove dependencies', links.map(({ successor, dependency }) => ({
-      path: successor,
-      run: () => this.unlink(successor, dependency.uid),
-      revert: () => this.link(successor, dependency)
-    })));
+    const next = { uid: link.dependency.uid, reltype, ...(gap ? { gap } : {}) };
+    if (sameDependency(link.dependency, next)) return cancelled();
+    return this.history.apply('Edit dependency', [
+      this.dependencyEdit(link.successor, link.predecessor, link.dependency, next)
+    ]);
+  }
+
+  /** Remove one link, or break all confirmed cycles as one operation. */
+  async removeDependencies(links: readonly DependencyLink[]): Promise<WriteResult> {
+    if (this.blocked()) return cancelled();
+    return this.history.apply(links.length === 1 ? 'Remove dependency' : 'Remove dependencies',
+      links.map(({ successor, predecessor, dependency }) =>
+        this.dependencyEdit(successor, predecessor, dependency, null)));
   }
 }

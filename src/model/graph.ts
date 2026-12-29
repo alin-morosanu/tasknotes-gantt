@@ -34,7 +34,7 @@ export function buildEdges(tasks: GanttTask[]): GraphBuildResult {
         continue;
       }
       // A task can list the same predecessor twice across the two authored shapes.
-      const key = `${dep.path} ${task.path} ${dep.reltype}`;
+      const key = JSON.stringify([dep.path, task.path, dep.reltype]);
       if (seen.has(key)) continue;
       seen.add(key);
       edges.push({
@@ -42,6 +42,7 @@ export function buildEdges(tasks: GanttTask[]): GraphBuildResult {
         uid: dep.uid,
         to: task.path,
         reltype: dep.reltype,
+        ...(dep.gap !== undefined ? { gap: dep.gap } : {}),
         gapMinutes: parseDurationMinutes(dep.gap) ?? 0
       });
     }
@@ -68,6 +69,17 @@ export function buildAdjacency(paths: readonly TaskPath[], edges: readonly Edge[
     predecessors.get(edge.to)?.push(edge);
   }
   return { successors, predecessors };
+}
+
+/** Bases can omit intermediate tasks and include notes outside the vault task filter. */
+export function linkPreviewGraph(rows: GanttTask[], vaultTasks?: GanttTask[]): Adjacency {
+  let tasks = rows;
+  if (vaultTasks) {
+    const byPath = new Map(vaultTasks.map(task => [task.path, task]));
+    for (const task of rows) byPath.set(task.path, task);
+    tasks = [...byPath.values()];
+  }
+  return buildAdjacency(tasks.map(task => task.path), buildEdges(tasks).edges);
 }
 
 /**

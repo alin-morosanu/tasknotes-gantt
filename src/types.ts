@@ -56,6 +56,8 @@ export interface Edge {
   /** The blocked task (successor). */
   to: TaskPath;
   reltype: RelType;
+  /** Keep the authored duration for editing. P2D and PT48H render identically. */
+  gap?: string;
   /** Lag in minutes; negative means lead. Resolved from `RawDependency.gap`. */
   gapMinutes: number;
 }

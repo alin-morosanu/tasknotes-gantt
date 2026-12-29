@@ -9,6 +9,21 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Added
+
+- Click a dependency arrow to highlight both tasks. If arrows overlap, choose
+  the connection by name. Press **Enter** to inspect it or open either note.
+- Right-click an arrow to change the relationship, adjust the lead or lag, or
+  remove the link. **Delete** and **Backspace** remove a selected link while
+  the chart has focus. **Undo** and **Redo** keep the other dependencies intact.
+- Drag the dots beside a task bar to link tasks by their start or finish.
+  Shift-drag still works. The preview shows which relationship the drop creates.
+
+### Fixed
+
+- Bases can reopen charts saved with a custom grouping. Gantt now uses its
+  own `ganttGroupBy` setting so it leaves the built-in Bases grouping intact.
+
 ## [0.3.2] - 2026-12-24
 
 ### Added

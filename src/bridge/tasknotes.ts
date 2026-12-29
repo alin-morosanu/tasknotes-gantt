@@ -1,6 +1,8 @@
-import type { App } from 'obsidian';
+import { getFrontMatterInfo, parseYaml, type App } from 'obsidian';
+import { checkedDependencies } from './dependencies';
+import { normalizeDependency } from '../data/normalize';
 import manifest from '../../manifest.json';
-import type { TaskNotesCatalog } from '../types';
+import type { RawDependency, TaskNotesCatalog } from '../types';
 import {
   buildCatalog,
   DEFAULT_FIELD_MAPPING,
@@ -261,6 +263,41 @@ export class TaskNotesBridge {
     } catch {
       // Leave the defaults in place; the banner already tells the user we degraded.
     }
+  }
+
+  private async dependencyNote(path: string): Promise<{ frontmatter: unknown; field: string }> {
+    const api = this.api;
+    const file = this.app.vault.getFileByPath(path);
+    if (!api || !file || file.extension !== 'md') throw new Error('TaskNotes or the task is unavailable.');
+    const info = getFrontMatterInfo(await this.app.vault.read(file));
+    const field = api.model.config().fieldMapping?.['blockedBy'] ?? DEFAULT_FIELD_MAPPING.blockedBy;
+    if (file.path !== path || field !== this.catalog.fieldMapping.blockedBy || api !== this.api) {
+      throw new Error('The task or field mapping changed. Refresh the chart before editing.');
+    }
+    return { frontmatter: info.exists ? parseYaml(info.frontmatter) : {}, field };
+  }
+
+  /** Read the upstream links without requiring unrelated notes to be writable. */
+  async readPredecessors(path: string): Promise<string[]> {
+    const { frontmatter, field } = await this.dependencyNote(path);
+    if (!frontmatter || typeof frontmatter !== 'object') return [];
+    const raw: unknown = (frontmatter as Record<string, unknown>)[field];
+    const parents: string[] = [];
+    for (const entry of Array.isArray(raw) ? raw : [raw]) {
+      const dep = normalizeDependency(entry);
+      const parent = dep && this.resolveLink(dep.uid, path);
+      if (parent) parents.push(parent);
+    }
+    return parents;
+  }
+
+  /** Compare the complete live note with TaskNotes before a list mutation or replay. */
+  async readDependencies(path: string): Promise<RawDependency[]> {
+    const api = this.api;
+    if (!api) throw new Error('TaskNotes is unavailable.');
+    const task = await api.tasks.get(path);
+    const { frontmatter, field } = await this.dependencyNote(path);
+    return checkedDependencies(path, task, frontmatter, field);
   }
 
   /** Resolve a link target to a vault path, or null when the link is dangling. */
