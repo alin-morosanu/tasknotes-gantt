@@ -5,6 +5,7 @@ import {
   buildEdges,
   connectedComponents,
   detectCycles,
+  linkPreviewGraph,
   topologicalOrder,
   wouldCreateCycle
 } from '../src/model/graph';
@@ -184,6 +185,16 @@ describe('topologicalOrder', () => {
 });
 
 describe('wouldCreateCycle', () => {
+  it('previews cycles through hidden tasks while keeping endpoints unique to a Bases query', () => {
+    const rows = [task('a'), task('c', [{ path: 'b' }])];
+    const full = [task('b', [{ path: 'a' }]), task('c', [{ path: 'b' }])];
+    const preview = linkPreviewGraph(rows, full);
+    expect(wouldCreateCycle('c', 'a', preview)).toBe(true);
+    expect(wouldCreateCycle('a', 'c', preview)).toBe(false);
+    expect(preview.predecessors.get('c')).toHaveLength(1);
+    expect(rows).toHaveLength(2);
+  });
+
   it('rejects a self-link', () => {
     const g = graphOf([task('a')]);
     expect(wouldCreateCycle('a', 'a', g.adjacency)).toBe(true);

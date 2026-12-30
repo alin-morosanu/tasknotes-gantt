@@ -30,8 +30,9 @@ What is used:
 | `catalog.statuses/priorities/userFields` | The user's real statuses, priorities and custom fields |
 | `model.config().fieldMapping` | Frontmatter property names, which are user-configurable |
 | `settings.snapshot()` | Task identification method, excluded folders |
-| `tasks.update` | Every date change |
-| `tasks.addDependency` / `removeDependency` | Dependency edges |
+| `tasks.get` | Compare TaskNotes' dependency list with the current task file |
+| `tasks.update` | Date changes, dependency type and offset edits, and restoring a link at its original position |
+| `tasks.addDependency` / `removeDependency` | Append or remove a single dependency |
 | `events.on/off` | Reacting to changes made elsewhere |
 | `extensions.register` | Announcing this plugin under the `gantt` namespace |
 
@@ -129,6 +130,30 @@ it is TaskNotes' behaviour, and it changes formatting only.
 `blockedBy` on an exact comparison. Passing a resolved path — which usually carries a
 `.md` suffix the note does not — matches nothing, and the call succeeds while changing
 nothing. `Edge` therefore carries both `uid` (as authored) and `from` (resolved).
+
+Before each dependency edit, including Undo and Redo, the bridge reads the
+successor's mapped property and compares it with the full TaskNotes list.
+The writer checks the resolved predecessor, UID, relationship and original
+ISO gap. It refuses ambiguous targets and unsupported entries. A change to
+the type or gap sends one `tasks.update` with the amended list. A fresh read
+must match the expected list before the writer reports success. The bridge
+rejects custom labels that TaskNotes would strip from any entry on save.
+
+Creating a link and redoing its creation both follow the predecessor's
+upstream links in the vault to check for cycles outside the chart. Undoing
+**Break the loop** can still restore the original cycle.
+
+If verification fails to read the note, the writer retries the read once.
+If both reads fail after the initial write, Undo keeps the original and
+expected dependency lists for this session. Undo reads the note again and
+reverses the edit only if the entire expected list is present. If the original
+list is already intact, Undo drops that step without writing or creating a
+Redo step. Any other list stops recovery to protect later edits.
+
+If both reads fail during Undo or Redo, retrying that action can complete
+the history step without another write when the entire saved list matches.
+TaskNotes does not expose an atomic compare-and-swap, so an external edit
+during the API call can still race with the write.
 
 **Links appear in two path styles** — full (`TaskNotes/Tasks/X`) and bare (`X`) — and
 optionally as markdown links when `useFrontmatterMarkdownLinks` is on. All are resolved

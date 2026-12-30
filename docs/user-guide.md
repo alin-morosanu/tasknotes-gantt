@@ -38,6 +38,12 @@ Per-view options — grouping, sort, timescale, dependency lines and arrowheads 
 stored in the `.base` file, so two Gantt views of different bases can be configured
 differently without affecting each other.
 
+If an older base fails to open because `groupBy` must be an object, back up
+the file and open it in a text editor. Under `type: tasknotesGanttChart`,
+rename only the Gantt string setting, for example from `groupBy: none` to
+`ganttGroupBy: none`. Leave structured Bases grouping and `tngantt` blocks
+unchanged.
+
 **A `tngantt` block in a note** — a live, scoped chart wherever you put it, such as a
 project note. It is read-only by default. See
 [Charts inside a note](#charts-inside-a-note).
@@ -139,8 +145,11 @@ Filters, hidden groups and collapse state all persist across reloads.
 | Drag a bar | Move both dates by the same number of days |
 | Drag its left edge | Change `scheduled` only |
 | Drag its right edge | Change `due` only |
-| Shift-drag between bars | Create a dependency |
-| Double-click | Open the task note |
+| Drag a connector dot or Shift-drag between bars | Create a dependency |
+| Click a dependency arrow | Select the link or choose among overlapping links |
+| Double-click an arrow | Inspect dependencies and open either note |
+| Right-click an arrow | Inspect, edit or remove a dependency |
+| Double-click a task | Open the task note |
 | Ctrl/Cmd + scroll | Zoom the timescale |
 | Click an edge arrow | Scroll to a task that is off screen |
 
@@ -168,15 +177,38 @@ You can open the note, find its bar on the timeline, show its dependencies,
 change the selection or move the task a day earlier or later. When you open
 the menu on a selected task, the move applies to the whole selection.
 
-Hover over a line to highlight the connected rows and read the task names in
-**predecessor → successor** order. The card also shows the relationship and
-any time gap. Outside Select mode, click the line to inspect all connections
-that share it and open either task note.
+**Find a link.** Outside task Select mode, hover over an arrow to see the
+**predecessor → successor**, relationship and time gap. Click to keep the
+link highlighted. If several arrows share a line, choose the pair you want.
+Repeated names include the note paths. Press **Enter** or double-click the
+line to inspect the connection and open either note. From the keyboard, focus
+a task, press **Shift + F10** and choose **Show dependencies**.
 
-**Dependencies.** The relation type comes from which ends you drag between: right to
-left is finish-to-start, left to left is start-to-start, and so on — all four ICS types
-are supported. A link that would create a circular dependency turns the line red and is
-refused before anything is written.
+**Remove a link.** Right-click the arrow and choose **Remove dependency**,
+or press **Delete** or **Backspace** with a link selected and the chart
+focused. The task notes, dates and other links stay in place. Hovering alone
+never selects a link. Press **Esc** to clear the selection.
+
+**Edit a link.** Choose **Edit dependency** from the arrow menu or use the
+pencil in the inspector. Choose a relationship and enter a delay such as
+`+2h` or a lead such as `-30m`. Decimal hours must equal whole minutes.
+For example, `2.05h` means 2 hours and 3 minutes. Clear the field for no offset. A type-only
+change keeps the original duration. Saving changes the link without moving
+either task. Check the conflict indicators if the new rule affects your plan.
+
+**Create a link.** Hover over a bar to reveal dots just beyond its ends.
+Drag from a dot to the start or finish of another task. Right to left means
+finish-to-start. Left to left means start-to-start. The preview shows the
+relationship before you release. Shift-drag still works. A red line indicates
+an invalid drop, including a duplicate, self-link or cycle. A chain can
+include tasks outside the current Bases filter. Press **Esc** to cancel.
+
+Read-only charts allow inspection. Each successful link change counts as one
+Undo step. If a dependency has changed elsewhere, has duplicate entries or
+cannot be saved safely, check the successor's properties and refresh before
+trying again. TaskNotes can convert bare links into structured entries when
+it saves the list. If saving would discard a custom link label anywhere in
+that list, the chart leaves the note untouched.
 
 ### Undo and redo
 
@@ -197,6 +229,10 @@ Changing filters, zoom or selection leaves the history untouched.
 If a change partly fails, fix the problem and use the same button again to
 retry just the remaining tasks. A new successful edit clears Redo. Reloading
 the plugin clears both histories.
+
+If the chart cannot verify a dependency change, use **Undo** once the task
+note is readable again. There's no need to repeat the removal. Undo checks
+which links were saved and leaves the note alone if it finds a conflicting edit.
 
 ### Safety
 
@@ -433,9 +469,10 @@ The chart is fully operable without a pointer. Click it, or tab to it, then:
 | ← / → | Move selected tasks by a day in Select mode, otherwise pan the timeline |
 | Shift + ← / → | Outside Select mode, move the focused task by a day |
 | Alt + ← / → | Outside Select mode, change the focused task's due date by a day |
-| Esc | Cancel a drag or exit Select mode |
+| Esc | Cancel a drag, clear the selected dependency or exit Select mode |
 | Shift + F10 or Menu key | Open the focused task's menu |
-| Enter | Open the task note, or collapse a group |
+| Enter | Inspect the selected dependency, open the task note or toggle the group |
+| Delete or Backspace | Remove the explicitly selected dependency with the chart focused |
 
 On a touch screen, pinch to zoom the timescale.
 

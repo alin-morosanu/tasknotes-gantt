@@ -9,6 +9,25 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-30
+
+### Added
+
+- Click a dependency arrow to highlight both tasks. If arrows overlap, choose
+  the connection by name. Press **Enter** to inspect it or open either note.
+- Right-click an arrow to change the relationship, adjust the lead or lag, or
+  remove the link. **Delete** and **Backspace** remove a selected link while
+  the chart has focus. **Undo** and **Redo** keep the other dependencies intact.
+- Drag the dots beside a task bar to link tasks by their start or finish.
+  Shift-drag still works. The preview shows which relationship the drop creates.
+
+### Fixed
+
+- Undo can recover a dependency change when TaskNotes saves it but the chart
+  cannot read the result. It checks the note again before restoring the link.
+- Bases can reopen charts saved with a custom grouping. Gantt now uses its
+  own `ganttGroupBy` setting so it leaves the built-in Bases grouping intact.
+
 ## [0.3.2] - 2026-12-24
 
 ### Added
@@ -151,7 +170,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.2...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.3...HEAD
+[0.3.3]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.2...0.3.3
 [0.3.2]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.1...0.3.2
 [0.3.1]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.0...0.3.1
 [0.3.0]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.2.0...0.3.0

@@ -10,8 +10,12 @@ export interface WriteResult {
 export interface Edit {
   path: TaskPath;
   run: () => Promise<void>;
-  revert: () => Promise<void>;
+  /** An uncertain first write may turn out to have changed nothing. */
+  revert: () => Promise<void | 'unchanged'>;
 }
+
+/** The mutation resolved but its result could not be read. Keep the inverse reachable. */
+export class UnverifiedWrite extends Error {}
 
 interface Entry {
   label: string;
@@ -31,15 +35,17 @@ export function cancelled(): WriteResult {
 export class WriteHistory {
   private past: Entry[] = [];
   private future: Entry[] = [];
+  /** Keep an unconfirmed first write ahead of Undo without discarding Redo on a no-op. */
+  private pending: Entry | null = null;
   private listeners = new Set<() => void>();
   private busy = false;
 
   get nextLabel(): string | null {
-    return this.past[this.past.length - 1]?.label ?? null;
+    return this.pending?.label ?? this.past[this.past.length - 1]?.label ?? null;
   }
 
   get nextRedoLabel(): string | null {
-    return this.future[this.future.length - 1]?.label ?? null;
+    return this.pending ? null : this.future[this.future.length - 1]?.label ?? null;
   }
 
   get isBusy(): boolean {
@@ -61,11 +67,12 @@ export class WriteHistory {
   }
 
   async undo(): Promise<WriteResult> {
-    const last = this.past[this.past.length - 1];
+    const last = this.pending ?? this.past[this.past.length - 1];
     return last ? this.execute(last, 'undo') : cancelled();
   }
 
   async redo(): Promise<WriteResult> {
+    if (this.pending) return cancelled();
     const next = this.future[this.future.length - 1];
     return next ? this.execute(next, 'redo') : cancelled();
   }
@@ -77,7 +84,6 @@ export class WriteHistory {
       previous.edits = previous.edits.filter((edit) => previous.applied.has(edit));
     }
     this.future = [];
-    entry.edits = entry.edits.filter((edit) => entry.applied.has(edit));
     this.past.push(entry);
     if (this.past.length > 50) this.past.shift();
   }
@@ -92,7 +98,10 @@ export class WriteHistory {
     const undo = action === 'undo';
     const steps = edits.filter((edit) => applied.has(edit) === undo);
     if (undo) steps.reverse();
+    const unchanged = new Set<Edit>();
     let written = 0;
+    let unverified = 0;
+    let firstFailure: string | undefined;
     const failed: WriteResult['failed'] = [];
     let next = 0;
     const worker = async () => {
@@ -101,15 +110,26 @@ export class WriteHistory {
         if (!step) break;
         try {
           if (undo) {
-            await step.revert();
+            const result = await step.revert();
             applied.delete(step);
+            if (result === 'unchanged') {
+              unchanged.add(step);
+              continue;
+            }
           } else {
             await step.run();
             applied.add(step);
           }
           written++;
         } catch (error) {
-          failed.push({ path: step.path, error: error instanceof Error ? error.message : String(error) });
+          // A first write with an unknown outcome needs an Undo slot, but is
+          // not a verified success. Replays already have a slot to retry.
+          const message = error instanceof Error ? error.message : String(error);
+          if (error instanceof UnverifiedWrite) {
+            unverified++;
+            if (action === 'apply') applied.add(step);
+          } else firstFailure ??= message;
+          failed.push({ path: step.path, error: message });
         }
       }
     };
@@ -117,8 +137,21 @@ export class WriteHistory {
     try {
       this.setBusy(true);
       await Promise.all(Array.from({ length: Math.min(concurrency, steps.length) }, worker));
+      if (unchanged.size) entry.edits = edits.filter(edit => !unchanged.has(edit));
+      // Give the pending action its place in history if Undo confirmed it, or
+      // before putting another edit on top. Failed reads leave it pending.
+      if (this.pending && (written || (action === 'apply' && applied.size))) {
+        this.record(this.pending);
+        this.pending = null;
+      }
       if (action === 'apply') {
+        entry.edits = edits.filter(edit => applied.has(edit));
         if (written) this.record(entry);
+        else if (applied.size) this.pending = entry;
+      } else if (unchanged.size && !written && !failed.length) {
+        if (this.pending === entry) this.pending = null;
+        else this.past.pop();
+        new Notice('The original values are already in place. Nothing to undo.');
       } else if (written) {
         // A partly completed action stays on both stacks until it finishes.
         const source = undo ? this.past : this.future;
@@ -129,8 +162,13 @@ export class WriteHistory {
           new Notice(`${undo ? 'Undid' : 'Redid'}: ${label}`);
         }
       }
-      if (failed.length) {
-        new Notice(`TaskNotes Gantt Planner: ${failed.length} of ${steps.length} changes failed. ${failed[0]?.error ?? ''}`, 8000);
+      if (unverified) {
+        const recovery = action === 'apply' ? 'Use Undo to check and reverse any saved changes'
+          : action === 'undo' ? 'Retry Undo' : 'Retry Redo';
+        new Notice(`TaskNotes Gantt Planner: could not verify the dependency changes. ${recovery} once the note is readable.`, 8000);
+      }
+      if (firstFailure !== undefined) {
+        new Notice(`TaskNotes Gantt Planner: ${failed.length - unverified} of ${steps.length} changes failed. ${firstFailure}`, 8000);
       }
       return { written, failed, cancelled: false };
     } finally {

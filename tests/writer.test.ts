@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GanttWriter, type WriterHost } from '../src/bridge/writer';
 import type { ReversiblePatch } from '../src/model/reschedule';
 import { clearNotices, notices } from './stubs/obsidian';
+import type { RawDependency } from '../src/types';
 
 /** A patch shaped like one `planDrag` would produce. */
 function patch(path: string, scheduled = '2026-04-15'): ReversiblePatch {
@@ -14,6 +15,7 @@ function patch(path: string, scheduled = '2026-04-15'): ReversiblePatch {
 
 interface Harness {
   writer: GanttWriter;
+  stored: Map<string, RawDependency[]>;
   links: string[];
   updates: { path: string; fields: Record<string, unknown>; correlationId?: string }[];
   setSafeMode: (on: boolean) => void;
@@ -21,6 +23,7 @@ interface Harness {
   setConfirmResult: (approve: boolean) => void;
   confirmCalls: { label: string; descriptions: string[] }[];
   failOn: (path: string | null) => void;
+  failVerification: (count: number) => void;
 }
 
 function harness(over: { writable?: boolean } = {}): Harness {
@@ -30,27 +33,49 @@ function harness(over: { writable?: boolean } = {}): Harness {
   let threshold = 10;
   let approve = true;
   let failPath: string | null = null;
+  let failures = 0;
+  let afterWrite = false;
 
   const links: string[] = [];
+  const stored = new Map<string, RawDependency[]>();
   const api = {
     tasks: {
       update: vi.fn(async (path: string, fields: Record<string, unknown>, ctx?: { correlationId?: string }) => {
         if (path === failPath) throw new Error('write failed');
+        afterWrite = true;
+        if (Array.isArray(fields.blockedBy)) stored.set(path, fields.blockedBy as RawDependency[]);
         const entry: Harness['updates'][number] = { path, fields };
         if (ctx?.correlationId !== undefined) entry.correlationId = ctx.correlationId;
         updates.push(entry);
       }),
-      addDependency: vi.fn(async (path: string, dep: { uid: string; reltype: string; gap?: string }) => {
+      addDependency: vi.fn(async (path: string, dep: RawDependency) => {
+        afterWrite = true;
+        stored.set(path, [...(stored.get(path) ?? []), dep]);
         links.push([path, dep.uid, dep.reltype, dep.gap].join(':'));
       }),
-      removeDependency: vi.fn(async (path: string, uid: string) => { links.push(path + ':' + uid); })
+      removeDependency: vi.fn(async (path: string, uid: string) => {
+        afterWrite = true;
+        if (path === failPath) return; // Some API versions resolve even when nothing changed.
+        stored.set(path, stored.get(path)?.filter(dep => dep.uid !== uid) ?? []);
+        links.push(path + ':' + uid);
+      })
     }
   };
 
+  const resolveLink = (uid: string) => uid.endsWith('.md') ? uid : uid + '.md';
   const host: WriterHost = {
-     
     bridge: {
       api,
+      readDependencies: async (path: string) => {
+        if (afterWrite && failures > 0) {
+          failures--;
+          throw new Error('Temporary read failure');
+        }
+        afterWrite = false;
+        return stored.get(path) ?? [];
+      },
+      readPredecessors: async (path: string) => (stored.get(path) ?? []).map(d => resolveLink(d.uid)),
+      resolveLink,
       isWritable: over.writable ?? true,
       status: { reason: 'TaskNotes is not connected.' }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -65,9 +90,12 @@ function harness(over: { writable?: boolean } = {}): Harness {
 
   return {
     writer: new GanttWriter(host),
+    stored,
     updates,
     links,
     confirmCalls,
+    // Arm faults for the next mutation, even if a previous write had no successful read.
+    failVerification: count => { afterWrite = false; failures = count; },
     setSafeMode: (on) => {
       safeMode = on;
     },
@@ -281,12 +309,259 @@ describe('undo across changes', () => {
 
   it('restores a batch of removed edges with their authored UIDs, types and lag', async () => {
     const h = harness();
+    const x: RawDependency = { uid: 'folder/y', reltype: 'STARTTOSTART', gap: '-PT4H' };
+    const y: RawDependency = { uid: 'x', reltype: 'FINISHTOFINISH' };
+    h.stored.set('x.md', [x]);
+    h.stored.set('folder/y.md', [y]);
     await h.writer.removeDependencies([
-      { successor: 'x.md', dependency: { uid: 'folder/y', reltype: 'STARTTOSTART', gap: '-PT4H' } },
-      { successor: 'y.md', dependency: { uid: 'x', reltype: 'FINISHTOFINISH' } }
+      { successor: 'x.md', predecessor: 'folder/y.md', dependency: x },
+      { successor: 'folder/y.md', predecessor: 'x.md', dependency: y }
     ]);
     expect((await h.writer.undo()).written).toBe(2);
-    expect(h.links).toEqual(['x.md:folder/y', 'y.md:x', 'y.md:x:FINISHTOFINISH:', 'x.md:folder/y:STARTTOSTART:-PT4H']);
+    expect(h.links).toEqual(['x.md:folder/y', 'folder/y.md:x', 'folder/y.md:x:FINISHTOFINISH:', 'x.md:folder/y:STARTTOSTART:-PT4H']);
+    expect(h.writer.canUndo).toBe(false);
+  });
+});
+
+describe('dependency editing', () => {
+  const original: RawDependency = { uid: 'A', reltype: 'FINISHTOSTART', gap: 'P2D' };
+  const other: RawDependency = { uid: 'B.md', reltype: 'FINISHTOFINISH', gap: 'PT4H' };
+  const path = 'Delivery.md';
+  const link = { successor: path, predecessor: 'A.md', dependency: original };
+  const changed: RawDependency = { uid: 'A', reltype: 'STARTTOSTART', gap: '-PT30M' };
+
+  it('blocks a cycle through an intermediate task outside a Bases query', async () => {
+    const h = harness();
+    h.stored.set('B.md', [original]);
+    h.stored.set('C.md', [other]);
+    expect(await h.writer.addDependency('A.md', 'C.md', 'FINISHTOSTART')).toBe(false);
+    expect(await h.writer.addDependency('A.md', 'A.md', 'FINISHTOSTART')).toBe(false);
+    expect(h.links).toEqual([]);
+    expect(h.writer.canUndo).toBe(false);
+  });
+
+  it('rechecks the live chain on Redo, including when the successor is unchanged', async () => {
+    const h = harness();
+    h.stored.set('C.md', [other]);
+    expect(await h.writer.addDependency('A.md', 'C.md', 'FINISHTOSTART')).toBe(true);
+    await h.writer.undo();
+    h.stored.set('B.md', [original]);
+    expect((await h.writer.redo()).failed).toHaveLength(1);
+    expect(h.stored.get('A.md')).toEqual([]);
+    h.stored.set('B.md', []);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.links).toHaveLength(3);
+  });
+
+  it('retries a transient verification read on save, undo and redo without repeating the write', async () => {
+    const h = harness();
+    h.stored.set(path, [original, other]);
+    h.failVerification(1);
+    expect((await h.writer.updateDependency(link, changed.reltype, changed.gap)).written).toBe(1);
+    h.failVerification(1);
+    expect((await h.writer.undo()).written).toBe(1);
+    h.failVerification(1);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([changed, other]);
+    expect(h.updates).toHaveLength(3);
+  });
+
+  it('undoes the first removal after both verification reads fail without deleting twice', async () => {
+    const h = harness();
+    h.stored.set(path, [original, other]);
+    h.failVerification(2);
+    const removal = await h.writer.removeDependencies([link]);
+    expect(removal.written).toBe(0);
+    expect(removal.failed).toHaveLength(1);
+    expect(notices[notices.length - 1]).toContain('Use Undo');
+    expect(h.stored.get(path)).toEqual([other]);
+    expect(h.writer.canUndo).toBe(true);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([original, other]);
+    expect(h.links).toEqual([path + ':A']);
+    expect(h.updates).toHaveLength(1);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([other]);
+  });
+
+  it('keeps the uncertain removal ahead of older history until a safe Undo is possible', async () => {
+    const h = harness();
+    await h.writer.apply([patch('earlier.md')], { label: 'Earlier move' });
+    h.stored.set(path, [other, original]);
+    h.failVerification(3);
+    await h.writer.removeDependencies([link]);
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    h.setSafeMode(true);
+    expect((await h.writer.undo()).cancelled).toBe(true);
+    h.setSafeMode(false);
+    h.stored.set(path, [other, changed]);
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    expect(h.stored.get(path)).toEqual([other, changed]);
+    expect(h.writer.canRedo).toBe(false);
+    h.stored.set(path, [other]);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([other, original]);
+    expect(h.updates).toHaveLength(1);
+    expect(h.links).toEqual([path + ':A', path + ':A:FINISHTOSTART:P2D']);
+    expect(h.writer.nextUndoLabel).toBe('Earlier move');
+  });
+
+  it('drops an uncertain no-op without changing the note or undoing an earlier action', async () => {
+    const h = harness();
+    await h.writer.apply([patch('earlier.md')], { label: 'Earlier move' });
+    await h.writer.apply([patch('later.md')], { label: 'Later move' });
+    await h.writer.undo();
+    h.updates.length = 0;
+    h.stored.set(path, [original, other]);
+    h.failOn(path);
+    h.failVerification(2);
+    await h.writer.removeDependencies([link]);
+    h.failOn(null);
+    expect(h.writer.canRedo).toBe(false);
+    expect((await h.writer.undo()).written).toBe(0);
+    expect(h.links).toEqual([]);
+    expect(h.stored.get(path)).toEqual([original, other]);
+    expect(h.updates).toHaveLength(0);
+    expect(h.writer.nextRedoLabel).toBe('Later move');
+    expect(h.writer.nextUndoLabel).toBe('Earlier move');
+  });
+
+  it('keeps the uncertain link below a newer successful move', async () => {
+    const h = harness();
+    h.stored.set(path, [original]);
+    h.failVerification(2);
+    await h.writer.removeDependencies([link]);
+    await h.writer.apply([patch('later.md')], { label: 'Later move' });
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([]);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([original]);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.writer.nextRedoLabel).toBe('Later move');
+  });
+
+  it('keeps confirmed and unverified removals together in the same batch', async () => {
+    const h = harness();
+    h.stored.set(path, [original, other]);
+    h.stored.set('Next.md', [original]);
+    h.failVerification(2);
+    const result = await h.writer.removeDependencies([link, { ...link, successor: 'Next.md' }]);
+    expect(result.written).toBe(1);
+    expect(result.failed).toHaveLength(1);
+    expect((await h.writer.undo()).written).toBe(2);
+    expect(h.stored.get(path)).toEqual([original, other]);
+    expect(h.stored.get('Next.md')).toEqual([original]);
+    expect(h.writer.canUndo).toBe(false);
+    expect((await h.writer.redo()).written).toBe(2);
+  });
+
+  it('can undo an unverified creation or relationship change, including after an interrupted Undo', async () => {
+    const h = harness();
+    h.stored.set(path, [other]);
+    h.failVerification(2);
+    expect(await h.writer.addDependency(path, 'A.md', original.reltype)).toBe(false);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([other]);
+    h.stored.set(path, [original, other]);
+    h.failVerification(2);
+    await h.writer.updateDependency(link, changed.reltype, changed.gap);
+    expect(h.stored.get(path)).toEqual([changed, other]);
+    h.failVerification(2);
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([original, other]);
+    expect(h.updates).toHaveLength(2);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([changed, other]);
+  });
+
+  it('reconciles the exact saved list on a later retry of Undo or Redo', async () => {
+    const h = harness();
+    h.stored.set(path, [other, original]);
+    await h.writer.removeDependencies([link]);
+    for (const action of ['undo', 'redo'] as const) {
+      h.failVerification(2);
+      expect((await h.writer[action]()).failed).toHaveLength(1);
+      expect(h.stored.get(path)).toEqual(action === 'undo' ? [other, original] : [other]);
+      expect((await h.writer[action]()).written).toBe(1);
+    }
+    expect(h.links).toHaveLength(3);
+    expect(h.writer.canUndo).toBe(true);
+    expect(h.writer.canRedo).toBe(false);
+  });
+
+  it('cannot reconcile an unverified Undo with a different manually edited link', async () => {
+    const h = harness();
+    h.stored.set(path, [original]);
+    await h.writer.removeDependencies([link]);
+    h.failVerification(2);
+    await h.writer.undo();
+    h.stored.set(path, [changed]);
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    expect(h.stored.get(path)).toEqual([changed]);
+    expect(h.writer.canRedo).toBe(false);
+  });
+
+  it('edits in one update, then removes, undoes twice and redoes twice in order', async () => {
+    const h = harness();
+    h.stored.set(path, [original, other]);
+    await h.writer.updateDependency(link, changed.reltype, changed.gap);
+    expect(h.updates.map(u => u.fields)).toEqual([{ blockedBy: [changed, other] }]);
+    expect(h.links).toEqual([]);
+    await h.writer.removeDependencies([{ ...link, dependency: changed }]);
+    expect(h.stored.get(path)).toEqual([other]);
+    await h.writer.undo();
+    expect(h.stored.get(path)).toEqual([changed, other]);
+    await h.writer.undo();
+    expect(h.stored.get(path)).toEqual([original, other]);
+    await h.writer.redo();
+    await h.writer.redo();
+    expect(h.stored.get(path)).toEqual([other]);
+    expect(h.writer.canRedo).toBe(false);
+  });
+
+  it('rejects a stale target, duplicate UID, changed resolution or silently ignored removal', async () => {
+    const h = harness();
+    for (const list of [[], [changed], [original, changed], [{ ...original, gap: 'PT48H' }]]) {
+      h.stored.set(path, list);
+      expect((await h.writer.removeDependencies([link])).failed).toHaveLength(1);
+    }
+    h.stored.set(path, [original]);
+    expect((await h.writer.removeDependencies([{ ...link, predecessor: 'renamed.md' }])).failed).toHaveLength(1);
+    h.failOn(path);
+    expect((await h.writer.removeDependencies([link])).failed).toHaveLength(1);
+    expect(h.writer.canUndo).toBe(false);
+    expect(h.links).toHaveLength(0);
+  });
+
+  it('preserves a neighbouring manual edit and refuses replay over a re-created link', async () => {
+    const h = harness();
+    h.stored.set(path, [other, original]);
+    await h.writer.removeDependencies([link]);
+    const manual = { ...other, gap: 'PT3H' };
+    h.stored.set(path, [manual, changed]);
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    expect(h.stored.get(path)).toEqual([manual, changed]);
+    h.stored.set(path, [manual]);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([manual, original]);
+    h.stored.set(path, [manual, changed]);
+    expect((await h.writer.redo()).failed).toHaveLength(1);
+    expect(h.stored.get(path)).toEqual([manual, changed]);
+  });
+
+  it('leaves history and the original note alone on no-op, blocked or failed edits', async () => {
+    const h = harness();
+    h.stored.set(path, [original]);
+    await h.writer.updateDependency(link, original.reltype, original.gap);
+    h.setSafeMode(true);
+    await h.writer.removeDependencies([link]);
+    await h.writer.updateDependency(link, changed.reltype);
+    h.setSafeMode(false);
+    h.failOn(path);
+    expect((await h.writer.updateDependency(link, changed.reltype)).failed).toHaveLength(1);
+    expect(h.stored.get(path)).toEqual([original]);
+    expect(h.updates).toHaveLength(0);
     expect(h.writer.canUndo).toBe(false);
   });
 });

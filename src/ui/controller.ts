@@ -1,6 +1,7 @@
 import type { App } from 'obsidian';
-import type { Bar, Edge, GanttTask, ScheduleNode, TaskNotesCatalog, TaskPath } from '../types';
-import { buildAdjacency, buildEdges, detectCycles } from '../model/graph';
+import type { Bar, Edge, GanttTask, RelType, ScheduleNode, TaskNotesCatalog, TaskPath } from '../types';
+import { dependencyLink, sameEdge, type DependencyLink } from '../model/dependencies';
+import { buildAdjacency, buildEdges, detectCycles, linkPreviewGraph, wouldCreateCycle } from '../model/graph';
 import { computeBars, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
@@ -12,7 +13,9 @@ import {
 } from '../render/layout';
 import {
   DEFAULT_METRICS,
+  anchorOn,
   barRect,
+  connectorAt,
   edgesAtPoint,
   hitsOffscreenMarker,
   hitZone,
@@ -72,7 +75,6 @@ import {
 import { showDailyTime } from '../render/daily-time';
 import { DailyFooter } from './daily-footer';
 import type { FullScheduleResult } from '../model/schedule';
-import { wouldCreateCycle } from '../model/graph';
 import type { GanttWriter } from '../bridge/writer';
 import type { HistoryAction } from '../bridge/history';
 import { buildHistoryControls } from './toolbar';
@@ -105,6 +107,8 @@ export interface ControllerHost {
   onOpenTask: (path: TaskPath) => void;
   /** Absent in a read-only context; editing gestures are then disabled. */
   writer?: GanttWriter;
+  /** A Bases query can omit an intermediate task in a dependency chain. */
+  dependencyTasks?: () => GanttTask[];
   /** Called after a successful write so the view can refetch. */
   onChanged?: () => void;
   /** Called when a group is switched on or off, so the view can persist it. */
@@ -129,6 +133,7 @@ interface BoxGesture {
 
 /** An in-progress dependency link. */
 interface LinkState {
+  graph: ReturnType<typeof buildAdjacency>;
   fromPath: TaskPath;
   fromEnd: 'start' | 'finish';
   fromX: number;
@@ -178,6 +183,7 @@ export class GanttController {
   private scale: Timescale;
   private metrics: ChartMetrics;
   private hoveredId: string | null = null;
+  private hoveredBar = -1;
   private selectedIds = new Set<string>();
   private selecting = false;
   private box: BoxGesture | null = null;
@@ -367,6 +373,7 @@ export class GanttController {
    * can only be edited by dragging is a chart some people cannot edit at all.
    */
   private onKeyDown = (event: KeyboardEvent): void => {
+    if (event.target !== this.scrollEl || event.isComposing) return;
     const row = this.focusedRow >= 0 ? this.rows[this.focusedRow] : null;
 
     if (event.key === 'Escape' && (this.selecting || this.pointerId !== null)) {
@@ -377,8 +384,22 @@ export class GanttController {
       return;
     }
     if (this.pointerId !== null) return;
+    const selected = this.inspector.selected;
+    if (selected && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+      ['Escape', 'Delete', 'Backspace', 'Enter'].includes(event.key)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.repeat || this.taskMenu || this.scrollEl.ownerDocument.activeElement !== this.scrollEl) return;
+      if (event.key === 'Escape') this.deselectDependency();
+      else if (event.key === 'Enter') this.inspectDependencies([selected]);
+      else if (this.canEdit) void this.changeDependency(selected);
+      return;
+    }
     if (event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey)) {
-      if (row?.kind === 'task') {
+      if (selected) {
+        event.preventDefault();
+        this.inspectDependencies([selected]);
+      } else if (row?.kind === 'task') {
         event.preventDefault();
         this.openTaskMenu(this.focusedRow);
       }
@@ -668,12 +689,12 @@ export class GanttController {
       this.host.settings.progressOrder
     );
     tasks = this.tasks;
-    this.inspector.setTasks(tasks);
     this.bars = computeBars(tasks, this.geometry);
     this.rebuildBaselines();
 
     const built = buildEdges(tasks);
     this.edges = built.edges;
+    this.inspector.setTasks(tasks, this.edges);
 
     const paths = tasks.map((t) => t.path);
     this.adjacency = buildAdjacency(paths, this.edges);
@@ -740,8 +761,12 @@ export class GanttController {
     if (focusId !== this.rows[this.focusedRow]?.id) {
       this.focusedRow = this.rows.findIndex(row => row.id === focusId);
     }
-    if (this.box || this.drag) this.cancelGesture();
+    if (this.box || this.drag || this.link) this.cancelGesture();
     const visible = selectablePaths(this.rows);
+    const edge = this.inspector.selected;
+    if (edge && (!settings.showDependencies || !visible.has(edge.from) || !visible.has(edge.to))) {
+      this.deselectDependency();
+    }
     for (const path of this.selectedIds) if (!visible.has(path)) this.selectedIds.delete(path);
     this.syncSelection();
     this.includedTasks = result.includedTasks;
@@ -922,36 +947,31 @@ export class GanttController {
       return;
     }
 
+    const links: DependencyLink[] = [];
+    for (const { successor, predecessor, uid } of breaks) {
+      const edge = this.edges.find(e => e.to === successor && e.from === predecessor && e.uid === uid);
+      const link = edge && dependencyLink(edge, this.unfiltered);
+      if (!link) {
+        new Notice('TaskNotes Gantt Planner: a dependency is missing or ambiguous. Refresh before trying again.');
+        return;
+      }
+      links.push(link);
+    }
     const approved = await confirm(
       `Remove ${breaks.length} dependenc${breaks.length === 1 ? 'y' : 'ies'} to break ${
         breaks.length === 1 ? 'a circular chain' : 'circular chains'
       }`,
       breaks.map((b) => b.description)
     );
-    if (!approved) return;
-
-    const links = breaks.flatMap(({ successor, uid }) => {
-      const task = this.tasks.find((t) => t.path === successor);
-      const matching = task?.dependencies.filter((dep) => dep.uid === uid);
-      // Removal matches by UID, so duplicate UIDs cannot be safely inverted.
-      if (matching?.length !== 1 || !matching[0]) return [];
-      const { reltype, gap } = matching[0];
-      return [{ successor, dependency: { uid, reltype, ...(gap ? { gap } : {}) } }];
-    });
-    if (links.length !== breaks.length) {
-      new Notice('TaskNotes Gantt Planner: a dependency is missing or ambiguous. Refresh before trying again.');
-      return;
+    if (!approved || this.disposed) return;
+    const { written: removed, cancelled } = await writer.removeDependencies(links);
+    if (cancelled || this.disposed) return;
+    if (removed) {
+      new Notice(
+        `TaskNotes Gantt Planner: removed ${removed} dependenc${removed === 1 ? 'y' : 'ies'}.`
+      );
     }
-    const { written: removed } = await writer.removeDependencies(links);
-
-    if (removed === 0) {
-      // Silence here would look like success while the banner stayed put.
-      new Notice('TaskNotes Gantt Planner: no dependency could be removed.', 8000);
-      return;
-    }
-    new Notice(
-      `TaskNotes Gantt Planner: removed ${removed} dependenc${removed === 1 ? 'y' : 'ies'}.`
-    );
+    // An unverified write may have changed the note. The writer reports any errors.
     this.host.onChanged?.();
   }
 
@@ -1093,7 +1113,7 @@ export class GanttController {
 
   private toggleSelection(): void {
     this.cancelGesture();
-    this.inspector.clear();
+    this.deselectDependency();
     this.selecting = !this.selecting;
     this.selectedIds.clear();
     this.rootEl.toggleClass('is-selecting', this.selecting);
@@ -1114,6 +1134,7 @@ export class GanttController {
   }
 
   private selectRow(index: number): void {
+    this.deselectDependency();
     const row = this.rows[index];
     if (!row || (this.selecting && (row.kind !== 'task' || !row.bar))) return;
     this.focusedRow = index;
@@ -1126,7 +1147,9 @@ export class GanttController {
   private syncSelection(): void {
     this.grid.setSelection(this.selectedIds, this.selecting, this.focusedRow);
     const label = this.rows[this.focusedRow]?.label ?? '';
-    this.selectionStatus.setText(this.selecting ? `${label}. ${this.selectedIds.size} selected.` : '');
+    this.selectionStatus.setText(this.inspector.selected
+      ? `Selected dependency. ${this.inspector.describe(this.inspector.selected)}`
+      : this.selecting ? `${label}. ${this.selectedIds.size} selected.` : '');
     this.requestRender();
   }
 
@@ -1190,14 +1213,26 @@ export class GanttController {
     return this.host.writer !== undefined && this.host.writer.blockedReason() === null;
   }
 
+  private get connectorRow(): number {
+    if (this.selecting || this.drag || this.inspector.selected || !this.canEdit) return -1;
+    return this.hoveredBar >= 0 ? this.hoveredBar : this.focusedRow;
+  }
+
+  private dotAt(event: PointerEvent, hit: { row: Row; index: number } | null) {
+    if (!hit?.row.bar || hit.row.kind !== 'task' || hit.index !== this.connectorRow) return null;
+    const { x, y } = this.chartPoint(event);
+    return connectorAt(hit.row.bar, barRect(hit.row.bar, hit.index, this.scale, this.metrics), this.metrics, x, y);
+  }
+
   private onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0 || this.pointerId !== null || !event.isPrimary) return;
     this.suppressClick = false;
-    this.inspector.clear();
     // The marker strips take precedence over dragging, so a bar that happens to end
     // under one cannot be grabbed by accident.
     if (this.offscreenHit(event.clientX, event.clientY)) return;
     const hit = this.hitTest(event.clientX, event.clientY);
+    const dot = this.dotAt(event, hit);
+    this.deselectDependency();
     if (this.selecting) {
       this.scrollEl.focus({ preventScroll: true });
       this.pointerId = event.pointerId;
@@ -1217,26 +1252,26 @@ export class GanttController {
       }
       return;
     }
-    if (!hit || hit.row.kind !== 'task' || !hit.row.bar || hit.zone === null) return;
+    if (!hit || hit.row.kind !== 'task' || !hit.row.bar || (!dot && hit.zone === null)) return;
     if (!this.canEdit) return;
 
     this.pointerId = event.pointerId;
     this.scrollEl.focus({ preventScroll: true });
     this.scrollEl.setPointerCapture(event.pointerId);
 
-    // Shift turns a drag into a dependency link rather than a reschedule. The end you
-    // start from picks the first half of the relation type.
-    if (event.shiftKey) {
+    if (dot || event.shiftKey) {
+      this.scrollEl.title = '';
       const rect = barRect(hit.row.bar, hit.index, this.scale, this.metrics);
-      const fromEnd = hit.zone === 'start' ? 'start' : 'finish';
-      const fromX = fromEnd === 'start' ? rect.x : rect.x + rect.width;
+      const fromEnd = dot ?? (hit.zone === 'start' ? 'start' : 'finish');
+      const { x: fromX, y: fromY } = anchorOn(hit.row.bar, rect, fromEnd, this.metrics);
       this.link = {
+        graph: linkPreviewGraph(this.unfiltered, this.host.dependencyTasks?.()),
         fromPath: hit.row.id,
         fromEnd,
         fromX,
-        fromY: rect.y + rect.height / 2,
+        fromY,
         toX: fromX,
-        toY: rect.y + rect.height / 2,
+        toY: fromY,
         targetPath: null,
         targetEnd: 'start',
         valid: false
@@ -1285,6 +1320,32 @@ export class GanttController {
     this.syncSelection();
   }
 
+  private updateLink(event: PointerEvent, link: LinkState): void {
+    const { x, y } = this.chartPoint(event);
+    link.toX = x;
+    link.toY = y;
+    const { scrollLeft, scrollTop, clientWidth, clientHeight } = this.scrollEl;
+    const inside = x >= scrollLeft && x < scrollLeft + clientWidth && y >= scrollTop && y < scrollTop + clientHeight;
+    const hit = inside && !this.offscreenHit(event.clientX, event.clientY)
+      ? this.hitTest(event.clientX, event.clientY) : null;
+    this.hoveredBar = hit?.row.kind === 'task' ? hit.index : -1;
+    const dot = this.dotAt(event, hit);
+    link.targetPath = hit?.row.kind === 'task' && (hit.zone || dot) ? hit.row.id : null;
+    link.targetEnd = dot ?? (hit?.zone === 'end' ? 'finish' : 'start');
+    link.valid = link.targetPath !== null && this.canEdit &&
+      !link.graph.predecessors.get(link.targetPath)?.some(e => e.from === link.fromPath) &&
+      !wouldCreateCycle(link.fromPath, link.targetPath, link.graph);
+    if (hit?.row.bar && link.targetPath) {
+      const rect = barRect(hit.row.bar, hit.index, this.scale, this.metrics);
+      const anchor = anchorOn(hit.row.bar, rect, link.targetEnd, this.metrics);
+      link.toX = anchor.x;
+      link.toY = anchor.y;
+    }
+    this.inspector.previewLink(link.fromPath, link.targetPath,
+      relTypeFor(link.fromEnd, link.targetEnd), link.valid, event);
+    this.requestRender();
+  }
+
   private onPointerMove = (event: PointerEvent): void => {
     if (this.pointerId !== null && event.pointerId !== this.pointerId) return;
     if (this.box) {
@@ -1307,26 +1368,14 @@ export class GanttController {
     }
 
     if (this.link) {
-      const rect = this.scrollEl.getBoundingClientRect();
-      this.link.toX = this.timelineX(event.clientX);
-      this.link.toY = event.clientY - rect.top + this.scrollEl.scrollTop;
-
-      const hit = this.hitTest(event.clientX, event.clientY);
-      const targetPath =
-        hit && hit.row.kind === 'task' && hit.zone !== null ? hit.row.id : null;
-      this.link.targetPath = targetPath;
-      this.link.targetEnd = hit?.zone === 'end' ? 'finish' : 'start';
-      this.link.valid =
-        targetPath !== null &&
-        targetPath !== this.link.fromPath &&
-        !wouldCreateCycle(this.link.fromPath, targetPath, this.adjacency);
-      this.requestRender();
+      this.updateLink(event, this.link);
       return;
     }
 
     const marker = this.offscreenHit(event.clientX, event.clientY);
     this.scrollEl.toggleClass('tng-over-marker', Boolean(marker));
     if (marker) {
+      this.hoveredBar = -1;
       this.inspector.clear();
       this.scrollEl.style.removeProperty('cursor');
       this.scrollEl.title = `${marker.row.label} — off screen to the ${marker.side}. Click to scroll to it.`;
@@ -1339,7 +1388,13 @@ export class GanttController {
     }
 
     const hit = this.hitTest(event.clientX, event.clientY);
-    const edges = hit?.zone ? [] : this.connectionsAt(event);
+    const dot = this.dotAt(event, hit);
+    const bar = hit?.row.kind === 'task' && (hit.zone || dot) ? hit.index : -1;
+    if (bar !== this.hoveredBar) {
+      this.hoveredBar = bar;
+      this.requestRender();
+    }
+    const edges = hit?.zone || dot ? [] : this.connectionsAt(event);
     this.inspector.show(edges, event, this.selecting);
     const id = edges.length ? null : hit?.row.id ?? null;
     if (id !== this.hoveredId) {
@@ -1347,8 +1402,10 @@ export class GanttController {
       this.grid.setHovered(id);
       this.requestRender();
     }
-    this.scrollEl.style.cursor = edges.length && !this.selecting ? 'pointer' : this.cursorFor(hit, event.shiftKey);
-    this.scrollEl.title = hit && !edges.length ? this.describeRow(hit.row) : '';
+    this.scrollEl.style.cursor = dot ? 'crosshair' : edges.length && !this.selecting
+      ? 'pointer' : this.cursorFor(hit, event.shiftKey);
+    this.scrollEl.title = dot ? `Drag from the ${dot} to link another task`
+      : hit && !edges.length ? this.describeRow(hit.row) : '';
   };
 
   private cursorFor(
@@ -1368,6 +1425,7 @@ export class GanttController {
 
   private endGesture(): void {
     const pointer = this.pointerId;
+    if (this.link) this.inspector.clear();
     this.pointerId = null;
     this.drag = null;
     this.link = null;
@@ -1394,6 +1452,7 @@ export class GanttController {
   private onPointerUp = (event: PointerEvent): void => {
     if (this.pointerId !== event.pointerId) return;
     const { drag, link, box } = this;
+    if (link) this.updateLink(event, link);
     this.endGesture();
     if (box) {
       this.suppressClick = box.moved;
@@ -1466,6 +1525,8 @@ export class GanttController {
   }
 
   private onPointerLeave = (): void => {
+    if (this.hoveredBar >= 0) this.requestRender();
+    this.hoveredBar = -1;
     this.inspector.clear();
     this.scrollEl.removeClass('tng-over-marker');
     if (this.hoveredId === null) return;
@@ -1476,15 +1537,106 @@ export class GanttController {
 
   private clearRoutes(): void {
     this.routes = [];
+    this.hoveredBar = -1;
     this.inspector.clear();
   }
 
   private connectionsAt(event: MouseEvent): Edge[] {
+    if (!this.host.settings.showDependencies) return [];
     const { x, y } = this.chartPoint(event);
     return edgesAtPoint(this.routes, x, y);
   }
 
+  private deselectDependency(): void {
+    if (this.inspector.selected) this.selectionStatus.setText('');
+    this.inspector.clear(true);
+  }
+
+  private selectDependency(edge: Edge): void {
+    if (this.disposed) return;
+    const current = this.edges.find(e => sameEdge(e, edge));
+    const visible = selectablePaths(this.rows);
+    if (!current || !this.host.settings.showDependencies || !visible.has(edge.from) || !visible.has(edge.to)) {
+      new Notice('Show the dependency and both tasks on the chart to select this link.');
+      return;
+    }
+    if (this.selecting) this.toggleSelection();
+    this.selectedIds.clear();
+    this.focusedRow = -1;
+    this.inspector.pin(current);
+    this.scrollEl.focus({ preventScroll: true });
+    this.syncSelection();
+  }
+
+  private inspectDependencies(edges: readonly Edge[]): void {
+    this.inspector.inspect(this.host.app, edges, {
+      open: this.host.onOpenTask,
+      select: edge => this.selectDependency(edge),
+      edit: this.canEdit ? edge => this.editDependency(edge) : undefined,
+      remove: this.canEdit ? edge => { void this.changeDependency(edge); } : undefined
+    });
+  }
+
+  private editDependency(edge: Edge): void {
+    if (!this.canEdit || this.disposed) return;
+    this.inspector.edit(this.host.app, edge, (reltype, gap) => {
+      void this.changeDependency(edge, reltype, gap);
+    });
+  }
+
+  private async changeDependency(edge: Edge, type?: RelType, gap?: string): Promise<void> {
+    const { writer } = this.host;
+    if (this.disposed || !writer || !this.canEdit || writer.history.isBusy) return;
+    const link = this.edges.some(e => sameEdge(e, edge)) && dependencyLink(edge, this.unfiltered);
+    if (!link) {
+      this.deselectDependency();
+      new Notice('This dependency changed or has duplicate entries. Check the task note before editing.');
+      return;
+    }
+    const result = type
+      ? await writer.updateDependency(link, type, gap)
+      : await writer.removeDependencies([link]);
+    if (this.disposed || result.cancelled) return;
+    this.deselectDependency();
+    this.host.onChanged?.();
+    if (result.written) new Notice(type ? 'Dependency updated.' : 'Dependency removed. Use Undo to restore it.');
+  }
+
+  private dependencyAt(event: MouseEvent): Edge[] {
+    if (this.selecting || this.offscreenHit(event.clientX, event.clientY) ||
+      this.hitTest(event.clientX, event.clientY)?.zone) return [];
+    return this.connectionsAt(event);
+  }
+
   private onContextMenu = (event: MouseEvent): void => {
+    const edges = this.dependencyAt(event);
+    const edge = edges[0];
+    if (edge) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.cancelGesture();
+      this.taskMenu?.hide();
+      this.deselectDependency();
+      if (edges.length > 1) {
+        this.inspectDependencies(edges);
+        return;
+      }
+      this.selectDependency(edge);
+      const menu = new Menu();
+      this.taskMenu = menu;
+      menu.onHide(() => { if (this.taskMenu === menu) this.taskMenu = null; });
+      menu.addItem(item => item.setTitle(this.inspector.describe(edge)).setIsLabel(true));
+      menu.addItem(item => item.setTitle('Show dependency').setIcon('git-branch')
+        .onClick(() => this.inspectDependencies([edge])));
+      if (this.canEdit) {
+        menu.addItem(item => item.setTitle('Edit dependency').setIcon('pencil')
+          .onClick(() => this.editDependency(edge)));
+        menu.addItem(item => item.setTitle('Remove dependency').setIcon('unlink')
+          .onClick(() => this.changeDependency(edge)));
+      }
+      menu.showAtMouseEvent(event);
+      return;
+    }
     const hit = this.rowAt(event.clientY);
     if (hit?.row.kind === 'task') this.openTaskMenu(hit.index, event);
   };
@@ -1495,7 +1647,7 @@ export class GanttController {
     event?.preventDefault();
     event?.stopPropagation();
     this.cancelGesture();
-    this.inspector.clear();
+    this.deselectDependency();
     this.taskMenu?.hide();
     const menu = new Menu();
     this.taskMenu = menu;
@@ -1519,7 +1671,7 @@ export class GanttController {
         this.syncSelection();
       }));
     menu.addItem(item => item.setTitle(`Show dependencies (${edges.length})`).setIcon('git-branch')
-      .setDisabled(!edges.length).onClick(() => this.inspector.inspect(this.host.app, edges, this.host.onOpenTask)));
+      .setDisabled(!edges.length).onClick(() => this.inspectDependencies(edges)));
     if (this.host.writer && row.bar) {
       menu.addSeparator();
       const selected = this.selecting && this.selectedIds.has(row.id);
@@ -1558,14 +1710,17 @@ export class GanttController {
       return;
     }
 
-    if (!this.selecting && !this.hitTest(event.clientX, event.clientY)?.zone) {
-      const edges = this.connectionsAt(event);
-      if (edges.length) {
-        this.inspector.inspect(this.host.app, edges, this.host.onOpenTask);
-        return;
+    const edges = this.dependencyAt(event);
+    if (edges[0]) {
+      if (edges.length === 1) this.selectDependency(edges[0]);
+      else {
+        this.deselectDependency();
+        this.inspectDependencies(edges);
       }
+      return;
     }
 
+    this.deselectDependency();
     const hit = this.rowAt(event.clientY);
     if (!hit) {
       if (this.selecting) {
@@ -1584,6 +1739,11 @@ export class GanttController {
 
   private onDoubleClick = (event: MouseEvent): void => {
     if (this.selecting) return;
+    const edges = this.dependencyAt(event);
+    if (edges.length) {
+      this.inspectDependencies(edges);
+      return;
+    }
     const hit = this.rowAt(event.clientY);
     if (hit?.row.kind === 'task') this.host.onOpenTask(hit.row.id);
   };
@@ -1778,6 +1938,7 @@ export class GanttController {
       height,
       todayMs: Date.now(),
       hoveredId: this.hoveredId,
+      connectorRow: this.connectorRow,
       selectedIds: this.selectedIds,
       inspectedEdges: this.inspector.active,
       showDependencies: this.host.settings.showDependencies,
