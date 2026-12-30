@@ -964,16 +964,14 @@ export class GanttController {
       breaks.map((b) => b.description)
     );
     if (!approved || this.disposed) return;
-    const { written: removed } = await writer.removeDependencies(links);
-
-    if (removed === 0) {
-      // Silence here would look like success while the banner stayed put.
-      new Notice('TaskNotes Gantt Planner: no dependency could be removed.', 8000);
-      return;
+    const { written: removed, cancelled } = await writer.removeDependencies(links);
+    if (cancelled || this.disposed) return;
+    if (removed) {
+      new Notice(
+        `TaskNotes Gantt Planner: removed ${removed} dependenc${removed === 1 ? 'y' : 'ies'}.`
+      );
     }
-    new Notice(
-      `TaskNotes Gantt Planner: removed ${removed} dependenc${removed === 1 ? 'y' : 'ies'}.`
-    );
+    // An unverified write may have changed the note. The writer reports any errors.
     this.host.onChanged?.();
   }
 

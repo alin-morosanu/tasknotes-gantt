@@ -5,7 +5,7 @@ import { sameDependency, sameDependencyList, type DependencyLink } from '../mode
 import type { TaskDatePatch, ReversiblePatch } from '../model/reschedule';
 import type { TaskNotesBridge } from './tasknotes';
 import type { MutationContext, TaskNotesRuntimeApi } from './tasknotes-api';
-import { cancelled, WriteHistory, type Edit, type WriteResult } from './history';
+import { cancelled, UnverifiedWrite, WriteHistory, type Edit, type WriteResult } from './history';
 
 export const WRITE_SOURCE = manifest.id;
 const ECHO_WINDOW_MS = 2500;
@@ -138,8 +138,10 @@ export class GanttWriter {
   ): Edit {
     const { bridge } = this.host;
     let position: number | undefined;
-    let unverified: RawDependency[] | undefined;
-    const change = async (from: RawDependency | null, to: RawDependency | null) => {
+    let unverified: { undo: boolean; previous: RawDependency[]; expected: RawDependency[] } | undefined;
+    const change = async (undo: boolean): Promise<void | 'unchanged'> => {
+      const from = undo ? after : before;
+      const to = undo ? before : after;
       // Revalidate creation on Redo. Undoing a deliberate cycle repair must still be possible.
       if (!from && !before) await this.checkNewLink(predecessor, path);
       const uid = (from ?? to)?.uid;
@@ -148,11 +150,16 @@ export class GanttWriter {
         throw new Error('The dependency target changed or no longer exists.');
       }
       if (unverified) {
-        // A previous attempt reached TaskNotes but both verification reads failed.
-        // Complete that history step only if the exact intended list is now present.
-        const saved = sameDependencyList(list, unverified);
+        // A retry confirms the same operation. Undo of an uncertain first save
+        // must instead apply the inverse, but only after confirming the save.
+        const retry = undo === unverified.undo;
+        const saved = sameDependencyList(list, unverified.expected);
+        if (!saved && !sameDependencyList(list, unverified.previous)) {
+          throw new Error('The dependency list changed after an unverified save. Check the task note.');
+        }
         unverified = undefined;
-        if (saved) return;
+        if (retry && saved) return;
+        if (!retry && !saved) return 'unchanged';
       }
       // An alias of the same predecessor could make a removed link impossible to restore.
       const matches = list.filter(dep => dep.uid === uid || bridge.resolveLink(dep.uid, path) === predecessor);
@@ -174,14 +181,18 @@ export class GanttWriter {
         await this.mutate(path, 'update dependency', (tasks, ctx) => tasks.update(path, { blockedBy: expected }, ctx));
       }
       // Retry only the read. Never repeat the mutation on a transient read failure.
-      unverified = expected;
-      const saved = await bridge.readDependencies(path).catch(() => bridge.readDependencies(path));
-      unverified = undefined;
+      let saved: RawDependency[];
+      try {
+        saved = await bridge.readDependencies(path).catch(() => bridge.readDependencies(path));
+      } catch {
+        unverified = { undo, previous: list, expected };
+        throw new UnverifiedWrite('Could not read the saved dependencies.');
+      }
       if (!sameDependencyList(saved, expected)) {
         throw new Error('Could not verify the saved dependencies. Check the task note.');
       }
     };
-    return { path, run: () => change(before, after), revert: () => change(after, before) };
+    return { path, run: async () => { await change(false); }, revert: () => change(true) };
   }
 
   async addDependency(successor: TaskPath, predecessor: TaskPath, reltype: RelType): Promise<boolean> {

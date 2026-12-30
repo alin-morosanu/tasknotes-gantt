@@ -230,6 +230,10 @@ If a change partly fails, fix the problem and use the same button again to
 retry just the remaining tasks. A new successful edit clears Redo. Reloading
 the plugin clears both histories.
 
+If the chart cannot verify a dependency change, use **Undo** once the task
+note is readable again. There's no need to repeat the removal. Undo checks
+which links were saved and leaves the note alone if it finds a conflicting edit.
+
 ### Safety
 
 These settings control writes to your notes.

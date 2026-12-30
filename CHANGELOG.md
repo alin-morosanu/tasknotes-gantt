@@ -21,6 +21,8 @@ the release whose tag matches `manifest.json` exactly.
 
 ### Fixed
 
+- Undo can recover a dependency change when TaskNotes saves it but the chart
+  cannot read the result. It checks the note again before restoring the link.
 - Bases can reopen charts saved with a custom grouping. Gantt now uses its
   own `ganttGroupBy` setting so it leaves the built-in Bases grouping intact.
 

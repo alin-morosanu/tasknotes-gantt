@@ -54,8 +54,8 @@ function harness(over: { writable?: boolean } = {}): Harness {
         links.push([path, dep.uid, dep.reltype, dep.gap].join(':'));
       }),
       removeDependency: vi.fn(async (path: string, uid: string) => {
-        if (path === failPath) return; // Some API versions resolve even when nothing changed.
         afterWrite = true;
+        if (path === failPath) return; // Some API versions resolve even when nothing changed.
         stored.set(path, stored.get(path)?.filter(dep => dep.uid !== uid) ?? []);
         links.push(path + ':' + uid);
       })
@@ -94,7 +94,8 @@ function harness(over: { writable?: boolean } = {}): Harness {
     updates,
     links,
     confirmCalls,
-    failVerification: count => { failures = count; },
+    // Arm faults for the next mutation, even if a previous write had no successful read.
+    failVerification: count => { afterWrite = false; failures = count; },
     setSafeMode: (on) => {
       safeMode = on;
     },
@@ -363,6 +364,115 @@ describe('dependency editing', () => {
     expect((await h.writer.redo()).written).toBe(1);
     expect(h.stored.get(path)).toEqual([changed, other]);
     expect(h.updates).toHaveLength(3);
+  });
+
+  it('undoes the first removal after both verification reads fail without deleting twice', async () => {
+    const h = harness();
+    h.stored.set(path, [original, other]);
+    h.failVerification(2);
+    const removal = await h.writer.removeDependencies([link]);
+    expect(removal.written).toBe(0);
+    expect(removal.failed).toHaveLength(1);
+    expect(notices[notices.length - 1]).toContain('Use Undo');
+    expect(h.stored.get(path)).toEqual([other]);
+    expect(h.writer.canUndo).toBe(true);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([original, other]);
+    expect(h.links).toEqual([path + ':A']);
+    expect(h.updates).toHaveLength(1);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([other]);
+  });
+
+  it('keeps the uncertain removal ahead of older history until a safe Undo is possible', async () => {
+    const h = harness();
+    await h.writer.apply([patch('earlier.md')], { label: 'Earlier move' });
+    h.stored.set(path, [other, original]);
+    h.failVerification(3);
+    await h.writer.removeDependencies([link]);
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    h.setSafeMode(true);
+    expect((await h.writer.undo()).cancelled).toBe(true);
+    h.setSafeMode(false);
+    h.stored.set(path, [other, changed]);
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    expect(h.stored.get(path)).toEqual([other, changed]);
+    expect(h.writer.canRedo).toBe(false);
+    h.stored.set(path, [other]);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([other, original]);
+    expect(h.updates).toHaveLength(1);
+    expect(h.links).toEqual([path + ':A', path + ':A:FINISHTOSTART:P2D']);
+    expect(h.writer.nextUndoLabel).toBe('Earlier move');
+  });
+
+  it('drops an uncertain no-op without changing the note or undoing an earlier action', async () => {
+    const h = harness();
+    await h.writer.apply([patch('earlier.md')], { label: 'Earlier move' });
+    await h.writer.apply([patch('later.md')], { label: 'Later move' });
+    await h.writer.undo();
+    h.updates.length = 0;
+    h.stored.set(path, [original, other]);
+    h.failOn(path);
+    h.failVerification(2);
+    await h.writer.removeDependencies([link]);
+    h.failOn(null);
+    expect(h.writer.canRedo).toBe(false);
+    expect((await h.writer.undo()).written).toBe(0);
+    expect(h.links).toEqual([]);
+    expect(h.stored.get(path)).toEqual([original, other]);
+    expect(h.updates).toHaveLength(0);
+    expect(h.writer.nextRedoLabel).toBe('Later move');
+    expect(h.writer.nextUndoLabel).toBe('Earlier move');
+  });
+
+  it('keeps the uncertain link below a newer successful move', async () => {
+    const h = harness();
+    h.stored.set(path, [original]);
+    h.failVerification(2);
+    await h.writer.removeDependencies([link]);
+    await h.writer.apply([patch('later.md')], { label: 'Later move' });
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([]);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([original]);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.writer.nextRedoLabel).toBe('Later move');
+  });
+
+  it('keeps confirmed and unverified removals together in the same batch', async () => {
+    const h = harness();
+    h.stored.set(path, [original, other]);
+    h.stored.set('Next.md', [original]);
+    h.failVerification(2);
+    const result = await h.writer.removeDependencies([link, { ...link, successor: 'Next.md' }]);
+    expect(result.written).toBe(1);
+    expect(result.failed).toHaveLength(1);
+    expect((await h.writer.undo()).written).toBe(2);
+    expect(h.stored.get(path)).toEqual([original, other]);
+    expect(h.stored.get('Next.md')).toEqual([original]);
+    expect(h.writer.canUndo).toBe(false);
+    expect((await h.writer.redo()).written).toBe(2);
+  });
+
+  it('can undo an unverified creation or relationship change, including after an interrupted Undo', async () => {
+    const h = harness();
+    h.stored.set(path, [other]);
+    h.failVerification(2);
+    expect(await h.writer.addDependency(path, 'A.md', original.reltype)).toBe(false);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([other]);
+    h.stored.set(path, [original, other]);
+    h.failVerification(2);
+    await h.writer.updateDependency(link, changed.reltype, changed.gap);
+    expect(h.stored.get(path)).toEqual([changed, other]);
+    h.failVerification(2);
+    expect((await h.writer.undo()).failed).toHaveLength(1);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([original, other]);
+    expect(h.updates).toHaveLength(2);
+    expect((await h.writer.redo()).written).toBe(1);
+    expect(h.stored.get(path)).toEqual([changed, other]);
   });
 
   it('reconciles the exact saved list on a later retry of Undo or Redo', async () => {

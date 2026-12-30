@@ -136,7 +136,7 @@ successor's mapped property and compares it with the full TaskNotes list.
 The writer checks the resolved predecessor, UID, relationship and original
 ISO gap. It refuses ambiguous targets and unsupported entries. A change to
 the type or gap sends one `tasks.update` with the amended list. A fresh read
-must match the expected list before the edit enters history. The bridge
+must match the expected list before the writer reports success. The bridge
 rejects custom labels that TaskNotes would strip from any entry on save.
 
 Creating a link and redoing its creation both follow the predecessor's
@@ -144,12 +144,16 @@ upstream links in the vault to check for cycles outside the chart. Undoing
 **Break the loop** can still restore the original cycle.
 
 If verification fails to read the note, the writer retries the read once.
+If both reads fail after the initial write, Undo keeps the original and
+expected dependency lists for this session. Undo reads the note again and
+reverses the edit only if the entire expected list is present. If the original
+list is already intact, Undo drops that step without writing or creating a
+Redo step. Any other list stops recovery to protect later edits.
+
 If both reads fail during Undo or Redo, retrying that action can complete
 the history step without another write when the entire saved list matches.
-Check the note after a persistent error on an initial save, since an
-unverified change has no history entry. TaskNotes does not expose an atomic
-compare-and-swap, so an external edit during the API call can still race
-with the write.
+TaskNotes does not expose an atomic compare-and-swap, so an external edit
+during the API call can still race with the write.
 
 **Links appear in two path styles** — full (`TaskNotes/Tasks/X`) and bare (`X`) — and
 optionally as markdown links when `useFrontmatterMarkdownLinks` is on. All are resolved
