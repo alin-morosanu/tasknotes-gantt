@@ -1,11 +1,14 @@
 import type { Bar, Edge, StatusDef } from '../types';
+import { startOfNextDay } from '../model/dates';
 import type { Row } from './layout';
 import { visibleRows, type Viewport } from './layout';
 import {
   calendarDividers,
   majorTicks,
   minorTicks,
-  weekendBands,
+  rulerLabel,
+  barBreaks,
+  type ClosedBand,
   xOf,
   type Timescale
 } from './timescale';
@@ -38,6 +41,7 @@ export interface RenderInput {
   rows: readonly Row[];
   edges: readonly Edge[];
   scale: Timescale;
+  closures: readonly ClosedBand[];
   palette: Palette;
   metrics: ChartMetrics;
   statuses: readonly StatusDef[];
@@ -236,6 +240,11 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
   ctx.fillRect(0, 0, width, metrics.headerHeight);
 
   ctx.translate(-scrollLeft, 0);
+  for (const band of input.closures) {
+    if (!band.holiday) continue;
+    ctx.fillStyle = palette.accent;
+    ctx.fillRect(band.x, metrics.headerHeight - 2, band.width, 2);
+  }
   ctx.font = '600 11px sans-serif';
   ctx.textBaseline = 'middle';
 
@@ -247,11 +256,11 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
     // Drawn at `tick.x` it would scroll away, leaving the ruler with no year or month
     // context at all once the user scrolls past the boundary.
     const labelX = Math.max(tick.x + 6, fromX + 6);
-    const nextX = majors[i + 1]?.x ?? Number.POSITIVE_INFINITY;
-    const labelWidth = ctx.measureText(tick.label).width;
-    if (labelX + labelWidth < nextX) {
+    const nextX = majors[i + 1]?.x ?? toX;
+    const label = rulerLabel(tick, nextX - labelX - 3, text => ctx.measureText(text).width);
+    if (label) {
       ctx.fillStyle = palette.text;
-      ctx.fillText(tick.label, labelX, topHeight / 2);
+      ctx.fillText(label, labelX, topHeight / 2);
     }
   }
 
@@ -263,7 +272,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
     ctx.moveTo(Math.round(tick.x) + 0.5, tick.midnight ? 0 : topHeight);
     ctx.lineTo(Math.round(tick.x) + 0.5, metrics.headerHeight);
     ctx.stroke();
-    ctx.fillStyle = tick.weekend ? palette.textFaint : palette.textMuted;
+    ctx.fillStyle = tick.closed ? palette.textMuted : palette.text;
     if (!tick.day) {
       ctx.fillText(tick.label, tick.x + 4, (topHeight + metrics.headerHeight) / 2);
       continue;
@@ -279,7 +288,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
       ctx.fillText(tick.day.weekday, centre, topHeight + lineHeight / 2);
     }
     ctx.font = '600 12px sans-serif';
-    ctx.fillStyle = tick.weekend ? palette.textMuted : palette.text;
+    ctx.fillStyle = tick.closed ? palette.textMuted : palette.text;
     ctx.fillText(tick.label, centre, metrics.headerHeight - lineHeight / 2);
   }
 
@@ -319,10 +328,12 @@ function drawGrid(ctx: CanvasRenderingContext2D, input: RenderInput, contentHeig
   ctx.save();
   ctx.translate(-scrollLeft, 0);
 
-  ctx.fillStyle = withAlpha(palette.nonWorking, 0.5);
-  for (const band of weekendBands(scale, fromX, toX)) {
+  for (const band of input.closures) {
+    ctx.fillStyle = band.holiday ? palette.accent : palette.text;
+    ctx.globalAlpha = band.holiday ? 0.14 : 0.075;
     ctx.fillRect(band.x, 0, band.width, contentHeight);
   }
+  ctx.globalAlpha = 1;
 
   for (const tick of minorTicks(scale, fromX, toX)) {
     ctx.strokeStyle = tick.midnight ? palette.textMuted : palette.gridLine;
@@ -454,6 +465,14 @@ function drawBar(
     ctx.fill();
   }
 
+  if (scale.zoom === 'hour') {
+    ctx.fillStyle = palette.background;
+    ctx.globalAlpha = 0.45;
+    for (const gap of barBreaks(input.closures, rect.x, rect.width)) {
+      ctx.fillRect(gap.x, rect.y + 2, gap.width, rect.height - 4);
+    }
+    ctx.globalAlpha = 1;
+  }
   const progress = row.task?.progress ?? null;
   if (progress !== null && progress > 0 && !inferred) {
     ctx.save();
@@ -870,12 +889,12 @@ function drawCapacityRow(
 
   const bounded = Number.isFinite(data.capacity);
   const ceiling = Math.max(data.peakMinutes, bounded ? data.capacity : 0, 1);
-  const dayWidth = Math.max(scale.pxPerDay, 1);
 
   ctx.save();
   for (const [dayMs, minutes] of data.days) {
     if (minutes <= 0) continue;
     const x = xOf(scale, dayMs);
+    const dayWidth = Math.max(xOf(scale, startOfNextDay(dayMs)) - x, 1);
     const h = Math.max(1, (minutes / ceiling) * height);
     const over = bounded && minutes > data.capacity;
     ctx.fillStyle = over ? withAlpha(palette.error, 0.75) : withAlpha(palette.accent, 0.5);

@@ -6,6 +6,7 @@ import { GanttWriter } from '../src/bridge/writer';
 import { GanttSettingTab } from '../src/settings/settings-tab';
 import { DEFAULT_SETTINGS } from '../src/settings/defaults';
 import type TaskNotesGanttPlugin from '../src/main';
+import { MinuteClock } from '../src/ui/minute-clock';
 
 function setup() {
   const register = vi.fn(() => ({ unregister: vi.fn() }));
@@ -30,6 +31,50 @@ afterEach(() => {
 });
 
 describe('plugin lifecycle', () => {
+  it('tracks minute boundaries only for visible Hour charts and cleans up on close', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(2027, 0, 2, 12, 59, 50));
+    let intersection!: (entries: { isIntersecting: boolean }[]) => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(callback: typeof intersection) { intersection = callback; }
+      observe() {}
+      disconnect = disconnect;
+    });
+    const doc = Object.assign(new EventTarget(), { hidden: false });
+    const win = Object.assign(new EventTarget(), { setTimeout, clearTimeout });
+    let hourly = true;
+    const redraw = vi.fn();
+    const clock = new MinuteClock({ win, ownerDocument: doc } as unknown as HTMLElement, () => hourly, redraw);
+    expect(vi.getTimerCount()).toBe(0);
+    intersection([{ isIntersecting: true }]);
+    vi.advanceTimersByTime(9999);
+    expect(redraw).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1);
+    expect(redraw).toHaveBeenCalledTimes(2);
+    doc.hidden = true;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(3_600_000);
+    doc.hidden = false;
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(redraw).toHaveBeenCalledTimes(3);
+    hourly = false;
+    clock.sync();
+    expect(vi.getTimerCount()).toBe(0);
+    hourly = true;
+    clock.sync();
+    intersection([{ isIntersecting: false }]);
+    expect(vi.getTimerCount()).toBe(0);
+    intersection([{ isIntersecting: true }]);
+    expect(vi.getTimerCount()).toBe(1);
+    clock.dispose();
+    win.dispatchEvent(new Event('focus'));
+    doc.dispatchEvent(new Event('visibilitychange'));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
   it('cannot register or enable writes if unloaded during connection', async () => {
     const { bridge, register, writer, api } = setup();
     const pending = bridge.connect();

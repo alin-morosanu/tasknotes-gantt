@@ -1,4 +1,5 @@
-import { DAY_MS, HOUR_MS, MINUTE_MS, addDays, startOfDay, startOfNextDay } from '../model/dates';
+import { DEFAULT_CALENDAR, isWorkday, workWindows, type WorkingCalendar } from '../model/calendar';
+import { DAY_MS, HOUR_MS, MINUTE_MS, addDays, formatTaskDate, startOfDay, startOfNextDay } from '../model/dates';
 
 /**
  * Horizontal mapping between time and pixels, plus the ruler ticks that label it.
@@ -25,12 +26,16 @@ export interface Timescale {
   originMs: number;
   pxPerDay: number;
   zoom: ZoomLevel;
+  calendar: WorkingCalendar;
 }
 
-export function createTimescale(originMs: number, zoom: ZoomLevel, pxPerDay?: number): Timescale {
+export function createTimescale(
+  originMs: number, zoom: ZoomLevel, pxPerDay?: number, calendar = DEFAULT_CALENDAR
+): Timescale {
   return {
     originMs: startOfDay(originMs),
     zoom,
+    calendar,
     pxPerDay: pxPerDay ?? ZOOM_PX_PER_DAY[zoom]
   };
 }
@@ -57,8 +62,7 @@ export interface Tick {
   /** Major ticks get a heavier rule and a bolder label. */
   major: boolean;
   midnight?: boolean;
-  /** True for Saturdays and Sundays, so the grid can shade them. */
-  weekend: boolean;
+  closed: boolean;
 }
 
 /** Zoom out one step, or stay at the coarsest level. */
@@ -79,9 +83,9 @@ const MONTHS = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
 ];
 
-function isWeekend(d: Date): boolean {
-  const day = d.getDay();
-  return day === 0 || day === 6;
+function dayOff(calendar: WorkingCalendar, ms: number): string | null {
+  if (isWorkday(calendar, ms)) return null;
+  return calendar.holidayNames?.get(formatTaskDate(ms, true)) || 'Day off';
 }
 
 /** Monday of the ISO week containing `ms`. */
@@ -143,6 +147,14 @@ export function dayLabel(ms: number): string {
   return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+/** Keep the date visible even when a long holiday name cannot fit. */
+export function rulerLabel(tick: Tick, available: number, measure: (label: string) => number): string {
+  if (measure(tick.label) <= available) return tick.label;
+  if (!tick.closed) return '';
+  const date = dayLabel(tick.ms);
+  return measure(date) <= available ? date : '';
+}
+
 /**
  * Ticks for the lower ruler row: the unit the user actually reads at this zoom.
  * Only ticks intersecting [fromX, toX] are produced.
@@ -190,15 +202,23 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
       break;
   }
 
+  let windows: ReturnType<typeof workWindows> = [];
+  let refreshAt = -Infinity;
   while (cursor <= toMs && ticks.length < MAX_TICKS) {
     const d = new Date(cursor);
     const next = step(cursor);
+    if (scale.zoom === 'hour' && cursor >= refreshAt) {
+      windows = workWindows(scale.calendar, cursor);
+      refreshAt = startOfNextDay(cursor);
+    }
     const tick: Tick = {
       ms: cursor,
       x: xOf(scale, cursor),
       label: label(d),
       major: false,
-      weekend: isWeekend(d)
+      closed: scale.zoom === 'day' ? !isWorkday(scale.calendar, cursor)
+        : scale.zoom === 'hour' && !windows
+          .some(window => window.startMs < next && cursor < window.endMs)
     };
     if (scale.zoom === 'hour') tick.midnight = cursor === startOfDay(cursor);
     if (scale.zoom === 'day') {
@@ -222,7 +242,9 @@ export function majorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
   if (scale.zoom === 'hour') {
     let day = startOfDay(fromMs);
     while (day <= toMs && ticks.length < MAX_TICKS) {
-      ticks.push({ ms: day, x: xOf(scale, day), label: dayLabel(day), major: true, weekend: false });
+      const reason = dayOff(scale.calendar, day);
+      const label = dayLabel(day) + (reason ? ' · ' + reason : '');
+      ticks.push({ ms: day, x: xOf(scale, day), label, major: true, closed: !!reason });
       day = startOfNextDay(day);
     }
     return ticks;
@@ -238,7 +260,7 @@ export function majorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
       x: xOf(scale, cursor),
       label: monthly ? `${MONTHS[d.getMonth()]} ${d.getFullYear()}` : String(d.getFullYear()),
       major: true,
-      weekend: false
+      closed: false
     });
     const next = monthly
       ? new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime()
@@ -250,27 +272,73 @@ export function majorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
   return ticks;
 }
 
-/**
- * Day-wide bands to shade as non-working time.
- *
- * Only produced at day and week zoom; below that a single day is a few pixels and the
- * shading turns the chart into noise.
- */
-export function weekendBands(
-  scale: Timescale,
-  fromX: number,
-  toX: number
-): { x: number; width: number }[] {
-  if (scale.zoom !== 'day' && scale.zoom !== 'week') return [];
-  const bands: { x: number; width: number }[] = [];
-  let cursor = startOfDay(msOf(scale, fromX));
-  const toMs = msOf(scale, toX);
+export interface ClosedBand {
+  x: number;
+  width: number;
+  startMs: number;
+  endMs: number;
+  label: string;
+  holiday: boolean;
+}
 
-  while (cursor <= toMs && bands.length < MAX_TICKS) {
-    if (isWeekend(new Date(cursor))) {
-      bands.push({ x: xOf(scale, cursor), width: scale.pxPerDay });
+function clock(ms: number): string {
+  return formatTaskDate(ms, false).slice(11);
+}
+
+/** The complement of the same local work windows used for scheduling. Limit
+ * iteration by days visited even when every day is open. */
+export function nonWorkingBands(scale: Timescale, fromX: number, toX: number): ClosedBand[] {
+  const { calendar, zoom } = scale;
+  const bands: ClosedBand[] = [];
+  const from = msOf(scale, fromX);
+  const to = msOf(scale, toX);
+  const add = (startMs: number, endMs: number, reason: string, holiday = false) => {
+    if (endMs <= startMs || endMs <= from || startMs >= to) return;
+    const x = xOf(scale, startMs);
+    const label = dayLabel(startMs) + ' · ' + reason;
+    bands.push({ startMs, endMs, x, width: xOf(scale, endMs) - x, label, holiday });
+  };
+
+  if (zoom === 'quarter' && !calendar.holidays.size) return bands;
+  let day = startOfDay(from);
+  for (let i = 0; i < MAX_TICKS && day < to; i++) {
+    const next = startOfNextDay(day);
+    const reason = dayOff(calendar, day);
+    if (reason) {
+      const holiday = calendar.holidays.has(formatTaskDate(day, true));
+      if (zoom !== 'quarter' || holiday) add(day, next, reason, holiday);
+    } else if (zoom === 'hour') {
+      const gap = (start: number, end: number) => {
+        if (end > start) add(start, end, 'Closed ' + clock(start) + '–' + (end === next ? '24:00' : clock(end)));
+      };
+      let start = day;
+      for (const window of workWindows(calendar, day)) {
+        gap(start, window.startMs);
+        start = window.endMs;
+      }
+      gap(start, next);
     }
-    cursor = addDays(cursor, 1);
+    day = next;
   }
   return bands;
+}
+
+/** Detail for either the header or a task underneath it. */
+export function timeAt(scale: Timescale, x: number): string {
+  const ms = msOf(scale, x);
+  const closed = nonWorkingBands(scale, x, x + 1).find(band => band.startMs <= ms && ms < band.endMs);
+  const detail = closed?.label ?? dayLabel(ms);
+  return scale.zoom === 'hour' ? detail + ' · ' + clock(ms) : detail;
+}
+
+/** Keep short tasks entirely within a closure visible. A longer bar retains
+ * a continuous outline, with a lighter strip for each closed section. */
+export function barBreaks(bands: readonly ClosedBand[], x: number, width: number) {
+  const result: { x: number; width: number }[] = [];
+  for (const band of bands) {
+    const left = Math.max(x, band.x);
+    const right = Math.min(x + width, band.x + band.width);
+    if (right > left && right - left < width - 0.01) result.push({ x: left, width: right - left });
+  }
+  return result;
 }

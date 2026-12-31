@@ -6,7 +6,7 @@ import {
   minorTicks,
   msOf,
   startOfWeek,
-  weekendBands,
+  nonWorkingBands,
   widthOf,
   xOf,
   zoomIn,
@@ -142,7 +142,7 @@ describe('ticks', () => {
   it('marks weekends so the grid can shade them', () => {
     const scale = createTimescale(at('2026-04-13'), 'day');
     const ticks = minorTicks(scale, 0, ZOOM_PX_PER_DAY.day * 6);
-    expect(ticks.filter((t) => t.weekend).map((t) => t.label)).toEqual(['18', '19']);
+    expect(ticks.filter((t) => t.closed).map((t) => t.label)).toEqual(['18', '19']);
   });
 
   it('emits weekly ticks aligned to Mondays at week zoom', () => {
@@ -175,22 +175,22 @@ describe('ticks', () => {
   });
 });
 
-describe('weekendBands', () => {
+describe('nonWorkingBands', () => {
   it('produces a band per weekend day at day zoom', () => {
     const scale = createTimescale(at('2026-04-13'), 'day');
-    const bands = weekendBands(scale, 0, ZOOM_PX_PER_DAY.day * 6);
+    const bands = nonWorkingBands(scale, 0, ZOOM_PX_PER_DAY.day * 7);
     expect(bands).toHaveLength(2);
     expect(bands[0]?.width).toBe(ZOOM_PX_PER_DAY.day);
   });
 
   it('is suppressed at coarse zooms where a day is a few pixels', () => {
     const scale = createTimescale(at('2026-04-13'), 'quarter');
-    expect(weekendBands(scale, 0, 1000)).toEqual([]);
+    expect(nonWorkingBands(scale, 0, 1000)).toEqual([]);
   });
 
   it('places a band exactly over its day', () => {
     const scale = createTimescale(at('2026-04-13'), 'day');
-    const bands = weekendBands(scale, 0, ZOOM_PX_PER_DAY.day * 6);
+    const bands = nonWorkingBands(scale, 0, ZOOM_PX_PER_DAY.day * 7);
     const saturday = at('2026-04-18');
     expect(bands[0]?.x).toBeCloseTo(xOf(scale, saturday), 6);
     expect(msOf(scale, bands[0]!.x + bands[0]!.width)).toBeCloseTo(saturday + DAY_MS, 0);

@@ -34,6 +34,8 @@ import { readPalette } from '../render/theme';
 import {
   createTimescale,
   msOf,
+  nonWorkingBands,
+  timeAt,
   xOf,
   type Timescale,
   type ZoomLevel
@@ -41,6 +43,7 @@ import {
 import { addDays, startOfDay } from '../model/dates';
 import { TaskGrid } from './grid';
 import { TimelineZoom } from './zoom';
+import { MinuteClock } from './minute-clock';
 import { DependencyInspector } from './dependencies';
 import { selectablePaths, selectionRect, tasksInBox, type Point } from './selection';
 import { Menu, Notice } from 'obsidian';
@@ -214,6 +217,7 @@ export class GanttController {
    * with nothing on it, because the only other redraw trigger was a window resize.
    */
   private resizeObserver: ResizeObserver | null = null;
+  private clock: MinuteClock;
   private detachedRetries = 0;
 
   constructor(
@@ -221,7 +225,7 @@ export class GanttController {
     private containerEl: HTMLElement
   ) {
     this.metrics = { ...DEFAULT_METRICS, rowHeight: host.settings.rowHeight };
-    this.scale = createTimescale(startOfDay(Date.now()), host.settings.zoom);
+    this.scale = createTimescale(startOfDay(Date.now()), host.settings.zoom, undefined, calendarFrom(host.settings));
     this.hiddenGroups = new Set(host.settings.hiddenGroups);
 
     // The chart gets its own absolutely-positioned wrapper rather than restyling the
@@ -272,6 +276,8 @@ export class GanttController {
     this.canvas = this.timelineEl.createEl('canvas', { cls: 'tng-canvas' });
     this.resizeObserver = new ResizeObserver(() => this.requestRender());
     this.resizeObserver.observe(this.timelineEl);
+    this.clock = new MinuteClock(this.timelineEl, () => this.zoom === 'hour', () => this.requestRender());
+    this.timelineEl.addEventListener('pointermove', this.onRulerHover);
 
     // The scroll layer sits ON TOP of the canvas and owns both scrolling and pointer
     // input, so every interaction listener belongs here — a listener on the canvas
@@ -282,9 +288,10 @@ export class GanttController {
     this.zoomControl = new TimelineZoom(this.scrollEl, () => this.scale, (zoom, width) => {
       this.clearRoutes();
       const changeProjection = (this.zoom === 'hour') !== (zoom === 'hour');
-      this.scale = createTimescale(this.scale.originMs, zoom, width);
+      this.scale = createTimescale(this.scale.originMs, zoom, width, this.scale.calendar);
       this.host.settings.zoom = zoom;
       if (changeProjection) {
+        this.clock.sync();
         for (const task of this.tasks) {
           const bar = this.bars.get(task.path);
           if (bar) this.bars.set(task.path, projectBar(task, bar, zoom === 'hour', this.host.settings.dueDateInclusive));
@@ -734,6 +741,7 @@ export class GanttController {
    * different timescales.
    */
   refresh(): void {
+    this.scale.calendar = calendarFrom(this.host.settings);
     this.metrics = { ...this.metrics, rowHeight: this.host.settings.rowHeight };
     if (this.host.settings.zoom !== this.scale.zoom) {
       this.zoomControl.select(this.host.settings.zoom, false);
@@ -1061,7 +1069,7 @@ export class GanttController {
     const origin = bounds?.startMs ?? startOfDay(Date.now());
     const oldLeft = msOf(this.scale, this.scrollEl.scrollLeft);
     this.scale = createTimescale(this.includeToday ? Math.min(origin, startOfDay(Date.now())) : origin,
-      this.scale.zoom, this.scale.pxPerDay);
+      this.scale.zoom, this.scale.pxPerDay, calendarFrom(this.host.settings));
     this.updateSpacer();
     if (this.fitted) {
       this.scrollEl.scrollLeft = Math.max(0, xOf(this.scale, oldLeft));
@@ -1360,6 +1368,11 @@ export class GanttController {
     this.requestRender();
   }
 
+  private onRulerHover = (event: PointerEvent): void => {
+    if (event.target !== this.timelineEl && event.target !== this.canvas) return;
+    this.timelineEl.title = timeAt(this.scale, this.timelineX(event.clientX));
+  };
+
   private onPointerMove = (event: PointerEvent): void => {
     if (this.pointerId !== null && event.pointerId !== this.pointerId) return;
     if (this.box) {
@@ -1417,8 +1430,9 @@ export class GanttController {
     }
     this.scrollEl.style.cursor = dot ? 'crosshair' : edges.length && !this.selecting
       ? 'pointer' : this.cursorFor(hit, event.shiftKey);
+    const time = timeAt(this.scale, this.timelineX(event.clientX));
     this.scrollEl.title = dot ? `Drag from the ${dot} to link another task`
-      : hit && !edges.length ? this.describeRow(hit.row) : '';
+      : edges.length ? '' : hit ? this.describeRow(hit.row) + '\n' + time : time;
   };
 
   private cursorFor(
@@ -1927,7 +1941,12 @@ export class GanttController {
     const ctx = prepareCanvas(this.canvas, width, height);
     if (!ctx) return;
 
+    const left = this.scrollEl.scrollLeft;
+    const closures = nonWorkingBands(this.scale, left, left + width);
+    const details = closures.filter(band => this.zoom === 'hour' || band.holiday).map(band => band.label);
+    this.scrollEl.setAttribute('aria-description', details.join('. '));
     this.routes = renderChart(ctx, {
+      closures,
       rows: this.rowsForRender(),
       edges: this.edges,
       scale: this.scale,
@@ -1986,6 +2005,8 @@ export class GanttController {
   dispose(): void {
     this.disposed = true;
     this.zoomControl.dispose();
+    this.clock.dispose();
+    this.timelineEl.removeEventListener('pointermove', this.onRulerHover);
     this.historyControls?.dispose();
     this.taskMenu?.hide();
     this.cancelGesture();

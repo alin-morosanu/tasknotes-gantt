@@ -373,7 +373,7 @@ describe('off-screen task arrows', () => {
 });
 
 describe('offscreenSide', () => {
-  const scale = { originMs: 0, pxPerDay: 10, zoom: 'day' as const };
+  const scale = { ...createTimescale(0, 'day', 10), originMs: 0 };
   const DAY = 86_400_000;
   /** A bar spanning `days` from `startDay`, in the scale above. */
   const span = (startDay: number, days: number): Bar => ({

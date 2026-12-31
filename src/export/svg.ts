@@ -4,7 +4,9 @@ import { showDailyTime, timeCell, timeHeading } from '../render/daily-time';
 import type { Row } from '../render/layout';
 import { hourRange } from '../render/bar-label';
 import { anchorsFor, barRect, routeBetweenRows, type ChartMetrics } from '../render/canvas';
-import { calendarDividers, majorTicks, minorTicks, msOf, weekendBands, xOf, MAX_TICKS, type Timescale } from '../render/timescale';
+import {
+  barBreaks, calendarDividers, majorTicks, minorTicks, msOf, nonWorkingBands, rulerLabel, xOf, MAX_TICKS, type Timescale
+} from '../render/timescale';
 import type { Palette } from '../render/theme';
 
 /**
@@ -106,11 +108,16 @@ export function exportSvg(options: SvgOptions): string {
   const shift = labelWidth - startX;
 
   parts.push(`<g transform="translate(${shift} 0)">`);
-  for (const band of weekendBands(scale, startX, endX)) {
+  const closures = nonWorkingBands(scale, startX, endX);
+  for (const band of closures) {
+    const color = band.holiday ? palette.accent : palette.text;
     parts.push(
       `<rect x="${band.x}" y="${metrics.headerHeight}" width="${band.width}" ` +
-        `height="${bodyEnd - metrics.headerHeight}" fill="${palette.nonWorking}" opacity="0.35"/>`
+        `height="${bodyEnd - metrics.headerHeight}" fill="${color}" opacity="${band.holiday ? 0.14 : 0.075}">` +
+        `<title>${escapeXml(band.label)}</title></rect>`
     );
+    if (band.holiday) parts.push(`<rect x="${band.x}" y="${metrics.headerHeight - 2}" ` +
+      `width="${band.width}" height="2" fill="${color}"/>`);
   }
   const ticks = minorTicks(scale, startX, endX).filter((tick) => tick.x < endX);
   for (const tick of ticks) {
@@ -152,10 +159,11 @@ export function exportSvg(options: SvgOptions): string {
   for (const [index, tick] of majors.entries()) {
     // The first month usually starts to the left of the exported date range.
     const x = Math.max(startX, tick.x) + 4;
-    if (x + tick.label.length * 6 > (majors[index + 1]?.x ?? endX)) continue;
+    const label = rulerLabel(tick, (majors[index + 1]?.x ?? endX) - x, text => text.length * 6);
+    if (!label) continue;
     parts.push(
       `<text x="${x}" y="12" fill="${palette.text}" font-weight="600">` +
-        `${escapeXml(tick.label)}</text>`
+        `${escapeXml(label)}</text>`
     );
   }
   const todayX = xOf(scale, todayMs);
@@ -269,6 +277,12 @@ export function exportSvg(options: SvgOptions): string {
         `stroke="${colour}" stroke-width="1" ` +
         `${inferred ? 'stroke-dasharray="3 3"' : ''}/>`
     );
+    if (scale.zoom === 'hour' && row.kind === 'task') {
+      for (const gap of barBreaks(closures, rect.x, rect.width)) {
+        parts.push(`<rect x="${gap.x + shift}" y="${barY + 2}" width="${gap.width}" ` +
+          `height="${metrics.barHeight - 4}" fill="${palette.background}" opacity="0.45"/>`);
+      }
+    }
     if (critical.has(row.id)) {
       parts.push(
         `<rect x="${barX - 1}" y="${barY - 1}" width="${barW + 2}" height="${metrics.barHeight + 2}" ` +

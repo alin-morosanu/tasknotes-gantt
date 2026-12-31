@@ -15,8 +15,6 @@ export interface Palette {
   border: string;
   borderHover: string;
   accent: string;
-  /** Shading for weekends and other non-working time. */
-  nonWorking: string;
   /** The "today" marker. */
   today: string;
   gridLine: string;
@@ -36,7 +34,6 @@ const FALLBACK: Palette = {
   border: '#dddddd',
   borderHover: '#bbbbbb',
   accent: '#5b6ee1',
-  nonWorking: 'rgba(0, 0, 0, 0.04)',
   today: '#e5534b',
   gridLine: 'rgba(0, 0, 0, 0.06)',
   gridLineStrong: 'rgba(0, 0, 0, 0.14)',
@@ -70,7 +67,6 @@ export function readPalette(el: HTMLElement): Palette {
     border: readVar(styles, '--background-modifier-border', FALLBACK.border),
     borderHover: readVar(styles, '--background-modifier-border-hover', FALLBACK.borderHover),
     accent: readVar(styles, '--interactive-accent', FALLBACK.accent),
-    nonWorking: readVar(styles, '--background-modifier-hover', FALLBACK.nonWorking),
     today: readVar(styles, '--text-error', FALLBACK.today),
     gridLine: readVar(styles, '--background-modifier-border', FALLBACK.gridLine),
     gridLineStrong: readVar(styles, '--background-modifier-border-hover', FALLBACK.gridLineStrong),
