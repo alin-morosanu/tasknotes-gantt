@@ -15,7 +15,7 @@ import {
   workMinutesBetween,
   type WorkingCalendar
 } from '../src/model/calendar';
-import { parseTaskDate } from '../src/model/dates';
+import { parseTaskDate, startOfNextDay } from '../src/model/dates';
 import { parseHolidays, parseWorkingHours, validateWeek } from '../src/model/calendar-input';
 
 const cal = DEFAULT_CALENDAR;
@@ -59,13 +59,18 @@ describe('split shifts and named holidays', () => {
     }
   });
 
-  it.each(['2027-03-28', '2027-10-31'])('preserves local boundaries and elapsed work on %s', (date) => {
+  it.each([
+    '2027-03-28', '2027-10-31', '2027-09-05', '2027-03-14', '2027-04-30'
+  ])('preserves local boundaries and elapsed work on %s', (date) => {
     const allWeek = { ...workshop, workdays: Array<boolean>(7).fill(true) };
     const start = at(date);
     expect(startOfWorkday(allWeek, start)).toBe(at(date + 'T08:00'));
     expect(endOfWorkday(allWeek, start)).toBe(at(date + 'T18:00'));
     const full = { ...allWeek, intervals: parseWorkingHours(['00:00-24:00']) };
     const end = endOfWorkday(full, start);
+    const d = new Date(start);
+    expect(end).toBe(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime());
+    expect(startOfNextDay(start)).toBe(end);
     const elapsed = (end - start) / 60_000;
     expect(workMinutesBetween(full, start, end)).toBe(elapsed);
     expect(subWorkMinutes(full, end, elapsed)).toBe(start);

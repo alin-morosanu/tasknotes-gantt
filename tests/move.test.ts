@@ -4,7 +4,7 @@ import { computeBars, barDurationDays } from '../src/model/geometry';
 import { planMove, type MoveContext } from '../src/model/move';
 import { dragSteps, editStep, type MinuteStep } from '../src/model/minute-move';
 import { buildAdjacency } from '../src/model/graph';
-import { formatEditTime, parseTaskDate } from '../src/model/dates';
+import { formatEditTime, formatTaskDate, MINUTE_MS, parseTaskDate } from '../src/model/dates';
 import type { DragMode } from '../src/model/reschedule';
 import type { Edge, GanttTask } from '../src/types';
 
@@ -12,6 +12,21 @@ const thu = '2026-12-31', holiday = '2027-01-01', sat = '2027-01-02', mon = '202
 const a = work('A', thu, thu);
 const b = work('B', sat, sat);
 const c = work('C', mon, mon);
+
+// Find the first copy of a repeated local minute. London repeats 01:00,
+// Berlin repeats 02:00 and Lord Howe repeats just half an hour.
+function repeatedMinute(): number | undefined {
+  for (const day of ['2027-10-31', '2027-11-07', '2027-04-04']) {
+    const start = at(day);
+    const offset = new Date(start).getTimezoneOffset();
+    for (let ms = start; ms < start + 6 * 60 * MINUTE_MS; ms += MINUTE_MS) {
+      const change = new Date(ms).getTimezoneOffset() - offset;
+      if (change > 0) return ms - change * MINUTE_MS;
+    }
+  }
+  return undefined;
+}
+const repeated = repeatedMinute();
 
 function context(tasks: GanttTask[], edges: Edge[] = [], over: Partial<MoveContext> = {}): MoveContext {
   const bars = computeBars(tasks, { ...geometry, ...over });
@@ -121,8 +136,9 @@ describe('hourly edits', () => {
     const moved = hourly([explicit], 1).changes[0]!;
     expect(moved.patch.scheduled).toBe('2027-10-31T01:10:20.123+01:00');
     expect(moved.inverse.scheduled).toBe(start);
-    if (new Date(at('2027-10-31')).getTimezoneOffset() !== new Date(at('2027-11-01')).getTimezoneOffset()) {
-      const result = hourly([timed, work('B', '2027-10-31T00:55', null)], 1);
+    if (repeated !== undefined) {
+      const before = formatTaskDate(repeated - 5 * MINUTE_MS, false);
+      const result = hourly([timed, work('B', before, null)], 1);
       expect(result.changes).toEqual([]);
       expect(result.problem).toContain('occurs twice');
     }
@@ -181,8 +197,8 @@ describe('a shared preview and write plan', () => {
     const value = '2027-10-31T01:10:15.222+01:00';
     const original = parseTaskDate(value)!;
     expect(formatEditTime(original.ms, original)).toBe(value);
-    if (new Date(at('2027-10-31')).getTimezoneOffset() !== new Date(at('2027-11-01')).getTimezoneOffset()) {
-      expect(() => formatEditTime(at('2027-10-31T01:15'))).toThrow('occurs twice');
+    if (repeated !== undefined) {
+      expect(() => formatEditTime(repeated + 15 * MINUTE_MS)).toThrow('occurs twice');
     }
   });
 });

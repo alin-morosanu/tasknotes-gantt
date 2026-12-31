@@ -82,43 +82,44 @@ describe('zoom stepping', () => {
 });
 
 describe('hourly ruler', () => {
-  it.each([['2027-04-04', '2027-04-05'], ['2027-10-03', '2027-10-04']])(
-    'aligns ticks after a half-hour clock change on %s', (date, tomorrow) => {
-      const scale = createTimescale(at(date), 'hour');
-      const expected = [];
-      for (let t = at(date); t < at(tomorrow); t += 60_000) {
-        if (!new Date(t).getMinutes()) expected.push(t);
-      }
-      const ticks = minorTicks(scale, 0, xOf(scale, at(tomorrow)) - 1);
-      expect(ticks.map(t => t.ms)).toEqual(expected);
-      for (const tick of ticks) {
-        const hour = new Date(tick.ms).getHours();
-        const copies = expected.filter(t => new Date(t).getHours() === hour);
-        const suffix = copies.length === 1 ? '' : tick.ms === copies[0] ? 'a' : 'b';
-        expect(tick.label).toBe(String(hour).padStart(2, '0') + ':00' + suffix);
-        expect(minorTicks(scale, tick.x + 1, tick.x + 12)[0]?.ms).toBe(tick.ms);
-      }
+  it.each([
+    ['2027-03-28', '2027-03-29'], ['2027-10-31', '2027-11-01'],
+    ['2027-04-04', '2027-04-05'], ['2027-10-03', '2027-10-04'],
+    ['2027-03-14', '2027-03-15'], ['2027-11-07', '2027-11-08'],
+    ['2027-09-05', '2027-09-06']
+  ])('marks the actual local hours of %s, including clock changes', (date, tomorrow) => {
+    const scale = createTimescale(at(date), 'hour');
+    const width = xOf(scale, at(tomorrow));
+    expect(width).toBeCloseTo((at(tomorrow) - at(date)) / 3_600_000 * 48);
+    // Enumerate real minutes independently of the ruler. Different zones skip
+    // or repeat different hours and some shift by just 30 minutes.
+    const expected = [];
+    for (let t = at(date); t < at(tomorrow); t += 60_000) {
+      if (!new Date(t).getMinutes()) expected.push(t);
     }
-  );
+    const ticks = minorTicks(scale, 0, width - 1);
+    expect(ticks.map(t => t.ms)).toEqual(expected);
+    expect(ticks[0]!.midnight).toBe(true);
+    expect(new Set(ticks.map(t => t.label)).size).toBe(ticks.length);
+    for (const tick of ticks) {
+      const hour = new Date(tick.ms).getHours();
+      const copies = expected.filter(t => new Date(t).getHours() === hour);
+      const suffix = copies.length === 1 ? '' : tick.ms === copies[0] ? 'a' : 'b';
+      expect(tick.label).toBe(String(hour).padStart(2, '0') + ':00' + suffix);
+      expect(msOf(scale, tick.x)).toBeCloseTo(tick.ms, 0);
+      expect(minorTicks(scale, tick.x + 1, tick.x + 30)[0]?.ms).toBe(tick.ms);
+    }
+  });
 
-  it.each([['2027-03-28', '2027-03-29'], ['2027-10-31', '2027-11-01']])(
-    'spans the actual hours of %s and identifies a repeated hour', (start, finish) => {
-      const scale = createTimescale(at(start), 'hour');
-      const width = xOf(scale, at(finish));
-      const hours = (at(finish) - at(start)) / 3_600_000;
-      expect(width).toBeCloseTo(hours * 48);
-      const ticks = minorTicks(scale, 0, width - 1);
-      expect(ticks).toHaveLength(hours);
-      expect(ticks[0]!.midnight).toBe(true);
-      expect(new Set(ticks.map(t => t.label)).size).toBe(ticks.length);
-      const ones = ticks.filter(t => t.label.startsWith('01:00'));
-      expect(ones.map(t => t.label)).toEqual(hours === 25 ? ['01:00a', '01:00b'] : hours === 23 ? [] : ['01:00']);
-      for (const tick of ticks) {
-        expect(msOf(scale, tick.x)).toBeCloseTo(tick.ms, 0);
-        expect(minorTicks(scale, tick.x + 1, tick.x + 30)[0]?.ms).toBe(tick.ms);
-      }
-    }
-  );
+  it('keeps local date boundaries after a skipped midnight', () => {
+    const start = at('2027-09-05'), next = at('2027-09-06');
+    const hour = createTimescale(start, 'hour');
+    const day = createTimescale(start, 'day');
+    expect(majorTicks(hour, 0, xOf(hour, next) + 1).map(t => t.ms)).toEqual([start, next]);
+    expect(minorTicks(day, 0, xOf(day, next) + 1).map(t => t.ms)).toEqual([start, next]);
+    expect(startOfWeek(start)).toBe(at('2027-08-30'));
+    expect(nonWorkingBands(day, 0, xOf(day, next))[0]?.endMs).toBe(next);
+  });
 
   it('pins the date through midnight and thins labels during a pinch', () => {
     const scale = createTimescale(at('2026-12-31'), 'hour', 240);

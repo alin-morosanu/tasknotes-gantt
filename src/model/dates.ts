@@ -104,9 +104,8 @@ export function startOfDay(ms: number): number {
 /** Local midnight at the start of the following day. */
 export function startOfNextDay(ms: number): number {
   const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + 1);
-  return d.getTime();
+  // Resolve tomorrow's midnight in one step. Today may have started at 01:00.
+  return d.setHours(24, 0, 0, 0);
 }
 
 /** Add whole calendar days, DST-safe (unlike adding `n * DAY_MS`). */

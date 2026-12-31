@@ -8,8 +8,10 @@ import { planSelection } from '../src/model/reschedule';
 import { makeTask } from './fixtures/build';
 
 const scale = createTimescale(0, 'day', 10);
-const bar = { path: 'a', startMs: DAY_MS, endMs: 4 * DAY_MS,
-  displayStartMs: DAY_MS, displayEndMs: 4 * DAY_MS, kind: 'planned' as const };
+const startMs = scale.originMs + DAY_MS;
+const endMs = scale.originMs + 4 * DAY_MS;
+const bar = { path: 'a', startMs, endMs,
+  displayStartMs: startMs, displayEndMs: endMs, kind: 'planned' as const };
 const row: Row = { id: 'a', kind: 'task', bar, label: 'A', depth: 1 };
 const rows: Row[] = [
   { ...row, kind: 'group', id: 'group:test' },

@@ -1,6 +1,6 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
 import { resourceValuesOf } from './resource';
-import { addDays, startOfDay } from './dates';
+import { startOfDay, startOfNextDay } from './dates';
 import {
   normalizeCalendar,
   workMinutesOnDay,
@@ -113,7 +113,7 @@ export function spanByDay(
     guard += 1;
     const minutes = workMinutesOnDay(cal, cursor, bar.startMs, bar.endMs);
     if (minutes > 0) result.set(cursor, minutes);
-    cursor = addDays(cursor, 1);
+    cursor = startOfNextDay(cursor);
   }
 
   return result;
@@ -337,7 +337,7 @@ export function planLevelling(
       let cursor = day.dayMs;
       let pushDays = 0;
       while (pushDays < options.maxPushDays) {
-        cursor = addDays(cursor, 1);
+        cursor = startOfNextDay(cursor);
         pushDays += 1;
         const next = lane.days.get(cursor);
         if (!next || next.over <= 0.5) break;

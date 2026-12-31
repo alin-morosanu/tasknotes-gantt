@@ -121,7 +121,7 @@ export function startOfWeek(ms: number): number {
   const d = new Date(startOfDay(ms));
   // getDay() is 0 for Sunday, so Sunday belongs to the week that began 6 days earlier.
   const offset = (d.getDay() + 6) % 7;
-  return addDays(d.getTime(), -offset);
+  return startOfDay(addDays(d.getTime(), -offset));
 }
 
 function startOfMonth(ms: number): number {
@@ -218,12 +218,12 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
       break;
     case 'day':
       cursor = startOfDay(fromMs);
-      step = (ms) => addDays(ms, 1);
+      step = startOfNextDay;
       label = (d) => String(d.getDate());
       break;
     case 'week':
       cursor = startOfWeek(fromMs);
-      step = (ms) => addDays(ms, 7);
+      step = (ms) => startOfDay(addDays(ms, 7));
       label = (d) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
       break;
     case 'month':

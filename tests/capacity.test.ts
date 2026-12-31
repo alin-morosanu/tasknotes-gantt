@@ -75,6 +75,17 @@ describe('resourceValues', () => {
 });
 
 describe('spanByDay', () => {
+  it('keys every day by its own local start after a skipped midnight', () => {
+    const calendar = { ...cal, workdays: Array<boolean>(7).fill(true), intervals: [{ start: 0, end: 1440 }] };
+    // In Santiago, 5 September starts at 01:00 but the 6th starts at 00:00.
+    const task = dated('Night shift', '2027-09-05', '2027-09-06');
+    const bar = computeBar(task, { ...geometry, calendar });
+    const first = at('2027-09-05'), next = at('2027-09-06'), end = at('2027-09-07');
+    expect([...spanByDay(bar, calendar)]).toEqual([
+      [first, (next - first) / 60_000], [next, (end - next) / 60_000]
+    ]);
+  });
+
   it('splits a multi-day bar into its working days', () => {
     const bar = computeBar(dated('A', '2026-04-13', '2026-04-15'), geometry);
     const days = spanByDay(bar, cal);
