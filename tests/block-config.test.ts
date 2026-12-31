@@ -80,6 +80,7 @@ describe('parseBlockConfig: display options', () => {
   it('reads zoom, grouping and sorting', () => {
     const config = parse('zoom: month\ngroupBy: none\nsort: due');
     expect(config.settings.zoom).toBe('month');
+    expect(parse('zoom: hour').settings.zoom).toBe('hour');
     expect(config.settings.groupBy).toBe('none');
     expect(config.settings.sortKey).toBe('due');
   });
@@ -87,7 +88,7 @@ describe('parseBlockConfig: display options', () => {
   it('names the valid values when one is wrong', () => {
     // An error that lists the alternatives is fixable without opening the docs.
     const config = parse('zoom: fortnight');
-    expect(config.errors[0]).toContain('day, week, month, quarter');
+    expect(config.errors[0]).toContain('hour, day, week, month, quarter');
     expect(config.settings.zoom).toBeUndefined();
   });
 

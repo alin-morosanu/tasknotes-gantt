@@ -1,4 +1,4 @@
-import { DAY_MS, addDays, startOfDay } from '../model/dates';
+import { DAY_MS, HOUR_MS, MINUTE_MS, addDays, startOfDay, startOfNextDay } from '../model/dates';
 
 /**
  * Horizontal mapping between time and pixels, plus the ruler ticks that label it.
@@ -7,12 +7,13 @@ import { DAY_MS, addDays, startOfDay } from '../model/dates';
  * pixel range and gets back exactly those, so nothing off-screen is ever built.
  */
 
-export type ZoomLevel = 'day' | 'week' | 'month' | 'quarter';
+export type ZoomLevel = 'hour' | 'day' | 'week' | 'month' | 'quarter';
 
-export const ZOOM_LEVELS: readonly ZoomLevel[] = ['day', 'week', 'month', 'quarter'];
+export const ZOOM_LEVELS: readonly ZoomLevel[] = ['hour', 'day', 'week', 'month', 'quarter'];
 
 /** Default pixels per day at each zoom. Chosen so a bar stays legible at every level. */
 export const ZOOM_PX_PER_DAY: Record<ZoomLevel, number> = {
+  hour: 48 * 24,
   day: 48,
   week: 14,
   month: 4.5,
@@ -55,6 +56,7 @@ export interface Tick {
   day?: { weekday: string; width: number };
   /** Major ticks get a heavier rule and a bolder label. */
   major: boolean;
+  midnight?: boolean;
   /** True for Saturdays and Sundays, so the grid can shade them. */
   weekend: boolean;
 }
@@ -120,6 +122,27 @@ export function calendarDividers(scale: Timescale, fromX: number, toX: number) {
   return result;
 }
 
+/** Subtract minutes instead of resetting them on a Date. Resetting would always
+ * choose the first occurrence of a repeated hour in autumn. */
+function startOfHour(ms: number): number {
+  const d = new Date(ms);
+  return ms - d.getMinutes() * MINUTE_MS - d.getSeconds() * 1000 - d.getMilliseconds();
+}
+
+function hourLabel(d: Date, pxPerHour: number): string {
+  const hour = d.getHours();
+  const label = String(hour).padStart(2, '0') + ':00';
+  const repeated = (delta: number) => new Date(d.getTime() + delta).getHours() === hour;
+  const suffix = repeated(-HOUR_MS) ? 'b' : repeated(HOUR_MS) ? 'a' : '';
+  const stride = [1, 2, 3, 4, 6, 12, 24].find(n => n * pxPerHour >= 40) ?? 24;
+  return hour % stride === 0 && (!suffix || stride === 1) ? label + suffix : '';
+}
+
+export function dayLabel(ms: number): string {
+  const d = new Date(ms);
+  return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
 /**
  * Ticks for the lower ruler row: the unit the user actually reads at this zoom.
  * Only ticks intersecting [fromX, toX] are produced.
@@ -134,6 +157,11 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
   let label: (d: Date) => string;
 
   switch (scale.zoom) {
+    case 'hour':
+      cursor = startOfHour(fromMs);
+      step = ms => ms + HOUR_MS;
+      label = d => hourLabel(d, scale.pxPerDay / 24);
+      break;
     case 'day':
       cursor = startOfDay(fromMs);
       step = (ms) => addDays(ms, 1);
@@ -172,6 +200,7 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
       major: false,
       weekend: isWeekend(d)
     };
+    if (scale.zoom === 'hour') tick.midnight = cursor === startOfDay(cursor);
     if (scale.zoom === 'day') {
       tick.day = { weekday: WEEKDAYS[d.getDay()] ?? '', width: xOf(scale, next) - tick.x };
     }
@@ -189,6 +218,15 @@ export function majorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
   const fromMs = msOf(scale, fromX);
   const toMs = msOf(scale, toX);
   const ticks: Tick[] = [];
+
+  if (scale.zoom === 'hour') {
+    let day = startOfDay(fromMs);
+    while (day <= toMs && ticks.length < MAX_TICKS) {
+      ticks.push({ ms: day, x: xOf(scale, day), label: dayLabel(day), major: true, weekend: false });
+      day = startOfNextDay(day);
+    }
+    return ticks;
+  }
 
   const monthly = scale.zoom === 'day' || scale.zoom === 'week';
   let cursor = monthly ? startOfMonth(fromMs) : new Date(new Date(fromMs).getFullYear(), 0, 1).getTime();

@@ -33,6 +33,7 @@ const SORT_LABELS: Record<SortKey, string> = {
 };
 
 const ZOOM_LABELS: Record<ZoomLevel, string> = {
+  hour: 'Hour',
   day: 'Day',
   week: 'Week',
   month: 'Month',

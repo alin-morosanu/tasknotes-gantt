@@ -11,14 +11,14 @@ import {
   xOf,
   zoomIn,
   zoomOut,
-  ZOOM_PX_PER_DAY
+  ZOOM_LEVELS, ZOOM_PX_PER_DAY
 } from '../src/render/timescale';
 import { DAY_MS, parseTaskDate } from '../src/model/dates';
 
 const at = (s: string) => parseTaskDate(s)!.ms;
 
 describe('calendar boundaries', () => {
-  it.each(['day', 'week', 'month', 'quarter'] as const)('marks exact month and year starts at %s zoom', (zoom) => {
+  it.each(ZOOM_LEVELS)('marks exact month and year starts at %s zoom', (zoom) => {
     const scale = createTimescale(at('2026-11-27'), zoom);
     const lines = calendarDividers(scale, 0, xOf(scale, at('2027-01-31')));
     expect(lines.map(line => line.x)).toEqual([xOf(scale, at('2026-12-01')), xOf(scale, at('2027-01-01'))]);
@@ -69,14 +69,43 @@ describe('coordinate mapping', () => {
 
 describe('zoom stepping', () => {
   it('clamps at both ends instead of wrapping', () => {
-    expect(zoomIn('day')).toBe('day');
+    expect(zoomIn('hour')).toBe('hour');
     expect(zoomOut('quarter')).toBe('quarter');
   });
 
   it('steps one level at a time', () => {
-    expect(zoomOut('day')).toBe('week');
-    expect(zoomOut('week')).toBe('month');
-    expect(zoomIn('month')).toBe('week');
+    for (const [i, level] of ZOOM_LEVELS.entries()) {
+      expect(zoomIn(level)).toBe(ZOOM_LEVELS[i - 1] ?? level);
+      expect(zoomOut(level)).toBe(ZOOM_LEVELS[i + 1] ?? level);
+    }
+  });
+});
+
+describe('hourly ruler', () => {
+  it.each([['2027-03-28', '2027-03-29'], ['2027-10-31', '2027-11-01']])(
+    'spans the actual hours of %s and identifies a repeated hour', (start, finish) => {
+      const scale = createTimescale(at(start), 'hour');
+      const width = xOf(scale, at(finish));
+      const hours = (at(finish) - at(start)) / 3_600_000;
+      expect(width).toBeCloseTo(hours * 48);
+      const ticks = minorTicks(scale, 0, width - 1);
+      expect(ticks).toHaveLength(hours);
+      expect(ticks[0]!.midnight).toBe(true);
+      expect(new Set(ticks.map(t => t.label)).size).toBe(ticks.length);
+      const ones = ticks.filter(t => t.label.startsWith('01:00'));
+      expect(ones.map(t => t.label)).toEqual(hours === 25 ? ['01:00a', '01:00b'] : hours === 23 ? [] : ['01:00']);
+      for (const tick of ticks) {
+        expect(msOf(scale, tick.x)).toBeCloseTo(tick.ms, 0);
+        expect(minorTicks(scale, tick.x + 1, tick.x + 30)[0]?.ms).toBe(tick.ms);
+      }
+    }
+  );
+
+  it('pins the date through midnight and thins labels during a pinch', () => {
+    const scale = createTimescale(at('2026-12-31'), 'hour', 240);
+    expect(majorTicks(scale, 210, 260).map(t => t.label)).toEqual(['Thu 31 Dec 2026', 'Fri 1 Jan 2027']);
+    expect(minorTicks(scale, 0, 239).filter(t => t.label)).toHaveLength(6);
+    expect(minorTicks(scale, 0, Number.MAX_SAFE_INTEGER).length).toBeLessThanOrEqual(2000);
   });
 });
 

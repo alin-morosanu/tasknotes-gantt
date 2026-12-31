@@ -24,7 +24,7 @@ describe('Timeline zoom', () => {
     vi.useFakeTimers();
     const { zoom, save, show, at } = chart();
     const anchor = at(120);
-    for (const [delta, level] of [[-1, 'day'], [1, 'week'], [1, 'month'], [1, 'quarter'], [-1, 'month']] as const) {
+    for (const [delta, level] of [[-1, 'day'], [-1, 'hour'], [-1, 'hour'], [1, 'day'], [1, 'week'], [1, 'month'], [1, 'quarter'], [-1, 'month']] as const) {
       zoom.wheel(delta, 320);
       expect(show).toHaveBeenLastCalledWith(level);
       expect(at(120)).toBeCloseTo(anchor, 2);
@@ -62,6 +62,17 @@ describe('Timeline zoom', () => {
     expect(show).toHaveBeenCalledTimes(3);
     zoom.finish();
     expect(save).toHaveBeenCalledExactlyOnceWith('day');
+  });
+
+  it('keeps the same instant under a pinch through Day and Hour', () => {
+    const { zoom, show, save, at } = chart('day');
+    const anchor = at(240);
+    zoom.beginPinch(30, 440);
+    zoom.movePinch(900, 470);
+    expect(show).toHaveBeenLastCalledWith('hour');
+    expect(at(270)).toBeCloseTo(anchor, 2);
+    zoom.finish();
+    expect(save).toHaveBeenCalledExactlyOnceWith('hour');
   });
 
   it('centres buttons and grid gestures, clamps and ignores horizontal events', () => {

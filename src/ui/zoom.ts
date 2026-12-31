@@ -84,7 +84,8 @@ export class TimelineZoom {
 
   movePinch(distance: number, midpoint: number): void {
     if (!this.pinch || distance <= 0) return;
-    const width = Math.min(120, Math.max(0.5, this.pinch.width * distance / this.pinch.distance));
+    const width = Math.min(ZOOM_PX_PER_DAY.hour,
+      Math.max(ZOOM_PX_PER_DAY.quarter, this.pinch.width * distance / this.pinch.distance));
     this.change(levelAt(width, this.scale().zoom), width,
       midpoint - this.scroll.getBoundingClientRect().left, this.pinch.instant);
   }

@@ -5,6 +5,7 @@ import { tasksFromEntries } from '../data/adapter-bases';
 import { buildBanner } from './toolbar';
 import { TFile } from 'obsidian';
 import type { GanttSettings } from '../settings/defaults';
+import { ZOOM_LEVELS, type ZoomLevel } from '../render/timescale';
 import { resourceGroupLabel } from '../model/filter';
 
 export const GANTT_BASES_VIEW_TYPE = 'tasknotesGanttChart';
@@ -46,7 +47,22 @@ export class GanttBasesView extends BasesView {
     this.chartEl = this.containerEl.createDiv({ cls: 'tng-chart-host' });
   }
 
+  private configuredZoom(): ZoomLevel {
+    const zoom = this.option<ZoomLevel>('zoom', this.plugin.settings.zoom);
+    return ZOOM_LEVELS.includes(zoom) ? zoom : this.plugin.settings.zoom;
+  }
+
+  private active = false;
+
   onload(): void {
+    this.active = true;
+    if (this.config && this.data) this.onDataUpdated();
+  }
+
+  // Bases supplies the view's options with the first query result. Mounting the
+  // wheel listener earlier can apply the vault default to the user's first zoom.
+  private mount(): void {
+    this.viewSettings.zoom = this.configuredZoom();
     this.controller = new GanttController(
       {
         app: this.app,
@@ -64,6 +80,7 @@ export class GanttBasesView extends BasesView {
   }
 
   onunload(): void {
+    this.active = false;
     this.controller?.dispose();
     this.controller = null;
   }
@@ -86,6 +103,8 @@ export class GanttBasesView extends BasesView {
   }
 
   onDataUpdated(): void {
+    if (!this.active) return;
+    if (!this.controller) this.mount();
     const controller = this.controller;
     if (!controller) return;
 
@@ -99,7 +118,7 @@ export class GanttBasesView extends BasesView {
     this.viewSettings.groupBy = this.option('ganttGroupBy',
       typeof legacyGroup === 'string' ? legacyGroup as GanttSettings['groupBy'] : defaults.groupBy);
     this.viewSettings.sortKey = this.option('sortKey', defaults.sortKey);
-    this.viewSettings.zoom = controller.zoomControl.pending ? zoom : this.option('zoom', defaults.zoom);
+    this.viewSettings.zoom = controller.zoomControl.pending ? zoom : this.configuredZoom();
     this.viewSettings.showDependencies = this.option('showDependencies', defaults.showDependencies);
     this.viewSettings.showArrowheads = this.option('showArrowheads', defaults.showArrowheads);
     this.viewSettings.rowHeight = defaults.rowHeight;
@@ -223,7 +242,7 @@ export function ganttViewOptions(resourceField: () => string) {
           displayName: 'Timescale',
           type: 'dropdown',
           default: 'week',
-          options: { day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter' }
+          options: { hour: 'Hour', day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter' }
         },
         {
           key: 'showDependencies',

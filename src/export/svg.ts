@@ -101,8 +101,8 @@ export function exportSvg(options: SvgOptions): string {
   const ticks = minorTicks(scale, startX, endX).filter((tick) => tick.x < endX);
   for (const tick of ticks) {
     parts.push(
-      `<line x1="${tick.x}" y1="${tick.day ? 16 : 0}" x2="${tick.x}" y2="${bodyEnd}" ` +
-        `stroke="${palette.gridLine}" stroke-width="1"/>`
+      `<line x1="${tick.x}" y1="${tick.day ? 16 : scale.zoom === 'hour' && !tick.midnight ? metrics.headerHeight / 2 : 0}" x2="${tick.x}" y2="${bodyEnd}" ` +
+        `stroke="${tick.midnight ? palette.textMuted : palette.gridLine}" stroke-width="${tick.midnight ? 1.5 : 1}"/>`
     );
     if (tick.day) {
       const centre = tick.x + tick.day.width / 2;

@@ -256,9 +256,10 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
 
   ctx.font = '11px sans-serif';
   for (const tick of minorTicks(scale, fromX, toX)) {
-    ctx.strokeStyle = palette.gridLine;
+    ctx.strokeStyle = tick.midnight ? palette.textMuted : palette.gridLine;
+    ctx.lineWidth = tick.midnight ? 1.5 : 1;
     ctx.beginPath();
-    ctx.moveTo(Math.round(tick.x) + 0.5, topHeight);
+    ctx.moveTo(Math.round(tick.x) + 0.5, tick.midnight ? 0 : topHeight);
     ctx.lineTo(Math.round(tick.x) + 0.5, metrics.headerHeight);
     ctx.stroke();
     ctx.fillStyle = tick.weekend ? palette.textFaint : palette.textMuted;
@@ -322,8 +323,9 @@ function drawGrid(ctx: CanvasRenderingContext2D, input: RenderInput, contentHeig
     ctx.fillRect(band.x, 0, band.width, contentHeight);
   }
 
-  ctx.strokeStyle = palette.gridLine;
   for (const tick of minorTicks(scale, fromX, toX)) {
+    ctx.strokeStyle = tick.midnight ? palette.textMuted : palette.gridLine;
+    ctx.lineWidth = tick.midnight ? 1.5 : 1;
     ctx.beginPath();
     ctx.moveTo(Math.round(tick.x) + 0.5, 0);
     ctx.lineTo(Math.round(tick.x) + 0.5, contentHeight);

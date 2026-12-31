@@ -32,11 +32,12 @@ import {
 import { readPalette } from '../render/theme';
 import {
   createTimescale,
+  msOf,
   xOf,
   type Timescale,
   type ZoomLevel
 } from '../render/timescale';
-import { startOfDay } from '../model/dates';
+import { addDays, startOfDay } from '../model/dates';
 import { TaskGrid } from './grid';
 import { TimelineZoom } from './zoom';
 import { DependencyInspector } from './dependencies';
@@ -181,6 +182,8 @@ export class GanttController {
   private variances: Map<TaskPath, Variance> = new Map();
 
   private scale: Timescale;
+  private fitted = false;
+  private includeToday = false;
   readonly zoomControl: TimelineZoom;
   private metrics: ChartMetrics;
   private hoveredId: string | null = null;
@@ -485,7 +488,7 @@ export class GanttController {
         // Plain arrows pan; with a modifier they move the focused task by a day.
         if (!event.shiftKey && !event.altKey) {
           event.preventDefault();
-          this.scrollEl.scrollLeft += direction * this.scale.pxPerDay * 7;
+          this.scrollEl.scrollLeft += direction * this.scale.pxPerDay * (this.zoom === 'hour' ? 1 / 24 : 7);
           this.requestRender();
           return;
         }
@@ -1041,20 +1044,33 @@ export class GanttController {
   /** Choose an origin and width that put the whole plan on screen. */
   private fitScaleToData(): void {
     const bounds = boundsOf(this.bars.values(), 3);
-    if (!bounds) return;
-    this.scale = createTimescale(bounds.startMs, this.scale.zoom, this.scale.pxPerDay);
+    const origin = bounds?.startMs ?? startOfDay(Date.now());
+    const oldLeft = msOf(this.scale, this.scrollEl.scrollLeft);
+    this.scale = createTimescale(this.includeToday ? Math.min(origin, startOfDay(Date.now())) : origin,
+      this.scale.zoom, this.scale.pxPerDay);
     this.updateSpacer();
+    if (this.fitted) {
+      this.scrollEl.scrollLeft = Math.max(0, xOf(this.scale, oldLeft));
+    } else if (this.scale.zoom === 'hour' && bounds) {
+      let first = Infinity;
+      for (const bar of this.bars.values()) first = Math.min(first, bar.displayStartMs);
+      this.scrollEl.scrollLeft = Math.max(0, xOf(this.scale, first) - 96);
+    }
+    this.fitted = Boolean(bounds);
   }
 
   private updateSpacer(): void {
     const bounds = boundsOf(this.bars.values(), 3);
-    const width = bounds ? xOf(this.scale, bounds.endMs) : this.containerEl.clientWidth;
+    const end = bounds?.endMs ?? addDays(Date.now(), 1);
+    const width = xOf(this.scale, this.includeToday ? Math.max(end, addDays(Date.now(), 1)) : end);
     this.spacerEl.style.width = `${Math.max(width, this.timelineEl.clientWidth)}px`;
     this.spacerEl.style.height = `${this.rows.length * this.metrics.rowHeight}px`;
   }
 
   /** Scroll so that today is visible. */
   scrollToToday(): void {
+    this.includeToday = true;
+    this.fitScaleToData();
     const x = xOf(this.scale, Date.now());
     this.scrollEl.scrollLeft = Math.max(0, x - this.scrollEl.clientWidth / 3);
     this.requestRender();
