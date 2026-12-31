@@ -1,5 +1,6 @@
 import { MarkdownRenderChild, TFile } from 'obsidian';
 import type TaskNotesGanttPlugin from '../main';
+import { buildBanner } from './toolbar';
 import { GanttController } from './controller';
 import { buildFacets } from '../model/filter';
 import { parseBlockConfig, resolveSelectors } from '../settings/block-config';
@@ -103,6 +104,7 @@ export class GanttEmbed extends MarkdownRenderChild {
     this.controller = null;
     this.containerEl.empty();
 
+    if (this.plugin.calendarProblem) buildBanner(this.containerEl, this.plugin.calendarProblem, 'warn');
     const editable = config.editable && this.plugin.writer.blockedReason() === null;
     const controls = editable ? this.containerEl.createDiv({ cls: 'tng-toolbar' }) : null;
     const chartEl = this.containerEl.createDiv({ cls: 'tng-embed-chart' });

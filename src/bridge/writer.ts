@@ -21,6 +21,7 @@ export interface WriteOptions {
 export interface WriterHost {
   bridge: TaskNotesBridge;
   isSafeMode: () => boolean;
+  calendarProblem?: () => string | null;
   confirmThreshold: () => number;
   confirm: (label: string, descriptions: string[]) => Promise<boolean>;
 }
@@ -58,6 +59,8 @@ export class GanttWriter {
   }
 
   blockedReason(): string | null {
+    const calendarProblem = this.host.calendarProblem?.();
+    if (calendarProblem) return calendarProblem;
     if (this.host.isSafeMode()) return 'Safe mode is on — the Gantt is read-only.';
     if (!this.host.bridge.isWritable || !this.host.bridge.api) return this.host.bridge.status.reason;
     return null;

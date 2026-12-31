@@ -109,6 +109,7 @@ export class GanttBasesView extends BasesView {
     controller.refresh();
 
     const tasks = tasksFromEntries(this.data?.data ?? [], {
+      calendarPath: defaults.calendarSource === 'note' ? defaults.calendarNote : undefined,
       catalog: this.plugin.bridge.catalog,
       resolveLink: this.plugin.bridge.resolveLink,
       getFrontmatter: (path) => {
@@ -134,7 +135,7 @@ export class GanttBasesView extends BasesView {
     if (status.mode !== 'api') buildBanner(this.bannersEl, status.reason, 'warn');
 
     const blocked = this.plugin.writer.blockedReason();
-    if (blocked !== null && status.mode === 'api') buildBanner(this.bannersEl, blocked, 'warn');
+    if (blocked !== null && (status.mode === 'api' || this.plugin.calendarProblem)) buildBanner(this.bannersEl, blocked, 'warn');
 
     const capacity = this.controller?.capacityResult ?? null;
     if (capacity && capacity.unestimatedTotal > 0) {

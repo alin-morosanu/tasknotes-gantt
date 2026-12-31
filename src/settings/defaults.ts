@@ -4,7 +4,13 @@ import { ZOOM_LEVELS, type ZoomLevel } from '../render/timescale';
 import { DEFAULT_PROGRESS_ORDER, PROGRESS_SOURCES, type ProgressSource } from '../model/progress';
 import { EMPTY_FILTER, type FilterState } from '../model/filter';
 
+/** A resolved calendar follows per-view copies but never gets serialized to data.json. */
+export const NOTE_CALENDAR = Symbol('noteCalendar');
+
 export interface GanttSettings {
+  calendarSource: 'local' | 'note';
+  calendarNote: string;
+  [NOTE_CALENDAR]?: WorkingCalendar;
   /** Weekly working pattern, indexed from Sunday. */
   workdays: boolean[];
   dayStartMinutes: number;
@@ -80,6 +86,8 @@ export interface GanttSettings {
 }
 
 export const DEFAULT_SETTINGS: GanttSettings = {
+  calendarSource: 'local',
+  calendarNote: '',
   workdays: [false, true, true, true, true, true, false],
   dayStartMinutes: 9 * 60,
   dayEndMinutes: 17 * 60,
@@ -139,6 +147,7 @@ export function mergeSettings(stored: unknown): GanttSettings {
   }
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof GanttSettings)[]) restore(key);
 
+  if (merged.calendarSource !== 'note') merged.calendarSource = 'local';
   // A seven-day pattern is assumed everywhere; a truncated array would silently make
   // some weekdays non-working.
   if (!Array.isArray(merged.workdays) || merged.workdays.length !== 7 ||
@@ -224,6 +233,11 @@ export function applyWorkingHours(settings: GanttSettings, intervals: WorkInterv
 }
 
 export function calendarFrom(settings: GanttSettings): WorkingCalendar {
+  return settings.calendarSource === 'note' && settings[NOTE_CALENDAR]
+    ? settings[NOTE_CALENDAR] : localCalendarFrom(settings);
+}
+
+export function localCalendarFrom(settings: GanttSettings): WorkingCalendar {
   return normalizeCalendar({
     workdays: settings.workdays,
     dayStartMinutes: settings.dayStartMinutes,

@@ -229,7 +229,7 @@ export class GanttStandaloneView extends ItemView {
     if (status.mode !== 'api') buildBanner(host, status.reason, 'warn');
 
     const blocked = this.plugin.writer.blockedReason();
-    if (blocked !== null && status.mode === 'api') buildBanner(host, blocked, 'warn');
+    if (blocked !== null && (status.mode === 'api' || this.plugin.calendarProblem)) buildBanner(host, blocked, 'warn');
 
     // Say what the load chart is measuring, and how much of the data it actually
     // covers. Without this, "no resource is over capacity" and "the property you are

@@ -55,6 +55,7 @@ export function matchesTaskMetadata(
   tags: readonly string[],
   ident: TaskIdentification
 ): boolean {
+  if (frontmatter['tngantt'] === 'calendar') return false;
   if (ident.method === 'property') {
     const value = frontmatter[ident.propertyName];
     if (typeof value !== 'string' && typeof value !== 'number' && typeof value !== 'boolean') return false;

@@ -1,4 +1,4 @@
-import { editCalendarRows, weekSummary } from './calendar-editor';
+import { editCalendarRows, editCalendarSource, weekSummary } from './calendar-editor';
 import { calendarFrom } from './defaults';
 import { baselineFieldError } from '../bridge/frontmatter';
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
@@ -97,10 +97,12 @@ export class GanttSettingTab extends PluginSettingTab {
 
     let preview: Setting | undefined;
     const updateCalendar = async () => {
-      preview?.setDesc(weekSummary(calendarFrom(s)));
       await this.save();
+      preview?.setDesc(this.plugin.calendarProblem ?? weekSummary(calendarFrom(s)));
     };
-    row('Working days', 'Days that carry working hours. Estimates are spread across these only.', () => {});
+    row('Calendar source', 'Choose local settings or a read-only Markdown note. A note replaces local holidays and can override weekdays and hours.',
+      setting => editCalendarSource(setting, s, path => this.plugin.previewCalendar(path), updateCalendar));
+    row('Working days', 'Local weekdays for estimates. Notes without a weekly pattern also use these days.', () => {});
 
     for (let day = 0; day < 7; day += 1) {
       row(DAY_NAMES[day] ?? String(day), '', (setting) => {
@@ -128,7 +130,7 @@ export class GanttSettingTab extends PluginSettingTab {
     row('Holidays', 'Close a whole date, with an optional name.',
       setting => editCalendarRows(setting, 'holidays', s, updateCalendar));
 
-    row('Working week', weekSummary(calendarFrom(s)), setting => { preview = setting; });
+    row('Working week', this.plugin.calendarProblem ?? weekSummary(calendarFrom(s)), setting => { preview = setting; });
 
     row('Schedule in working time', 'Start new work and automatic pushes during open hours. Existing dates stay in place.', setting => {
       setting.addToggle(toggle => toggle.setValue(s.workingDayScheduling).onChange(async value => {

@@ -19,6 +19,7 @@ import { normalizeTask, type NormalizeContext, type RawTaskRecord } from './norm
  * are resolved back through the file instead.
  */
 export interface BasesAdapterDeps {
+  calendarPath?: string;
   getFrontmatter: (path: string) => Record<string, unknown> | null;
   getChecklist: (path: string) => { done: number; total: number } | undefined;
   catalog: TaskNotesCatalog;
@@ -35,13 +36,13 @@ export function tasksFromEntries(
 
   for (const entry of entries) {
     const path = entry.file?.path;
-    if (typeof path !== 'string' || seen.has(path)) continue;
+    if (typeof path !== 'string' || seen.has(path) || path === deps.calendarPath) continue;
     seen.add(path);
 
     const frontmatter = deps.getFrontmatter(path);
     // A Bases query can return notes that are not tasks at all; those have nothing
     // for the chart to draw, so they are skipped rather than rendered as empty rows.
-    if (!frontmatter) continue;
+    if (!frontmatter || frontmatter['tngantt'] === 'calendar') continue;
 
     const record: RawTaskRecord = { path, frontmatter };
     const checklist = deps.getChecklist(path);
