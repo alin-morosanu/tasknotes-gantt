@@ -9,6 +9,33 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-31
+
+### Added
+
+- Zoom to **Hour** for timed tasks and estimates. Move or resize in 15, 30 or
+  60-minute steps. **Working hours only** collapses breaks and days off, with
+  markers to reveal tasks that fall inside them.
+- Set split shifts, working days and named holidays in Settings or use a
+  [calendar note](https://github.com/alin-morosanu/tasknotes-gantt/blob/0.3.4/docs/examples/Workshop.md).
+  Choose whether automatic scheduling, manual moves or both should follow
+  the calendar.
+- The CLI and MCP snapshots include working intervals, holiday names and task
+  durations in working minutes.
+
+### Fixed
+
+- The **Timescale** dropdown follows zoom gestures over the bars in both directions.
+  Bases and embedded charts keep their own zoom.
+- Shading follows the active calendar, including working Saturdays and weekday
+  holidays. Work estimates, capacity and dependency checks account for breaks.
+- Undo removes newly added date fields and restores blank template properties.
+- Date edits, Undo and Redo check for newer changes before writing. A conflicting
+  date stops the group so you can review the affected note.
+- Invalid dates such as 31 February stay untouched when scheduling tasks.
+- Moving a task across a holiday preserves its working duration. Scheduling a
+  dependent uses the same milestone time that the chart reads from the note.
+
 ## [0.3.3] - 2026-12-30
 
 ### Added
@@ -170,7 +197,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.3...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.4...HEAD
+[0.3.4]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.3...0.3.4
 [0.3.3]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.2...0.3.3
 [0.3.2]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.1...0.3.2
 [0.3.1]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.0...0.3.1

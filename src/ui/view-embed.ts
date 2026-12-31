@@ -1,5 +1,6 @@
 import { MarkdownRenderChild, TFile } from 'obsidian';
 import type TaskNotesGanttPlugin from '../main';
+import { buildBanner } from './toolbar';
 import { GanttController } from './controller';
 import { buildFacets } from '../model/filter';
 import { parseBlockConfig, resolveSelectors } from '../settings/block-config';
@@ -43,6 +44,7 @@ export class GanttEmbed extends MarkdownRenderChild {
     this.registerEvent(this.plugin.app.metadataCache.on('changed', onChange));
     this.registerEvent(this.plugin.app.vault.on('delete', onChange));
     this.registerEvent(this.plugin.app.vault.on('rename', onChange));
+    this.register(this.plugin.onSettingsChange(onChange));
     this.registerEvent(
       this.plugin.app.workspace.on('resize', () => this.controller?.requestRender())
     );
@@ -91,18 +93,21 @@ export class GanttEmbed extends MarkdownRenderChild {
     this.settings = {
       ...this.plugin.settings,
       ...config.settings,
+      zoom: this.controller?.zoom ?? config.settings.zoom ?? this.plugin.settings.zoom,
       filter: resolved.filter,
       hiddenGroups: []
     };
 
+    const compact = this.controller?.workingHoursOnly;
     // Rebuilt rather than reused: the block body may have changed the grouping, the
     // filter or whether editing is allowed, and those are read at construction.
     this.controller?.dispose();
     this.controller = null;
     this.containerEl.empty();
 
+    if (this.plugin.calendarProblem) buildBanner(this.containerEl, this.plugin.calendarProblem, 'warn');
     const editable = config.editable && this.plugin.writer.blockedReason() === null;
-    const controls = editable ? this.containerEl.createDiv({ cls: 'tng-toolbar' }) : null;
+    const controls = this.containerEl.createDiv({ cls: 'tng-toolbar' });
     const chartEl = this.containerEl.createDiv({ cls: 'tng-embed-chart' });
     chartEl.style.height = `${config.height}px`;
 
@@ -118,8 +123,10 @@ export class GanttEmbed extends MarkdownRenderChild {
       },
       chartEl
     );
-    if (controls) this.controller.mountHistory(controls);
+    if (editable) this.controller.mountHistory(controls);
+    this.controller.mountHours(controls);
     this.controller.setTasks(tasks);
+    if (compact) this.controller.setWorkingHoursOnly(true);
 
     if (this.controller.taskCount === 0) {
       this.containerEl

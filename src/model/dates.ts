@@ -1,8 +1,8 @@
 import type { TaskDate } from '../types';
 
-const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_TIME =
-  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:?\d{2})?$/;
+  /^\d{4}-\d{2}-\d{2}[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?$/;
 
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 3_600_000;
@@ -33,34 +33,29 @@ export function parseTaskDate(value: unknown): TaskDate | null {
   const raw = value.trim();
   if (raw === '') return null;
 
-  const dateOnly = DATE_ONLY.exec(raw);
-  if (dateOnly) {
-    const [, y, m, d] = dateOnly;
-    const ms = new Date(Number(y), Number(m) - 1, Number(d)).getTime();
-    return Number.isNaN(ms) ? null : { ms, dateOnly: true, raw };
-  }
+  const dateOnly = DATE_ONLY.test(raw);
+  const time = dateOnly ? null : DATE_TIME.exec(raw);
+  if (!dateOnly && !time) return null;
 
-  const dateTime = DATE_TIME.exec(raw);
-  if (dateTime) {
-    const [, y, mo, d, h, mi, s, frac, zone] = dateTime;
-    if (zone) {
-      const ms = Date.parse(raw);
-      return Number.isNaN(ms) ? null : { ms, dateOnly: false, raw };
-    }
-    // No zone means the author meant local time.
-    const ms = new Date(
-      Number(y),
-      Number(mo) - 1,
-      Number(d),
-      Number(h),
-      Number(mi),
-      Number(s ?? 0),
-      Number((frac ?? '0').padEnd(3, '0'))
-    ).getTime();
-    return Number.isNaN(ms) ? null : { ms, dateOnly: false, raw };
-  }
+  // JavaScript rolls February 31 into March. Validate the authored calendar
+  // date before applying any zone offset that could legitimately change the day.
+  const day = raw.slice(0, 10);
+  const utc = new Date(day + 'T00:00:00Z');
+  if (utc.getUTCDate() !== Number(day.slice(8))) return null;
 
-  return null;
+  // The explicit T keeps date-only values local, including skipped midnights.
+  const ms = Date.parse(dateOnly ? day + 'T00:00' : raw.replace(' ', 'T'));
+  if (!Number.isFinite(ms)) return null;
+  const local = new Date(ms);
+  if (dateOnly && local.getDate() !== utc.getUTCDate()) return null;
+  if (time) {
+    const [, hour, minute, zone] = time;
+    // Reject nonexistent local times, including half-hour DST transitions.
+    // An explicit offset defines its own instant. ISO 24:00 names the next midnight.
+    if (!zone && hour !== '24' && (local.getDate() !== utc.getUTCDate() ||
+        local.getHours() !== Number(hour) || local.getMinutes() !== Number(minute))) return null;
+  }
+  return { ms, dateOnly, raw };
 }
 
 /** Format epoch milliseconds back to the shape TaskNotes expects. */
@@ -70,6 +65,28 @@ export function formatTaskDate(ms: number, dateOnly: boolean): string {
   const date = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   if (dateOnly) return date;
   return `${date}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Preserve explicit offsets and sub-minute precision. A repeated local time without
+ * an offset cannot identify a single instant in TaskNotes, so refuse the edit. */
+export function formatEditTime(ms: number, original?: TaskDate | null): string {
+  const zone = original?.raw.match(/(Z|[+-]\d{2}:?\d{2})$/)?.[0];
+  const date = new Date(ms);
+  if (zone) {
+    const shift = zone === 'Z' ? 0 : (zone.startsWith('-') ? -1 : 1) *
+      (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2)));
+    const iso = new Date(ms + shift * MINUTE_MS).toISOString();
+    return iso.slice(0, date.getMilliseconds() ? 23 : date.getSeconds() ? 19 : 16) + zone;
+  }
+  const local = formatTaskDate(ms, false);
+  for (const neighbor of [ms - DAY_MS, ms + DAY_MS]) {
+    const offsetChange = new Date(neighbor).getTimezoneOffset() - date.getTimezoneOffset();
+    if (offsetChange && formatTaskDate(ms + offsetChange * MINUTE_MS, false) === local) {
+      throw new Error(`${local} occurs twice during the clock change. Choose an unambiguous time.`);
+    }
+  }
+  const iso = date.toISOString();
+  return local + (date.getMilliseconds() ? iso.slice(16, 23) : date.getSeconds() ? iso.slice(16, 19) : '');
 }
 
 /** Local midnight at the start of the day containing `ms`. */
@@ -82,9 +99,8 @@ export function startOfDay(ms: number): number {
 /** Local midnight at the start of the following day. */
 export function startOfNextDay(ms: number): number {
   const d = new Date(ms);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + 1);
-  return d.getTime();
+  // Resolve tomorrow's midnight in one step. Today may have started at 01:00.
+  return d.setHours(24, 0, 0, 0);
 }
 
 /** Add whole calendar days, DST-safe (unlike adding `n * DAY_MS`). */

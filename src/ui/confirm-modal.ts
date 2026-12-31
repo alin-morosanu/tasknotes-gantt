@@ -32,18 +32,18 @@ export class ConfirmChangesModal extends Modal {
     });
 
     const list = contentEl.createDiv({ cls: 'tng-confirm-list' });
-    // Cap the rendered list: a thousand rows of DOM would stall the dialog, and past
-    // a point the user is approving the shape of the change, not each line.
-    const shown = this.descriptions.slice(0, 100);
-    for (const description of shown) {
-      list.createDiv({ cls: 'tng-confirm-item', text: description });
-    }
-    if (this.descriptions.length > shown.length) {
-      list.createDiv({
-        cls: 'tng-confirm-item tng-confirm-more',
-        text: `…and ${this.descriptions.length - shown.length} more`
-      });
-    }
+    // Keep large batches responsive while making every proposed value inspectable.
+    let shown = 0;
+    const more = contentEl.createEl('button', { cls: 'tng-confirm-more' });
+    const showNext = () => {
+      const page = this.descriptions.slice(shown, shown + 100);
+      for (const description of page) list.createDiv({ cls: 'tng-confirm-item', text: description });
+      shown += page.length;
+      if (shown >= this.descriptions.length) more.remove();
+      else more.setText(`Show more changes (${this.descriptions.length - shown} remaining)`);
+    };
+    more.addEventListener('click', showNext);
+    showNext();
 
     new Setting(contentEl)
       .addButton((button) =>

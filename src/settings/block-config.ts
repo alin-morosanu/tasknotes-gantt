@@ -53,7 +53,7 @@ const GROUP_BYS: readonly GroupBy[] = [
 const SORT_KEYS: readonly SortKey[] = ['manual', 'start', 'due', 'title', 'priority', 'status'];
 
 /** Block keys that set a boolean on the chart, and the setting each drives. */
-const TOGGLES: Record<string, keyof GanttSettings> = {
+const TOGGLES: Record<string, keyof GanttSettings & string> = {
   dependencies: 'showDependencies',
   arrowheads: 'showArrowheads',
   critical: 'showCriticalPath',

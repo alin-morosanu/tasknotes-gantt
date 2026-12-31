@@ -91,7 +91,9 @@ describe('identifying dependencies', () => {
 
   it.each([[0, 2], [2, 0]])('skips the middle bar from row %i to %i', (source, target) => {
     const scale = createTimescale(0, 'day', 10);
-    const block = { ...bar(), displayStartMs: 9 * DAY_MS, displayEndMs: 17 * DAY_MS };
+    const block = {
+      ...bar(), displayStartMs: scale.originMs + 9 * DAY_MS, displayEndMs: scale.originMs + 17 * DAY_MS
+    };
     const rows: Row[] = [{ kind: 'task', id: 'a', label: 'A', depth: 0 },
       { kind: 'task', id: 'block', label: 'Block', depth: 0, bar: block },
       { kind: 'task', id: 'b', label: 'B', depth: 0 }];
@@ -373,7 +375,7 @@ describe('off-screen task arrows', () => {
 });
 
 describe('offscreenSide', () => {
-  const scale = { originMs: 0, pxPerDay: 10, zoom: 'day' as const };
+  const scale = { ...createTimescale(0, 'day', 10), originMs: 0 };
   const DAY = 86_400_000;
   /** A bar spanning `days` from `startDay`, in the scale above. */
   const span = (startDay: number, days: number): Bar => ({

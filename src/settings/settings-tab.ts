@@ -1,25 +1,11 @@
+import { editCalendarRows, editCalendarSource, weekSummary } from './calendar-editor';
+import { calendarFrom } from './defaults';
 import { baselineFieldError } from '../bridge/frontmatter';
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type TaskNotesGanttPlugin from '../main';
 import { PROGRESS_LABELS, PROGRESS_SOURCES, type ProgressSource } from '../model/progress';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-
-function minutesToTime(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
-}
-
-/** Parse `HH:MM`, returning null rather than a wrong number for bad input. */
-function timeToMinutes(value: string): number | null {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(value.trim());
-  if (!match?.[1] || !match[2]) return null;
-  const h = Number(match[1]);
-  const m = Number(match[2]);
-  if (h > 23 || m > 59) return null;
-  return h * 60 + m;
-}
 
 // Structural types keep this file compatible with the pre-1.13 API declarations.
 interface SettingsGroup {
@@ -109,7 +95,14 @@ export class GanttSettingTab extends PluginSettingTab {
 
     section('Working calendar');
 
-    row('Working days', 'Days that carry working hours. Estimates are spread across these only.', () => {});
+    let preview: Setting | undefined;
+    const updateCalendar = async () => {
+      await this.save();
+      preview?.setDesc(this.plugin.calendarProblem ?? weekSummary(calendarFrom(s)));
+    };
+    row('Calendar source', 'Choose local settings or a read-only Markdown note. A note replaces local holidays and can override weekdays and hours.',
+      setting => editCalendarSource(setting, s, path => this.plugin.previewCalendar(path), updateCalendar));
+    row('Working days', 'Local weekdays for estimates. Notes without a weekly pattern also use these days.', () => {});
 
     for (let day = 0; day < 7; day += 1) {
       row(DAY_NAMES[day] ?? String(day), '', (setting) => {
@@ -121,7 +114,7 @@ export class GanttSettingTab extends PluginSettingTab {
             // one cannot be turned off.
             if (next.some(Boolean)) {
               s.workdays = next;
-              await this.save();
+              await updateCalendar();
             } else {
               toggle.setValue(true);
             }
@@ -131,41 +124,34 @@ export class GanttSettingTab extends PluginSettingTab {
       });
     }
 
-    row('Working day', 'Start and end of the working day, as HH:MM. Used to turn estimates into spans.', (setting) => {
-      setting.addText((text) =>
-        text
-          .setPlaceholder('09:00')
-          .setValue(minutesToTime(s.dayStartMinutes))
-          .onChange(async (value) => {
-            const minutes = timeToMinutes(value);
-            if (minutes === null || minutes >= s.dayEndMinutes) return;
-            s.dayStartMinutes = minutes;
-            await this.save();
-          })
-      )
-      .addText((text) =>
-        text
-          .setPlaceholder('17:00')
-          .setValue(minutesToTime(s.dayEndMinutes))
-          .onChange(async (value) => {
-            const minutes = timeToMinutes(value);
-            if (minutes === null || minutes <= s.dayStartMinutes) return;
-            s.dayEndMinutes = minutes;
-            await this.save();
-          })
-      );
+    row('Working hours', 'Use local times in order. End at 24:00 for midnight. Leave gaps for breaks.',
+      setting => editCalendarRows(setting, 'hours', s, updateCalendar));
+
+    row('Holidays', 'Close a whole date, with an optional name.',
+      setting => editCalendarRows(setting, 'holidays', s, updateCalendar));
+
+    row('Working week', this.plugin.calendarProblem ?? weekSummary(calendarFrom(s)), setting => { preview = setting; });
+
+    row('Schedule in working time', 'Start new work and automatic pushes during open hours. Existing dates stay in place.', setting => {
+      setting.addToggle(toggle => toggle.setValue(s.workingDayScheduling).onChange(async value => {
+        s.workingDayScheduling = value;
+        await this.save();
+      }));
     });
 
-    row('Holidays', 'Non-working dates as YYYY-MM-DD, one per line.', (setting) => {
-      setting.addTextArea((text) =>
-        text.setValue(s.holidays.join('\n')).onChange(async (value) => {
-          s.holidays = value
-            .split('\n')
-            .map((line) => line.trim())
-            .filter((line) => /^\d{4}-\d{2}-\d{2}$/.test(line));
+    row('Snap moves to working time', 'Skip closed periods when you move or resize a task manually.', setting => {
+      setting.addToggle(toggle => toggle.setValue(s.snapToWorkingDays).onChange(async value => {
+        s.snapToWorkingDays = value;
+        await this.save();
+      }));
+    });
+
+    row('Hourly increment', 'Use this step for timed moves and resizes at the hourly scale.', setting => {
+      setting.addDropdown(dropdown => dropdown.addOptions({ '15': '15 minutes', '30': '30 minutes', '60': '1 hour' })
+        .setValue(String(s.hourStepMinutes)).onChange(async value => {
+          s.hourStepMinutes = value === '60' ? 60 : value === '30' ? 30 : 15;
           await this.save();
-        })
-      );
+        }));
     });
 
     section('Dates and durations');

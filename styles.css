@@ -83,6 +83,16 @@
   background-color: var(--background-modifier-hover);
 }
 
+.tng-toolbar-button.tng-working-hours {
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+}
+
+.tng-toolbar-button.tng-working-hours[aria-pressed="true"] {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
 .tng-toolbar-select {
   font-size: var(--font-ui-smaller);
   padding: var(--size-2-1) var(--size-2-2);
@@ -397,6 +407,25 @@
   font-size: var(--font-ui-smaller);
 }
 
+.tng-move-preview {
+  position: absolute;
+  inset-inline: var(--size-4-2);
+  bottom: var(--size-4-4);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--size-4-2));
+  max-height: 35%;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-line;
+  color: var(--text-normal);
+  background: var(--background-primary-alt);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  box-shadow: var(--shadow-s);
+  padding: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+
 .tng-selection-box {
   position: absolute;
   pointer-events: none;
@@ -643,20 +672,53 @@
   font-family: var(--font-monospace);
   color: var(--text-normal);
   padding: 2px 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .tng-confirm-more {
-  color: var(--text-faint);
-  font-style: italic;
+  margin-top: var(--size-4-2);
 }
 
 .tng-setting-compact {
   padding-top: var(--size-2-1);
   padding-bottom: var(--size-2-1);
   border-top: none;
+}
+
+.tng-calendar-editor {
+  display: grid;
+  gap: var(--size-4-2);
+  min-width: 0;
+  width: 100%;
+}
+
+.tng-calendar-row,
+.tng-calendar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+}
+
+.tng-calendar-row + .tng-calendar-row {
+  margin-top: var(--size-4-1);
+}
+
+.tng-calendar-row input[type="text"] {
+  flex: 1 1 7em;
+  width: 7em;
+  min-width: 0;
+}
+
+.tng-calendar-message {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  text-align: end;
+}
+
+.tng-calendar-message.mod-warning {
+  color: var(--text-error);
 }
 
 /* ---------- keyboard focus ---------- */

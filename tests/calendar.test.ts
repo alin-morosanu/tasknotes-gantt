@@ -7,12 +7,16 @@ import {
   normalizeCalendar,
   snapBackward,
   snapForward,
+  startOfWorkday,
+  endOfWorkday,
+  workWindows,
   subWorkMinutes,
   workDaysBetween,
   workMinutesBetween,
   type WorkingCalendar
 } from '../src/model/calendar';
-import { parseTaskDate } from '../src/model/dates';
+import { parseTaskDate, startOfNextDay } from '../src/model/dates';
+import { parseHolidays, parseWorkingHours, validateWeek } from '../src/model/calendar-input';
 
 const cal = DEFAULT_CALENDAR;
 const at = (s: string) => parseTaskDate(s)!.ms;
@@ -21,6 +25,91 @@ const show = (ms: number) => {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
+
+describe('split shifts and named holidays', () => {
+  const workshop: WorkingCalendar = {
+    workdays: [false, true, true, true, true, true, true],
+    dayStartMinutes: 480, dayEndMinutes: 1080,
+    intervals: parseWorkingHours(['08:00-13:00', '14:00-18:00']),
+    holidays: new Set(['2027-01-01']),
+    holidayNames: new Map([['2027-01-01', 'New Year']])
+  };
+  const thursday = (time: string) => at('2026-12-31T' + time);
+
+  it('counts only open intervals in either direction', () => {
+    expect(minutesPerDay(workshop)).toBe(540);
+    expect(addWorkMinutes(workshop, thursday('12:00'), 120)).toBe(thursday('15:00'));
+    expect(subWorkMinutes(workshop, thursday('15:00'), 120)).toBe(thursday('12:00'));
+    expect(workMinutesBetween(workshop, thursday('13:00'), thursday('14:00'))).toBe(0);
+    expect(workMinutesBetween(workshop, thursday('15:00'), thursday('12:00'))).toBe(-120);
+    expect(addWorkMinutes(workshop, thursday('13:30'), 0)).toBe(thursday('13:30'));
+  });
+
+  it('keeps exact end boundaries, skips lunch and skips the closed Friday', () => {
+    expect(addWorkMinutes(workshop, thursday('12:00'), 60)).toBe(thursday('13:00'));
+    expect(snapForward(workshop, thursday('13:00'))).toBe(thursday('14:00'));
+    expect(snapBackward(workshop, thursday('14:00'))).toBe(thursday('13:00'));
+    expect(workWindows(workshop, at('2027-01-01'))).toEqual([]);
+    expect(show(addWorkMinutes(workshop, thursday('17:00'), 120))).toBe('2027-01-02 09:00');
+    for (const minutes of [1, 60, 115, 540, 541, 10000]) {
+      const start = thursday('12:00');
+      const end = addWorkMinutes(workshop, start, minutes);
+      expect(workMinutesBetween(workshop, start, end)).toBe(minutes);
+      expect(subWorkMinutes(workshop, end, minutes)).toBe(start);
+    }
+  });
+
+  it.each([
+    '2027-03-28', '2027-10-31', '2027-09-05', '2027-03-14', '2027-04-30'
+  ])('preserves local boundaries and elapsed work on %s', (date) => {
+    const allWeek = { ...workshop, workdays: Array<boolean>(7).fill(true) };
+    const start = at(date);
+    expect(startOfWorkday(allWeek, start)).toBe(at(date + 'T08:00'));
+    expect(endOfWorkday(allWeek, start)).toBe(at(date + 'T18:00'));
+    const full = { ...allWeek, intervals: parseWorkingHours(['00:00-24:00']) };
+    const end = endOfWorkday(full, start);
+    const d = new Date(start);
+    expect(end).toBe(new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime());
+    expect(startOfNextDay(start)).toBe(end);
+    const elapsed = (end - start) / 60_000;
+    expect(workMinutesBetween(full, start, end)).toBe(elapsed);
+    expect(subWorkMinutes(full, end, elapsed)).toBe(start);
+    expect(addWorkMinutes(full, start, elapsed)).toBe(end);
+    expect(subWorkMinutes(full, end, elapsed + 30)).toBe(start - 30 * 60_000);
+    const repeated = { ...full, intervals: parseWorkingHours(['01:15-01:45']) };
+    let open = 0;
+    for (let t = start; t < end; t += 60_000) {
+      const clock = new Date(t);
+      if (clock.getHours() === 1 && clock.getMinutes() >= 15 && clock.getMinutes() < 45) open++;
+    }
+    expect(workMinutesBetween(repeated, start, end)).toBe(open);
+  });
+
+  it.each([
+    ['2027-03-28', '01:30-02:15'], ['2027-10-31', '01:15-01:45'],
+    ['2027-04-04', '01:30-01:45'], ['2027-10-03', '02:15-03:45']
+  ])('uses actual shift boundaries for date-only tasks on %s (%s)', (date, hours) => {
+    const day = at(date);
+    const cal = { ...workshop, workdays: Array<boolean>(7).fill(true), intervals: parseWorkingHours([hours]) };
+    const spans = workWindows(cal, day);
+    expect(spans.length).toBeGreaterThan(0);
+    expect(startOfWorkday(cal, day)).toBe(spans[0]!.startMs);
+    expect(endOfWorkday(cal, day)).toBe(spans[spans.length - 1]!.endMs);
+  });
+
+  it('checks calendar input before it is saved', () => {
+    expect(parseHolidays(['2028-02-29', { date: '2027-01-01', name: 'New Year' }])).toEqual({
+      holidays: ['2028-02-29', '2027-01-01'], holidayNames: { '2027-01-01': 'New Year' }
+    });
+    expect(() => parseHolidays(['2027-02-29'])).toThrow('valid');
+    expect(() => parseHolidays(['2027-01-01', { date: '2027-01-01' }])).toThrow('more than once');
+    expect(() => validateWeek(Array<boolean>(7).fill(false))).toThrow('working day');
+    for (const ranges of [[], ['24:00-24:00'], ['09:00-09:00'], ['22:00-02:00'],
+      ['09:00-12:01', '12:00-17:00'], ['13:00-18:00', '09:00-11:00'], ['09:60-17:10']]) {
+      expect(() => parseWorkingHours(ranges)).toThrow();
+    }
+  });
+});
 
 // 2026-04-13 is a Monday; 2026-04-18/19 is the following weekend.
 describe('isWorkday', () => {

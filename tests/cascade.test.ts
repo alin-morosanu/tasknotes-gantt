@@ -69,7 +69,11 @@ describe('planCascade', () => {
       const result = planCascade(selected, { ...f, calendar: cal, excluded: new Set() });
       expect(result.map(p => p.patch.path).sort()).toEqual(['a', 'b', 'c', 'd']);
       expect(result.find(p => p.patch.path === 'b')?.patch.scheduled).toBe('2026-04-17');
-      expect(result.find(p => p.patch.path === 'c')?.patch.scheduled).toBe('2026-04-20');
+      // A's moved due date is inclusive. C cannot start at 09:00 on the 20th
+      // when A still runs until 17:00 that day.
+      expect(result.find(p => p.patch.path === 'a')?.patch.due).toBe('2026-04-20');
+      expect(result.find(p => p.patch.path === 'c')?.patch.scheduled).toBe('2026-04-21');
+      expect(result.find(p => p.patch.path === 'd')?.patch.scheduled).toBe('2026-04-22');
       expect(result.find(p => p.patch.path === 'd')?.inverse.scheduled).toBe('2026-04-16');
     }
   });

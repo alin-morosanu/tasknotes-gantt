@@ -4,6 +4,7 @@ import {
   addWorkMinutes,
   endOfWorkday,
   minutesPerDay,
+  workMinutesBetween,
   normalizeCalendar,
   snapForward,
   startOfWorkday,
@@ -13,6 +14,8 @@ import {
 
 export interface GeometryOptions {
   calendar: WorkingCalendar;
+  /** Show inferred working-time endpoints at Hour. Never changes either task field. */
+  hourly?: boolean;
   /**
    * Whether an all-day `due` means "by the end of that day" (true) or "by the start
    * of it" (false). Inclusive is the common reading and the default; getting this
@@ -53,6 +56,13 @@ export function resolveEnd(
 ): number {
   if (!date.dateOnly) return date.ms;
   return inclusive ? endOfWorkday(cal, date.ms) : startOfWorkday(cal, date.ms);
+}
+
+/** Compare the actual endpoints, including a date-only deadline's configured meaning. */
+export function invertedDates(
+  scheduled: TaskDate | null, due: TaskDate | null, cal: WorkingCalendar, inclusive: boolean
+): boolean {
+  return !!scheduled && !!due && resolveEnd(due, cal, inclusive) < resolveStart(scheduled, cal);
 }
 
 /**
@@ -129,6 +139,31 @@ function milestoneBar(path: string, ms: number, dateOnly: boolean, kind: Bar['ki
  * differently so a guess never reads as a plan.
  */
 export function computeBar(task: GanttTask, options: GeometryOptions): Bar {
+  const bar = resolveBar(task, options);
+  return options.hourly ? projectBar(task, bar, true, options.dueDateInclusive) : bar;
+}
+
+export function usesExactTime(task: GanttTask): boolean {
+  return task.scheduled?.dateOnly === false || task.due?.dateOnly === false ||
+    ((!task.scheduled || !task.due) && (task.timeEstimate ?? 0) > 0);
+}
+
+/** Zoom only changes the painted extent. Dates, including estimates anchored at
+ * the time the data was read, stay put during an entire gesture. */
+export function projectBar(task: GanttTask, bar: Bar, hourly: boolean, inclusive: boolean): Bar {
+  if (bar.kind === 'milestone' || bar.kind === 'invalid' || isMilestone(task)) return bar;
+  if (hourly && usesExactTime(task) && isInferred(bar)) {
+    return { ...bar, displayStartMs: bar.startMs, displayEndMs: bar.endMs };
+  }
+  if (hourly && task.due?.dateOnly && !inclusive && task.due.ms > bar.displayStartMs) {
+    return { ...bar, displayEndMs: task.due.ms };
+  }
+  if (hourly) return bar;
+  return { ...bar, ...displayExtent(bar.startMs, bar.endMs,
+    task.scheduled?.dateOnly === false, task.due?.dateOnly === false) };
+}
+
+function resolveBar(task: GanttTask, options: GeometryOptions): Bar {
   const cal = normalizeCalendar(options.calendar);
   const { dueDateInclusive: inclusive, defaultDurationMinutes } = options;
   const duration = task.timeEstimate ?? defaultDurationMinutes;
@@ -217,6 +252,6 @@ export function boundsOf(
 export function barDurationDays(bar: Bar, cal: WorkingCalendar): number {
   if (bar.kind === 'milestone') return 0;
   const c = normalizeCalendar(cal);
-  const minutes = (bar.endMs - bar.startMs) / 60_000;
+  const minutes = workMinutesBetween(c, bar.startMs, bar.endMs);
   return minutes / minutesPerDay(c);
 }

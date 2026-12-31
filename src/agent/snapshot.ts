@@ -8,6 +8,7 @@ import { withProgress } from '../model/progress';
 import { formatTaskDate, startOfDay } from '../model/dates';
 import {
   minutesPerDay,
+  shifts,
   normalizeCalendar,
   workMinutesBetween,
   type WorkingCalendar
@@ -58,6 +59,7 @@ export interface SnapshotTask {
   end: SnapshotDate;
   /** Working days the bar spans. */
   durationDays: number;
+  durationMinutes: number;
   estimateMinutes: number | null;
   milestone?: boolean;
   projects: string[];
@@ -119,6 +121,9 @@ export interface AgentSnapshot {
     dayStart: string;
     dayEnd: string;
     hoursPerDay: number;
+    workingHours: string[];
+    holidayNames: Record<string, string>;
+    workingDayScheduling: boolean;
     holidays: string[];
     dueDateInclusive: boolean;
   };
@@ -191,6 +196,7 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
     bars,
     edges,
     calendar: cal,
+    workingDayScheduling: settings.workingDayScheduling,
     labelFor: (path) => tasks.find((t) => t.path === path)?.title ?? path
   });
 
@@ -221,6 +227,9 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
       dayStart: timeOfDay(cal.dayStartMinutes),
       dayEnd: timeOfDay(cal.dayEndMinutes),
       hoursPerDay: perDay / 60,
+      workingHours: shifts(cal).map(({ start, end }) => timeOfDay(start) + '-' + timeOfDay(end)),
+      holidayNames: Object.fromEntries(cal.holidayNames ?? []),
+      workingDayScheduling: settings.workingDayScheduling,
       holidays: [...cal.holidays],
       dueDateInclusive: settings.dueDateInclusive
     },
@@ -306,6 +315,7 @@ function buildTaskList(
   return tasks
     .map((task): SnapshotTask => {
       const bar = bars.get(task.path);
+      const durationMinutes = bar ? workMinutesBetween(cal, bar.startMs, bar.endMs) : 0;
       const node = schedule.nodes.get(task.path);
 
       const fields: Record<string, string> = {};
@@ -329,9 +339,8 @@ function buildTaskList(
         end: snapshotDate(task.due, bar?.endMs ?? 0),
         // Working days, which is what the field claims. Elapsed time divided by the
         // length of a working day says a Saturday-to-Monday task takes seven of them.
-        durationDays: bar
-          ? round(workMinutesBetween(cal, bar.startMs, bar.endMs) / perDay)
-          : 0,
+        durationDays: Number((durationMinutes / perDay).toFixed(2)),
+        durationMinutes,
         estimateMinutes: task.timeEstimate,
         projects: task.projects.map((p) => p.alias ?? p.target),
         contexts: task.contexts,
@@ -345,7 +354,7 @@ function buildTaskList(
           if (dep.path === null || !known.has(dep.path)) entry.unresolved = true;
           return entry;
         }),
-        floatDays: node ? round(node.totalFloat / perDay) : null,
+        floatDays: node ? Number((node.totalFloat / perDay).toFixed(2)) : null,
         critical: node?.critical ?? false
       };
 

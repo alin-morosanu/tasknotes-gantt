@@ -1,11 +1,16 @@
 import type { Bar, Edge, StatusDef } from '../types';
+import type { MovePlan } from '../model/move';
+import { parseTaskDate, startOfNextDay } from '../model/dates';
 import type { Row } from './layout';
 import { visibleRows, type Viewport } from './layout';
 import {
   calendarDividers,
   majorTicks,
   minorTicks,
-  weekendBands,
+  rulerLabel,
+  barBreaks,
+  type ClosedBand,
+  msOf,
   xOf,
   type Timescale
 } from './timescale';
@@ -38,6 +43,7 @@ export interface RenderInput {
   rows: readonly Row[];
   edges: readonly Edge[];
   scale: Timescale;
+  closures: readonly ClosedBand[];
   palette: Palette;
   metrics: ChartMetrics;
   statuses: readonly StatusDef[];
@@ -138,18 +144,58 @@ export function prepareCanvas(
   return ctx;
 }
 
+/** Work wholly inside a break gets a centred marker. It is still selectable
+ * and its arrows touch the marker, even though its open duration is zero. */
+export function insideBreak(bar: Bar, scale: Timescale): boolean {
+  const gap = scale.axis?.closedAt(bar.displayStartMs);
+  return !!gap && bar.displayEndMs <= gap.endMs;
+}
+
+/** A visible bar can still have a handle hidden in a compressed interval.
+ * Check both sides of each changed field, including automatically pushed tasks. */
+export function hiddenEditTime(
+  plan: MovePlan, bars: ReadonlyMap<string, Bar>, scale: Timescale
+): number | null {
+  if (!scale.axis) return null;
+  for (const { patch, inverse } of plan.changes) {
+    const current = bars.get(patch.path);
+    const next = plan.bars.get(patch.path);
+    if (current && insideBreak(current, scale)) return current.displayStartMs;
+    if (next && insideBreak(next, scale)) return next.displayStartMs;
+    for (const key of ['scheduled', 'due'] as const) {
+      if (patch[key] === inverse[key]) continue;
+      const edge = key === 'scheduled' ? 'start' : 'end';
+      if (current && next) {
+        const field = key === 'scheduled' ? 'displayStartMs' : 'displayEndMs';
+        if (current[field] !== next[field] && xOf(scale, current[field]) === xOf(scale, next[field])) {
+          return next[field];
+        }
+      }
+      for (const value of [inverse[key], patch[key]]) {
+        const date = parseTaskDate(value);
+        if (date && !date.dateOnly && msOf(scale, xOf(scale, date.ms), edge) !== date.ms) return date.ms;
+      }
+    }
+  }
+  return null;
+}
+
+function barHorizontal(bar: Bar, scale: Timescale) {
+  const x = xOf(scale, bar.displayStartMs);
+  if (bar.kind !== 'milestone' && insideBreak(bar, scale)) return { x: x - 4, width: 8 };
+  const rawWidth = xOf(scale, bar.displayEndMs) - x;
+  // Preserve sub-minute geometry at Hour. Enlarge the hit area separately.
+  return { x, width: scale.zoom === 'hour' && rawWidth > 0 ? rawWidth : Math.max(rawWidth, 2) };
+}
+
 function barRectFor(
   bar: Bar,
   scale: Timescale,
   y: number,
   metrics: ChartMetrics
 ): { x: number; width: number; y: number; height: number } {
-  const x = xOf(scale, bar.displayStartMs);
-  const rawWidth = xOf(scale, bar.displayEndMs) - x;
   return {
-    x,
-    // A sub-pixel bar is invisible; give every real span a minimum grabbable width.
-    width: Math.max(rawWidth, 2),
+    ...barHorizontal(bar, scale),
     y: y + (metrics.rowHeight - metrics.barHeight) / 2,
     height: metrics.barHeight
   };
@@ -173,15 +219,22 @@ export function hitZone(
   scale: Timescale,
   x: number
 ): HitZone | null {
-  const left = xOf(scale, bar.displayStartMs);
-  const right = xOf(scale, bar.displayEndMs);
-  const width = Math.max(right - left, 2);
+  const { x: left, width } = barHorizontal(bar, scale);
+  const right = left + width;
   // Milestones are a diamond centred on their instant, so they get a fixed target.
   if (bar.kind === 'milestone') {
     return Math.abs(x - left) <= MILESTONE_HIT_RADIUS ? 'body' : null;
   }
-  if (x < left - 2 || x > left + width + 2) return null;
-  if (width < HANDLE_PX * 3) return 'body';
+  const padding = scale.zoom === 'hour' ? Math.max(2, (14 - width) / 2) : 2;
+  if (x < left - padding || x > left + width + padding) return null;
+  if (width < HANDLE_PX * 3) {
+    // At the Hour preset even a 15-minute task has room for two short handles.
+    if (scale.zoom === 'hour' && width >= 10 && x >= left && x <= right) {
+      if (x < left + width / 4) return 'start';
+      if (x > right - width / 4) return 'end';
+    }
+    return 'body';
+  }
   if (x <= left + HANDLE_PX) return 'start';
   if (x >= left + width - HANDLE_PX) return 'end';
   return 'body';
@@ -235,6 +288,22 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
   ctx.fillRect(0, 0, width, metrics.headerHeight);
 
   ctx.translate(-scrollLeft, 0);
+  for (const band of input.closures) {
+    if (band.width === 0) {
+      const y = metrics.headerHeight - 1;
+      ctx.strokeStyle = band.holiday ? palette.accent : palette.textMuted;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const left of [band.x - 4, band.x]) {
+        ctx.moveTo(left, y);
+        ctx.lineTo(left + 3, y - 6);
+      }
+      ctx.stroke();
+    } else if (band.holiday) {
+      ctx.fillStyle = palette.accent;
+      ctx.fillRect(band.x, metrics.headerHeight - 2, band.width, 2);
+    }
+  }
   ctx.font = '600 11px sans-serif';
   ctx.textBaseline = 'middle';
 
@@ -246,22 +315,23 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
     // Drawn at `tick.x` it would scroll away, leaving the ruler with no year or month
     // context at all once the user scrolls past the boundary.
     const labelX = Math.max(tick.x + 6, fromX + 6);
-    const nextX = majors[i + 1]?.x ?? Number.POSITIVE_INFINITY;
-    const labelWidth = ctx.measureText(tick.label).width;
-    if (labelX + labelWidth < nextX) {
+    const nextX = majors[i + 1]?.x ?? toX;
+    const label = rulerLabel(tick, nextX - labelX - 3, text => ctx.measureText(text).width);
+    if (label) {
       ctx.fillStyle = palette.text;
-      ctx.fillText(tick.label, labelX, topHeight / 2);
+      ctx.fillText(label, labelX, topHeight / 2);
     }
   }
 
   ctx.font = '11px sans-serif';
   for (const tick of minorTicks(scale, fromX, toX)) {
-    ctx.strokeStyle = palette.gridLine;
+    ctx.strokeStyle = tick.midnight ? palette.textMuted : palette.gridLine;
+    ctx.lineWidth = tick.midnight ? 1.5 : 1;
     ctx.beginPath();
-    ctx.moveTo(Math.round(tick.x) + 0.5, topHeight);
+    ctx.moveTo(Math.round(tick.x) + 0.5, tick.midnight ? 0 : topHeight);
     ctx.lineTo(Math.round(tick.x) + 0.5, metrics.headerHeight);
     ctx.stroke();
-    ctx.fillStyle = tick.weekend ? palette.textFaint : palette.textMuted;
+    ctx.fillStyle = tick.closed ? palette.textMuted : palette.text;
     if (!tick.day) {
       ctx.fillText(tick.label, tick.x + 4, (topHeight + metrics.headerHeight) / 2);
       continue;
@@ -277,7 +347,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
       ctx.fillText(tick.day.weekday, centre, topHeight + lineHeight / 2);
     }
     ctx.font = '600 12px sans-serif';
-    ctx.fillStyle = tick.weekend ? palette.textMuted : palette.text;
+    ctx.fillStyle = tick.closed ? palette.textMuted : palette.text;
     ctx.fillText(tick.label, centre, metrics.headerHeight - lineHeight / 2);
   }
 
@@ -317,13 +387,16 @@ function drawGrid(ctx: CanvasRenderingContext2D, input: RenderInput, contentHeig
   ctx.save();
   ctx.translate(-scrollLeft, 0);
 
-  ctx.fillStyle = withAlpha(palette.nonWorking, 0.5);
-  for (const band of weekendBands(scale, fromX, toX)) {
-    ctx.fillRect(band.x, 0, band.width, contentHeight);
+  for (const band of input.closures) {
+    ctx.fillStyle = band.holiday ? palette.accent : palette.text;
+    ctx.globalAlpha = !band.width || band.holiday ? 0.14 : 0.075;
+    ctx.fillRect(band.width ? band.x : band.x - 2, 0, band.width || 4, contentHeight);
   }
+  ctx.globalAlpha = 1;
 
-  ctx.strokeStyle = palette.gridLine;
   for (const tick of minorTicks(scale, fromX, toX)) {
+    ctx.strokeStyle = tick.midnight ? palette.textMuted : palette.gridLine;
+    ctx.lineWidth = tick.midnight ? 1.5 : 1;
     ctx.beginPath();
     ctx.moveTo(Math.round(tick.x) + 0.5, 0);
     ctx.lineTo(Math.round(tick.x) + 0.5, contentHeight);
@@ -344,6 +417,7 @@ function drawToday(
   if (x < 0 || x > input.width) return;
   ctx.save();
   ctx.strokeStyle = palette.today;
+  if (scale.axis?.closedAt(todayMs)) ctx.setLineDash([4, 3]);
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(Math.round(x) + 0.5, 0);
@@ -451,6 +525,16 @@ function drawBar(
     ctx.fill();
   }
 
+  if (scale.zoom === 'hour') {
+    ctx.fillStyle = palette.background;
+    ctx.globalAlpha = 0.45;
+    const breaks = insideBreak(bar, scale) ? [{ x: rect.x + 2, width: 4 }]
+      : barBreaks(input.closures, rect.x, rect.width);
+    for (const gap of breaks) {
+      ctx.fillRect(gap.x, rect.y + 2, gap.width, rect.height - 4);
+    }
+    ctx.globalAlpha = 1;
+  }
   const progress = row.task?.progress ?? null;
   if (progress !== null && progress > 0 && !inferred) {
     ctx.save();
@@ -867,12 +951,12 @@ function drawCapacityRow(
 
   const bounded = Number.isFinite(data.capacity);
   const ceiling = Math.max(data.peakMinutes, bounded ? data.capacity : 0, 1);
-  const dayWidth = Math.max(scale.pxPerDay, 1);
 
   ctx.save();
   for (const [dayMs, minutes] of data.days) {
     if (minutes <= 0) continue;
     const x = xOf(scale, dayMs);
+    const dayWidth = Math.max(xOf(scale, startOfNextDay(dayMs)) - x, 1);
     const h = Math.max(1, (minutes / ceiling) * height);
     const over = bounded && minutes > data.capacity;
     ctx.fillStyle = over ? withAlpha(palette.error, 0.75) : withAlpha(palette.accent, 0.5);

@@ -2,8 +2,11 @@ import type { Bar, Edge, StatusDef, TaskPath } from '../types';
 import type { DailyLoad } from '../model/capacity';
 import { showDailyTime, timeCell, timeHeading } from '../render/daily-time';
 import type { Row } from '../render/layout';
-import { anchorsFor, routeBetweenRows, type ChartMetrics } from '../render/canvas';
-import { calendarDividers, majorTicks, minorTicks, weekendBands, xOf, type Timescale } from '../render/timescale';
+import { hourRange } from '../render/bar-label';
+import { anchorsFor, barRect, insideBreak, routeBetweenRows, type ChartMetrics } from '../render/canvas';
+import {
+  barBreaks, calendarDividers, majorTicks, minorTicks, nonWorkingBands, rulerLabel, xOf, MAX_TICKS, type Timescale
+} from '../render/timescale';
 import type { Palette } from '../render/theme';
 
 /**
@@ -17,6 +20,7 @@ import type { Palette } from '../render/theme';
 export interface SvgOptions {
   rows: readonly Row[];
   dailyLoad?: DailyLoad | null;
+  baselines?: ReadonlyMap<TaskPath, { startMs: number; endMs: number }>;
   bars: ReadonlyMap<TaskPath, Bar>;
   edges: readonly Edge[];
   scale: Timescale;
@@ -33,6 +37,19 @@ export interface SvgOptions {
   title?: string;
   /** Match the chart: heads are drawn only when the view is showing them. */
   showArrowheads?: boolean;
+}
+
+/** Stop before building a partial ruler or downsampling a PNG beyond readable text. */
+export function graphicSizeProblem(
+  scale: Timescale, range: { startX: number; endX: number }, format: 'svg' | 'png'
+): string | null {
+  if (scale.zoom !== 'hour') return null;
+  const hours = (range.endX - range.startX) * 24 / scale.pxPerDay;
+  if (hours >= MAX_TICKS || (scale.axis && minorTicks(scale, range.startX, range.endX).length === MAX_TICKS) ||
+      (format === 'png' && range.endX - range.startX + 260 > 16_000)) {
+    return 'The hourly chart is too wide to export. Filter to fewer dates or zoom out to Day.';
+  }
+  return null;
 }
 
 /** Escape text for inclusion in XML content or an attribute. */
@@ -92,17 +109,35 @@ export function exportSvg(options: SvgOptions): string {
   const shift = labelWidth - startX;
 
   parts.push(`<g transform="translate(${shift} 0)">`);
-  for (const band of weekendBands(scale, startX, endX)) {
+  const closures = nonWorkingBands(scale, startX, endX);
+  for (const band of closures) {
+    const color = band.holiday ? palette.accent : palette.text;
+    if (band.width === 0) {
+      const y = metrics.headerHeight - 1;
+      const left = Math.max(startX, band.x - 2);
+      const right = Math.min(endX, band.x + 2);
+      parts.push(`<rect x="${left}" y="${metrics.headerHeight}" width="${right - left}" ` +
+        `height="${bodyEnd - metrics.headerHeight}" fill="${color}" opacity="0.14">` +
+        `<title>${escapeXml(band.label)}</title></rect>`);
+      // The canvas clips at the task list. SVG has both columns on one surface.
+      if (band.x >= startX + 5 && band.x <= endX - 5) {
+        parts.push(`<path d="M${band.x - 4} ${y} l3 -6 M${band.x} ${y} l3 -6" stroke="${color}" stroke-width="1.5"/>`);
+      }
+      continue;
+    }
     parts.push(
       `<rect x="${band.x}" y="${metrics.headerHeight}" width="${band.width}" ` +
-        `height="${bodyEnd - metrics.headerHeight}" fill="${palette.nonWorking}" opacity="0.35"/>`
+        `height="${bodyEnd - metrics.headerHeight}" fill="${color}" opacity="${band.holiday ? 0.14 : 0.075}">` +
+        `<title>${escapeXml(band.label)}</title></rect>`
     );
+    if (band.holiday) parts.push(`<rect x="${band.x}" y="${metrics.headerHeight - 2}" ` +
+      `width="${band.width}" height="2" fill="${color}"/>`);
   }
   const ticks = minorTicks(scale, startX, endX).filter((tick) => tick.x < endX);
   for (const tick of ticks) {
     parts.push(
-      `<line x1="${tick.x}" y1="${tick.day ? 16 : 0}" x2="${tick.x}" y2="${bodyEnd}" ` +
-        `stroke="${palette.gridLine}" stroke-width="1"/>`
+      `<line x1="${tick.x}" y1="${tick.day ? 16 : scale.zoom === 'hour' && !tick.midnight ? metrics.headerHeight / 2 : 0}" x2="${tick.x}" y2="${bodyEnd}" ` +
+        `stroke="${tick.midnight ? palette.textMuted : palette.gridLine}" stroke-width="${tick.midnight ? 1.5 : 1}"/>`
     );
     if (tick.day) {
       const centre = tick.x + tick.day.width / 2;
@@ -120,7 +155,7 @@ export function exportSvg(options: SvgOptions): string {
       }
     } else {
       parts.push(
-        `<text x="${tick.x + 3}" y="${metrics.headerHeight - 6}" fill="${palette.textMuted}">` +
+        `<text x="${tick.x + 4}" y="${metrics.headerHeight - 6}" fill="${palette.textMuted}">` +
           `${escapeXml(tick.label)}</text>`
       );
     }
@@ -138,17 +173,19 @@ export function exportSvg(options: SvgOptions): string {
   for (const [index, tick] of majors.entries()) {
     // The first month usually starts to the left of the exported date range.
     const x = Math.max(startX, tick.x) + 4;
-    if (x + tick.label.length * 6 > (majors[index + 1]?.x ?? endX)) continue;
+    const label = rulerLabel(tick, (majors[index + 1]?.x ?? endX) - x, text => text.length * 6);
+    if (!label) continue;
     parts.push(
       `<text x="${x}" y="12" fill="${palette.text}" font-weight="600">` +
-        `${escapeXml(tick.label)}</text>`
+        `${escapeXml(label)}</text>`
     );
   }
   const todayX = xOf(scale, todayMs);
   if (todayX >= startX && todayX <= endX) {
     parts.push(
-      `<line x1="${todayX}" y1="0" x2="${todayX}" y2="${bodyEnd}" ` +
-        `stroke="${palette.today}" stroke-width="1.5"/>`
+      `<line x1="${todayX}" y1="${metrics.headerHeight}" x2="${todayX}" y2="${bodyEnd}" ` +
+        `stroke="${palette.today}" stroke-width="1.5"` +
+        (scale.axis?.closedAt(todayMs) ? ' stroke-dasharray="4 3"><title>Current time in closed hours</title></line>' : '/>')
     );
   }
   parts.push('</g>');
@@ -166,19 +203,12 @@ export function exportSvg(options: SvgOptions): string {
     const toBar = bars.get(edge.to);
     if (!fromBar || !toBar) continue;
 
-    const rectOf = (bar: Bar, index: number) => ({
-      x: xOf(scale, bar.displayStartMs),
-      width: Math.max(xOf(scale, bar.displayEndMs) - xOf(scale, bar.displayStartMs), 2),
-      y: index * metrics.rowHeight + (metrics.rowHeight - metrics.barHeight) / 2,
-      height: metrics.barHeight
-    });
-
     const { from, to } = anchorsFor(
       edge,
       fromBar,
       toBar,
-      rectOf(fromBar, fromIdx),
-      rectOf(toBar, toIdx),
+      barRect(fromBar, fromIdx, scale, metrics),
+      barRect(toBar, toIdx, scale, metrics),
       metrics
     );
     const points = routeBetweenRows(from, to, fromIdx, toIdx, drawable, scale, metrics);
@@ -224,9 +254,21 @@ export function exportSvg(options: SvgOptions): string {
 
     const bar = row.bar;
     if (!bar) return;
-    const barX = xOf(scale, bar.displayStartMs) + shift;
-    const barW = Math.max(xOf(scale, bar.displayEndMs) - xOf(scale, bar.displayStartMs), 2);
-    const barY = y + (metrics.rowHeight - metrics.barHeight) / 2;
+    const rect = barRect(bar, i, scale, metrics);
+    const barX = rect.x + shift;
+    const barW = rect.width;
+    const barY = rect.y + metrics.headerHeight;
+    const baseline = options.baselines?.get(row.id);
+    if (baseline) {
+      const start = Math.max(startX, xOf(scale, baseline.startMs));
+      const end = Math.min(endX, xOf(scale, baseline.endMs));
+      if (end >= start) parts.push(`<rect x="${start + shift}" y="${barY + metrics.barHeight - 1}" ` +
+        `width="${Math.max(2, end - start)}" height="3" fill="${palette.textMuted}" opacity="0.55"/>`);
+    }
+    if (scale.zoom === 'hour' && row.task) {
+      const hidden = insideBreak(bar, scale) ? ' (outside working hours)' : '';
+      parts.push(`<g><title>${escapeXml(row.label + ' — ' + hourRange(row.task, bar) + hidden)}</title>`);
+    }
     const colour =
       row.kind === 'group'
         ? palette.textMuted
@@ -241,6 +283,7 @@ export function exportSvg(options: SvgOptions): string {
         `<path d="M${barX} ${cy - r} L${barX + r} ${cy} L${barX} ${cy + r} L${barX - r} ${cy} Z" ` +
           `fill="${colour}"/>`
       );
+      if (scale.zoom === 'hour' && row.task) parts.push('</g>');
       return;
     }
 
@@ -250,12 +293,21 @@ export function exportSvg(options: SvgOptions): string {
         `stroke="${colour}" stroke-width="1" ` +
         `${inferred ? 'stroke-dasharray="3 3"' : ''}/>`
     );
+    if (scale.zoom === 'hour' && row.kind === 'task') {
+      const breaks = insideBreak(bar, scale) ? [{ x: rect.x + 2, width: 4 }]
+        : barBreaks(closures, rect.x, rect.width);
+      for (const gap of breaks) {
+        parts.push(`<rect x="${gap.x + shift}" y="${barY + 2}" width="${gap.width}" ` +
+          `height="${metrics.barHeight - 4}" fill="${palette.background}" opacity="0.45"/>`);
+      }
+    }
     if (critical.has(row.id)) {
       parts.push(
         `<rect x="${barX - 1}" y="${barY - 1}" width="${barW + 2}" height="${metrics.barHeight + 2}" ` +
           `rx="4" fill="none" stroke="${palette.critical}" stroke-width="2"/>`
       );
     }
+    if (scale.zoom === 'hour' && row.task) parts.push('</g>');
   });
 
   if (daily) {

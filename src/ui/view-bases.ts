@@ -5,6 +5,7 @@ import { tasksFromEntries } from '../data/adapter-bases';
 import { buildBanner } from './toolbar';
 import { TFile } from 'obsidian';
 import type { GanttSettings } from '../settings/defaults';
+import { ZOOM_LEVELS, type ZoomLevel } from '../render/timescale';
 import { resourceGroupLabel } from '../model/filter';
 
 export const GANTT_BASES_VIEW_TYPE = 'tasknotesGanttChart';
@@ -46,7 +47,22 @@ export class GanttBasesView extends BasesView {
     this.chartEl = this.containerEl.createDiv({ cls: 'tng-chart-host' });
   }
 
+  private configuredZoom(): ZoomLevel {
+    const zoom = this.option<ZoomLevel>('zoom', this.plugin.settings.zoom);
+    return ZOOM_LEVELS.includes(zoom) ? zoom : this.plugin.settings.zoom;
+  }
+
+  private active = false;
+
   onload(): void {
+    this.active = true;
+    if (this.config && this.data) this.onDataUpdated();
+  }
+
+  // Bases supplies the view's options with the first query result. Mounting the
+  // wheel listener earlier can apply the vault default to the user's first zoom.
+  private mount(): void {
+    this.viewSettings.zoom = this.configuredZoom();
     this.controller = new GanttController(
       {
         app: this.app,
@@ -55,14 +71,18 @@ export class GanttBasesView extends BasesView {
         onOpenTask: (path) => void this.openTask(path),
         writer: this.plugin.writer,
         dependencyTasks: () => this.plugin.readTasks(),
-        onChanged: () => this.onDataUpdated()
+        onChanged: () => this.onDataUpdated(),
+        onZoom: zoom => this.config?.set('zoom', zoom)
       },
       this.chartEl
     );
-    this.controller.mountHistory(this.bannersEl);
+    const controls = this.bannersEl.createDiv({ cls: 'tng-toolbar' });
+    this.controller.mountHistory(controls);
+    this.controller.mountHours(controls);
   }
 
   onunload(): void {
+    this.active = false;
     this.controller?.dispose();
     this.controller = null;
   }
@@ -85,17 +105,22 @@ export class GanttBasesView extends BasesView {
   }
 
   onDataUpdated(): void {
+    if (!this.active) return;
+    if (!this.controller) this.mount();
     const controller = this.controller;
     if (!controller) return;
 
     // Per-view options override the plugin defaults for this view only.
     const defaults = this.plugin.settings;
+    // Refresh the calendar and other inherited options without replacing this view's zoom mid-gesture.
+    const zoom = this.viewSettings.zoom;
+    Object.assign(this.viewSettings, defaults);
     // Bases reserves groupBy for a structured value. Older charts used a string.
     const legacyGroup = this.config?.get('groupBy');
     this.viewSettings.groupBy = this.option('ganttGroupBy',
       typeof legacyGroup === 'string' ? legacyGroup as GanttSettings['groupBy'] : defaults.groupBy);
     this.viewSettings.sortKey = this.option('sortKey', defaults.sortKey);
-    this.viewSettings.zoom = this.option('zoom', defaults.zoom);
+    this.viewSettings.zoom = controller.zoomControl.pending ? zoom : this.configuredZoom();
     this.viewSettings.showDependencies = this.option('showDependencies', defaults.showDependencies);
     this.viewSettings.showArrowheads = this.option('showArrowheads', defaults.showArrowheads);
     this.viewSettings.rowHeight = defaults.rowHeight;
@@ -105,6 +130,7 @@ export class GanttBasesView extends BasesView {
     controller.refresh();
 
     const tasks = tasksFromEntries(this.data?.data ?? [], {
+      calendarPath: defaults.calendarSource === 'note' ? defaults.calendarNote : undefined,
       catalog: this.plugin.bridge.catalog,
       resolveLink: this.plugin.bridge.resolveLink,
       getFrontmatter: (path) => {
@@ -130,7 +156,7 @@ export class GanttBasesView extends BasesView {
     if (status.mode !== 'api') buildBanner(this.bannersEl, status.reason, 'warn');
 
     const blocked = this.plugin.writer.blockedReason();
-    if (blocked !== null && status.mode === 'api') buildBanner(this.bannersEl, blocked, 'warn');
+    if (blocked !== null && (status.mode === 'api' || this.plugin.calendarProblem)) buildBanner(this.bannersEl, blocked, 'warn');
 
     const capacity = this.controller?.capacityResult ?? null;
     if (capacity && capacity.unestimatedTotal > 0) {
@@ -218,7 +244,7 @@ export function ganttViewOptions(resourceField: () => string) {
           displayName: 'Timescale',
           type: 'dropdown',
           default: 'week',
-          options: { day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter' }
+          options: { hour: 'Hour', day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter' }
         },
         {
           key: 'showDependencies',

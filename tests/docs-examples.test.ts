@@ -14,6 +14,11 @@ const files = ['README.md', ...readdirSync('docs').map((f) => `docs/${f}`)].filt
 );
 
 describe('tngantt examples in the docs', () => {
+  it('shows the same calendar frontmatter as the copyable Workshop note', () => {
+    const [frontmatter] = readFileSync('docs/examples/Workshop.md', 'utf8').split('\n\n');
+    expect(readFileSync('docs/user-guide.md', 'utf8')).toContain('```yaml\n' + frontmatter + '\n```');
+  });
+
   const examples = files.flatMap((file) =>
     [...readFileSync(file, 'utf8').matchAll(/```tngantt\n([\s\S]*?)```/g)].map((m, i) => ({
       where: `${file} #${i + 1}`,

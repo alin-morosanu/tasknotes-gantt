@@ -3,6 +3,8 @@ import manifest from '../../manifest.json';
 import type { RawDependency, RelType, TaskPath } from '../types';
 import { sameDependency, sameDependencyList, type DependencyLink } from '../model/dependencies';
 import type { TaskDatePatch, ReversiblePatch } from '../model/reschedule';
+import { parseTaskDate } from '../model/dates';
+import { invertedDates, type GeometryOptions } from '../model/geometry';
 import type { TaskNotesBridge } from './tasknotes';
 import type { MutationContext, TaskNotesRuntimeApi } from './tasknotes-api';
 import { cancelled, UnverifiedWrite, WriteHistory, type Edit, type WriteResult } from './history';
@@ -11,16 +13,29 @@ export const WRITE_SOURCE = manifest.id;
 const ECHO_WINDOW_MS = 2500;
 const CONCURRENCY = 4;
 
+function dateFields(patch: TaskDatePatch): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  // TaskNotes distinguishes omission (keep), undefined (remove) and explicit blanks.
+  for (const key of ['scheduled', 'due'] as const) {
+    if (patch[key] !== undefined) fields[key] = patch[key] ?? patch.blankDates?.[key];
+  }
+  return fields;
+}
+
 export interface WriteOptions {
   label: string;
   /** The caller has already shown the user a preview and received confirmation. */
   preconfirmed?: boolean;
+  /** A sub-day edit adds a time to a date-only or missing field. */
+  confirmTimes?: boolean;
   reason?: string;
 }
 
 export interface WriterHost {
   bridge: TaskNotesBridge;
   isSafeMode: () => boolean;
+  calendarProblem?: () => string | null;
+  dateOptions: () => Pick<GeometryOptions, 'calendar' | 'dueDateInclusive'>;
   confirmThreshold: () => number;
   confirm: (label: string, descriptions: string[]) => Promise<boolean>;
 }
@@ -58,6 +73,8 @@ export class GanttWriter {
   }
 
   blockedReason(): string | null {
+    const calendarProblem = this.host.calendarProblem?.();
+    if (calendarProblem) return calendarProblem;
     if (this.host.isSafeMode()) return 'Safe mode is on — the Gantt is read-only.';
     if (!this.host.bridge.isWritable || !this.host.bridge.api) return this.host.bridge.status.reason;
     return null;
@@ -72,17 +89,40 @@ export class GanttWriter {
   async apply(patches: readonly ReversiblePatch[], options: WriteOptions): Promise<WriteResult> {
     if (!patches.length) return { written: 0, failed: [], cancelled: false };
     if (this.blocked()) return cancelled();
-    if (!options.preconfirmed && patches.length > this.host.confirmThreshold()) {
-      const approved = await this.host.confirm(options.label, patches.map((p) => p.description));
+    if (options.confirmTimes || (!options.preconfirmed && patches.length > this.host.confirmThreshold())) {
+      const label = options.confirmTimes ? 'Add clock times and apply changes?' : options.label;
+      const approved = await this.host.confirm(label, patches.map(p => options.confirmTimes
+        ? `${p.patch.path} — ${p.description}` : p.description));
       if (!approved || this.blocked()) return cancelled();
     }
     const edits = patches
       .filter(({ patch }) => patch.scheduled !== undefined || patch.due !== undefined)
-      .map(({ patch, inverse }) => ({
-        path: patch.path,
-        run: () => this.writeDate(patch, options.reason ?? options.label),
-        revert: () => this.writeDate(inverse, `undo ${options.label}`)
-      }));
+      .map(({ patch, inverse }): Edit => {
+        const path = patch.path;
+        const before = dateFields(inverse);
+        const after = dateFields(patch);
+        const preflight = async (undo: boolean) => {
+          const current = await this.host.bridge.readDates(path);
+          const expected = undo ? after : before;
+          for (const key of ['scheduled', 'due'] as const) {
+            if ((key in after) !== (key in before) || (key in after && current[key] !== expected[key])) {
+              throw new Error(`The ${key} value in ${path} changed. Check the task note and refresh the chart.`);
+            }
+          }
+          const result = { ...current, ...(undo ? before : after) };
+          const { calendar, dueDateInclusive } = this.host.dateOptions();
+          if (invertedDates(parseTaskDate(result.scheduled), parseTaskDate(result.due), calendar, dueDateInclusive)) {
+            throw new Error(`${path} would finish before it starts. Check the dates and refresh the chart.`);
+          }
+        };
+        const write = async (undo: boolean) => {
+          // A later note may change while earlier members of a large batch are written.
+          if (patches.length > 1) await preflight(undo);
+          const reason = undo ? `undo ${options.label}` : options.reason ?? options.label;
+          await this.mutate(path, reason, (tasks, ctx) => tasks.update(path, undo ? before : after, ctx));
+        };
+        return { path, preflight, run: () => write(false), revert: () => write(true) };
+      });
     return this.history.apply(options.label, edits, CONCURRENCY);
   }
 
@@ -114,13 +154,6 @@ export class GanttWriter {
       this.inFlight.delete(correlationId);
       this.recent.set(correlationId, Date.now() + ECHO_WINDOW_MS);
     }
-  }
-
-  private writeDate(patch: TaskDatePatch, reason: string): Promise<void> {
-    const fields: Record<string, unknown> = {};
-    if (patch.scheduled !== undefined) fields['scheduled'] = patch.scheduled;
-    if (patch.due !== undefined) fields['due'] = patch.due;
-    return this.mutate(patch.path, reason, (tasks, ctx) => tasks.update(patch.path, fields, ctx));
   }
 
   /** Follow only the proposed predecessor's upstream chain, including notes outside the chart. */

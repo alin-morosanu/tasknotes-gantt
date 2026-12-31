@@ -1,4 +1,4 @@
-import { MINUTE_MS, addDays, startOfDay } from './dates';
+import { MINUTE_MS, addDays, startOfDay, startOfNextDay, formatTaskDate } from './dates';
 
 /**
  * A working calendar: which days count as work, and which part of each day.
@@ -7,7 +7,21 @@ import { MINUTE_MS, addDays, startOfDay } from './dates';
  * time, so a 480-minute estimate spans one working day rather than eight hours that
  * might land on a Sunday night.
  */
+export interface WorkInterval {
+  /** Local minutes after midnight, start inclusive and end exclusive. */
+  start: number;
+  end: number;
+}
+
+export interface WorkWindow {
+  startMs: number;
+  endMs: number;
+}
+
 export interface WorkingCalendar {
+  /** When omitted, the legacy start and end describe a single shift. */
+  intervals?: readonly WorkInterval[];
+  holidayNames?: ReadonlyMap<string, string>;
   /** Indexed by `Date.getDay()`, 0 = Sunday. */
   workdays: readonly boolean[];
   /** Minutes past local midnight when the working day starts. */
@@ -34,155 +48,162 @@ export const DEFAULT_CALENDAR: WorkingCalendar = {
  */
 const MAX_DAY_STEPS = 20_000;
 
-function dateKey(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+export function validIntervals(intervals: readonly WorkInterval[]): boolean {
+  let previousEnd = 0;
+  if (!intervals.length) return false;
+  for (const interval of intervals) {
+    if (!interval || !Number.isInteger(interval.start) || !Number.isInteger(interval.end) ||
+      interval.start < previousEnd || interval.start >= interval.end || interval.end > 1440) return false;
+    previousEnd = interval.end;
+  }
+  return true;
 }
 
-/**
- * Repair a calendar that would make progress impossible.
- *
- * A user can switch every weekday off, or drag the day end before the day start.
- * Rather than throwing or hanging, fall back to something usable.
- */
+export function shifts(cal: WorkingCalendar): readonly WorkInterval[] {
+  return cal.intervals ?? [{ start: cal.dayStartMinutes, end: cal.dayEndMinutes }];
+}
+
+/** Damaged saved data still needs a bounded, usable calendar. Editors validate before saving. */
 export function normalizeCalendar(cal: WorkingCalendar): WorkingCalendar {
-  const hasWorkday = cal.workdays.some(Boolean);
-  const validWindow = cal.dayEndMinutes > cal.dayStartMinutes;
-  if (hasWorkday && validWindow) return cal;
+  const validWeek = cal.workdays.length === 7 && cal.workdays.some(Boolean);
+  const valid = validIntervals(shifts(cal));
+  if (valid && validWeek) return cal;
+  const legacy = [{ start: cal.dayStartMinutes, end: cal.dayEndMinutes }];
+  const intervals = valid ? shifts(cal) : validIntervals(legacy) ? legacy : shifts(DEFAULT_CALENDAR);
   return {
-    ...cal,
-    workdays: hasWorkday ? cal.workdays : [true, true, true, true, true, true, true],
-    dayStartMinutes: validWindow ? cal.dayStartMinutes : DEFAULT_CALENDAR.dayStartMinutes,
-    dayEndMinutes: validWindow ? cal.dayEndMinutes : DEFAULT_CALENDAR.dayEndMinutes
+    ...cal, intervals,
+    workdays: validWeek ? cal.workdays : [true, true, true, true, true, true, true],
+    dayStartMinutes: intervals[0]!.start,
+    dayEndMinutes: intervals[intervals.length - 1]!.end
   };
 }
 
-/** Working minutes available in a single working day. */
+/** Nominal size of a workday, used for duration labels and float. */
 export function minutesPerDay(cal: WorkingCalendar): number {
-  return cal.dayEndMinutes - cal.dayStartMinutes;
+  return shifts(cal).reduce((total, shift) => total + shift.end - shift.start, 0);
 }
 
 export function isWorkday(cal: WorkingCalendar, ms: number): boolean {
-  if (cal.workdays[new Date(ms).getDay()] !== true) return false;
-  return !cal.holidays.has(dateKey(ms));
+  return cal.workdays[new Date(ms).getDay()] === true &&
+    (!cal.holidays.size || !cal.holidays.has(formatTaskDate(ms, true)));
 }
 
-/** Local instant at which the working day containing `ms` begins. */
+/** Construct local wall time, including midnight at the end of the day. */
+export function localMinute(ms: number, minutes: number): number {
+  const date = new Date(ms);
+  date.setHours(0, minutes, 0, 0);
+  return date.getTime();
+}
+
+/** Use the first real opening and last real close on a clock-change day.
+ * A local time alone can skip an opening or select the first of two closes.
+ * A closed date still keeps its authored day, with the nominal endpoints. */
 export function startOfWorkday(cal: WorkingCalendar, ms: number): number {
-  return startOfDay(ms) + cal.dayStartMinutes * MINUTE_MS;
+  return workWindows(cal, ms)[0]?.startMs ??
+    localMinute(ms, cal.intervals?.[0]?.start ?? cal.dayStartMinutes);
 }
 
-/** Local instant at which the working day containing `ms` ends. */
 export function endOfWorkday(cal: WorkingCalendar, ms: number): number {
-  return startOfDay(ms) + cal.dayEndMinutes * MINUTE_MS;
+  const windows = workWindows(cal, ms);
+  const hours = cal.intervals;
+  return windows[windows.length - 1]?.endMs ??
+    localMinute(ms, hours?.[hours.length - 1]?.end ?? cal.dayEndMinutes);
 }
 
 /**
- * Move forward to the next instant that is inside a working window.
- * An instant already inside one is returned unchanged.
+ * Actual open spans on one local day. Split at a clock change before clipping
+ * shifts, so a missing hour contributes nothing and a repeated hour counts twice.
  */
+export function workWindows(cal: WorkingCalendar, ms: number): WorkWindow[] {
+  if (!isWorkday(cal, ms)) return [];
+  const day = startOfDay(ms);
+  const end = startOfNextDay(day);
+  const windows: WorkWindow[] = [];
+  const hours = shifts(cal);
+  const append = (from: number, to: number) => {
+    const clock = new Date(from);
+    const zero = from - (clock.getHours() * 60 + clock.getMinutes()) * MINUTE_MS;
+    for (const shift of hours) {
+      const startMs = Math.max(from, zero + shift.start * MINUTE_MS);
+      const endMs = Math.min(to, zero + shift.end * MINUTE_MS);
+      if (startMs >= endMs) continue;
+      const last = windows[windows.length - 1];
+      if (last?.endMs === startMs) last.endMs = endMs;
+      else windows.push({ startMs, endMs });
+    }
+  };
+  const offset = new Date(day).getTimezoneOffset();
+  if (offset === new Date(end - 1).getTimezoneOffset()) {
+    append(day, end);
+  } else {
+    let low = day;
+    let high = end;
+    while (high - low > MINUTE_MS) {
+      const mid = low + Math.floor((high - low) / (2 * MINUTE_MS)) * MINUTE_MS;
+      if (new Date(mid).getTimezoneOffset() === offset) low = mid;
+      else high = mid;
+    }
+    append(day, high);
+    append(high, end);
+  }
+  return windows;
+}
+
+/** Walk in either direction. The day cursor is separate from the instant:
+ * the end of a 24-hour shift is the next day's midnight. */
+function walk(calendar: WorkingCalendar, ms: number, minutes: number, direction: 1 | -1): number {
+  const cal = normalizeCalendar(calendar);
+  let remaining = minutes * MINUTE_MS;
+  let day = startOfDay(direction > 0 ? ms : ms - 1);
+  for (let count = 0; count < MAX_DAY_STEPS; count++) {
+    const windows = workWindows(cal, day);
+    if (direction < 0) windows.reverse();
+    for (const { startMs, endMs } of windows) {
+      const cursor = direction > 0 ? Math.max(ms, startMs) : Math.min(ms, endMs);
+      const available = direction > 0 ? endMs - cursor : cursor - startMs;
+      if (available <= 0) continue;
+      if (remaining <= available) return cursor + direction * remaining;
+      remaining -= available;
+    }
+    day = startOfDay(addDays(day, direction));
+  }
+  return day;
+}
+
 export function snapForward(cal: WorkingCalendar, ms: number): number {
-  const c = normalizeCalendar(cal);
-  let cursor = ms;
-  for (let step = 0; step < MAX_DAY_STEPS; step += 1) {
-    if (isWorkday(c, cursor)) {
-      const start = startOfWorkday(c, cursor);
-      const end = endOfWorkday(c, cursor);
-      if (cursor < start) return start;
-      if (cursor < end) return cursor;
-    }
-    cursor = startOfDay(addDays(cursor, 1));
-  }
-  return cursor;
+  return walk(cal, ms, 0, 1);
 }
 
-/**
- * Move backward to the previous instant inside a working window.
- * An instant already inside one is returned unchanged.
- */
 export function snapBackward(cal: WorkingCalendar, ms: number): number {
-  const c = normalizeCalendar(cal);
-  let cursor = ms;
-  for (let step = 0; step < MAX_DAY_STEPS; step += 1) {
-    if (isWorkday(c, cursor)) {
-      const start = startOfWorkday(c, cursor);
-      const end = endOfWorkday(c, cursor);
-      if (cursor > end) return end;
-      if (cursor > start) return cursor;
-    }
-    // Land at the end of the previous day, then re-test.
-    cursor = endOfWorkday(c, addDays(startOfDay(cursor), -1));
-  }
-  return cursor;
+  return walk(cal, ms, 0, -1);
 }
 
-/**
- * Advance `minutes` of working time from `fromMs`.
- *
- * Zero minutes is a milestone and stays exactly where it is, without being snapped
- * into a working window — a deadline at midnight on a Sunday is still that deadline.
- */
 export function addWorkMinutes(cal: WorkingCalendar, fromMs: number, minutes: number): number {
-  if (minutes === 0) return fromMs;
-  if (minutes < 0) return subWorkMinutes(cal, fromMs, -minutes);
-
-  const c = normalizeCalendar(cal);
-  let cursor = snapForward(c, fromMs);
-  let remaining = minutes;
-
-  for (let step = 0; step < MAX_DAY_STEPS; step += 1) {
-    const end = endOfWorkday(c, cursor);
-    const available = (end - cursor) / MINUTE_MS;
-    if (available >= remaining) return cursor + remaining * MINUTE_MS;
-    remaining -= available;
-    cursor = snapForward(c, startOfDay(addDays(cursor, 1)));
-  }
-  return cursor;
+  // A milestone at midnight on Sunday stays exactly where it is.
+  return minutes === 0 ? fromMs : walk(cal, fromMs, Math.abs(minutes), minutes > 0 ? 1 : -1);
 }
 
-/** Rewind `minutes` of working time from `fromMs`. */
 export function subWorkMinutes(cal: WorkingCalendar, fromMs: number, minutes: number): number {
-  if (minutes === 0) return fromMs;
-  if (minutes < 0) return addWorkMinutes(cal, fromMs, -minutes);
-
-  const c = normalizeCalendar(cal);
-  let cursor = snapBackward(c, fromMs);
-  let remaining = minutes;
-
-  for (let step = 0; step < MAX_DAY_STEPS; step += 1) {
-    const start = startOfWorkday(c, cursor);
-    const available = (cursor - start) / MINUTE_MS;
-    if (available >= remaining) return cursor - remaining * MINUTE_MS;
-    remaining -= available;
-    cursor = snapBackward(c, endOfWorkday(c, addDays(startOfDay(cursor), -1)));
-  }
-  return cursor;
+  return addWorkMinutes(cal, fromMs, -minutes);
 }
 
-/**
- * Working minutes between two instants. Negative when `toMs` precedes `fromMs`, so it
- * is a true inverse of `addWorkMinutes` for float and variance arithmetic.
- */
-export function workMinutesBetween(cal: WorkingCalendar, fromMs: number, toMs: number): number {
-  if (fromMs === toMs) return 0;
-  if (toMs < fromMs) return -workMinutesBetween(cal, toMs, fromMs);
-
-  const c = normalizeCalendar(cal);
-  const start = snapForward(c, fromMs);
-  // A span that ends before the next working window contains no working time at all.
-  if (start >= toMs) return 0;
-
-  let cursor = start;
+/** Clip a task to the open parts of one day. Shared by load and scheduling. */
+export function workMinutesOnDay(cal: WorkingCalendar, day: number, from: number, to: number): number {
   let total = 0;
+  for (const { startMs, endMs } of workWindows(cal, day)) {
+    total += Math.max(0, Math.min(endMs, to) - Math.max(startMs, from));
+  }
+  return total / MINUTE_MS;
+}
 
-  for (let step = 0; step < MAX_DAY_STEPS; step += 1) {
-    const end = endOfWorkday(c, cursor);
-    if (toMs <= end) return total + (toMs - cursor) / MINUTE_MS;
-    total += (end - cursor) / MINUTE_MS;
-    const next = snapForward(c, startOfDay(addDays(cursor, 1)));
-    if (next >= toMs) return total;
-    cursor = next;
+export function workMinutesBetween(cal: WorkingCalendar, fromMs: number, toMs: number): number {
+  if (toMs < fromMs) return -workMinutesBetween(cal, toMs, fromMs);
+  const c = normalizeCalendar(cal);
+  let total = 0;
+  let day = startOfDay(fromMs);
+  for (let i = 0; i < MAX_DAY_STEPS && day < toMs; i++) {
+    total += workMinutesOnDay(c, day, fromMs, toMs);
+    day = startOfNextDay(day);
   }
   return total;
 }

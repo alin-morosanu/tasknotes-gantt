@@ -265,23 +265,37 @@ export class TaskNotesBridge {
     }
   }
 
-  private async dependencyNote(path: string): Promise<{ frontmatter: unknown; field: string }> {
+  /** Read the actual note, since the metadata cache may lag behind an editor or sync. */
+  private async taskFrontmatter(
+    path: string, keys: ('scheduled' | 'due' | 'blockedBy')[]
+  ): Promise<Record<string, unknown>> {
     const api = this.api;
     const file = this.app.vault.getFileByPath(path);
     if (!api || !file || file.extension !== 'md') throw new Error('TaskNotes or the task is unavailable.');
     const info = getFrontMatterInfo(await this.app.vault.read(file));
-    const field = api.model.config().fieldMapping?.['blockedBy'] ?? DEFAULT_FIELD_MAPPING.blockedBy;
-    if (file.path !== path || field !== this.catalog.fieldMapping.blockedBy || api !== this.api) {
+    const mapping = api.model.config().fieldMapping;
+    if (file.path !== path || api !== this.api ||
+        keys.some(key => (mapping?.[key] ?? DEFAULT_FIELD_MAPPING[key]) !== this.catalog.fieldMapping[key])) {
       throw new Error('The task or field mapping changed. Refresh the chart before editing.');
     }
-    return { frontmatter: info.exists ? parseYaml(info.frontmatter) : {}, field };
+    const raw: unknown = info.exists ? parseYaml(info.frontmatter) : {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('Could not verify the task properties. Check the task note.');
+    }
+    return raw as Record<string, unknown>;
+  }
+
+  async readDates(path: string): Promise<{ scheduled: unknown; due: unknown }> {
+    const data = await this.taskFrontmatter(path, ['scheduled', 'due']);
+    const { scheduled, due } = this.catalog.fieldMapping;
+    if (scheduled === due) throw new Error('The start and due properties must have different names.');
+    return { scheduled: data[scheduled], due: data[due] };
   }
 
   /** Read the upstream links without requiring unrelated notes to be writable. */
   async readPredecessors(path: string): Promise<string[]> {
-    const { frontmatter, field } = await this.dependencyNote(path);
-    if (!frontmatter || typeof frontmatter !== 'object') return [];
-    const raw: unknown = (frontmatter as Record<string, unknown>)[field];
+    const frontmatter = await this.taskFrontmatter(path, ['blockedBy']);
+    const raw = frontmatter[this.catalog.fieldMapping.blockedBy];
     const parents: string[] = [];
     for (const entry of Array.isArray(raw) ? raw : [raw]) {
       const dep = normalizeDependency(entry);
@@ -296,8 +310,8 @@ export class TaskNotesBridge {
     const api = this.api;
     if (!api) throw new Error('TaskNotes is unavailable.');
     const task = await api.tasks.get(path);
-    const { frontmatter, field } = await this.dependencyNote(path);
-    return checkedDependencies(path, task, frontmatter, field);
+    const frontmatter = await this.taskFrontmatter(path, ['blockedBy']);
+    return checkedDependencies(path, task, frontmatter, this.catalog.fieldMapping.blockedBy);
   }
 
   /** Resolve a link target to a vault path, or null when the link is dangling. */

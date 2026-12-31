@@ -2,6 +2,7 @@ import { setIcon } from 'obsidian';
 import type { StatusDef } from '../types';
 import type { Row } from '../render/layout';
 import { visibleRows } from '../render/layout';
+import { hourRange } from '../render/bar-label';
 import { barDurationDays } from '../model/geometry';
 import type { WorkingCalendar } from '../model/calendar';
 
@@ -17,7 +18,8 @@ export interface GridHost {
   rowHeight: number;
   headerHeight: number;
   statuses: () => readonly StatusDef[];
-  calendar: WorkingCalendar;
+  calendar: () => WorkingCalendar;
+  hourly: () => boolean;
   onToggleGroup: (id: string) => void;
   /** Switch a whole group's tasks in or out of the chart. */
   onToggleGroupVisible: (id: string) => void;
@@ -131,6 +133,11 @@ export class TaskGrid {
   setRows(rows: readonly Row[]): void {
     this.rows = rows;
     this.renderHeader();
+    this.render();
+  }
+
+  previewRows(rows: readonly Row[]): void {
+    this.rows = rows;
     this.render();
   }
 
@@ -319,8 +326,9 @@ export class TaskGrid {
         start.setText('');
         end.addClass('is-milestone');
       }
-      const days = barDurationDays(bar, this.host.calendar);
-      el.title = `${row.label}\n${startText} to ${endText}${
+      const days = barDurationDays(bar, this.host.calendar());
+      const range = this.host.hourly() && row.task ? hourRange(row.task, bar) : startText + ' to ' + endText;
+      el.title = `${row.label}\n${range}${
         bar.kind === 'milestone' ? ' (milestone)' : ` — ${days.toFixed(days < 10 ? 1 : 0)}d`
       }${inferred ? '\nDates partly inferred from the estimate.' : ''}${
         bar.problem ? `\n${bar.problem}` : ''

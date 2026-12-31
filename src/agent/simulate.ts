@@ -1,8 +1,8 @@
-import type { GanttTask, TaskDate, TaskNotesCatalog, TaskPath } from '../types';
+import type { GanttTask, TaskNotesCatalog, TaskPath } from '../types';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
-import { computeBars } from '../model/geometry';
+import { computeBars, invertedDates } from '../model/geometry';
 import { parseTaskDate } from '../model/dates';
-import { planDrag } from '../model/reschedule';
+import { planDrag, type TaskDatePatch } from '../model/reschedule';
 import type { ProposalIssue, ResolvedOperation } from './proposal';
 
 /**
@@ -19,10 +19,6 @@ export interface SimulationResult {
   errors: ProposalIssue[];
   /** Paths the proposal actually changed. */
   touched: Set<TaskPath>;
-}
-
-function dateFrom(value: string): TaskDate | null {
-  return parseTaskDate(value);
 }
 
 export function simulate(
@@ -54,51 +50,41 @@ export function simulate(
     }
 
     switch (entry.op.op) {
+      case 'shift':
       case 'set_dates': {
+        let patch: Pick<TaskDatePatch, 'scheduled' | 'due'>;
+        if (entry.op.op === 'shift') {
+          const bar = bars.get(entry.path);
+          if (!bar) {
+            errors.push({ operation: entry.index, message: 'This task has no position to shift.' });
+            continue;
+          }
+          const planned = planDrag(task, bar, 'move', entry.op.days);
+          if (!planned) {
+            errors.push({ operation: entry.index, message: 'Shift would change nothing.' });
+            continue;
+          }
+          patch = planned.patch;
+        } else {
+          patch = entry.op;
+        }
+
+        const unsafe = (['scheduled', 'due'] as const).some(key =>
+          patch[key] !== undefined && task.invalidDates?.[key]);
+        if (unsafe || invertedDates(task.scheduled, task.due, cal, settings.dueDateInclusive)) {
+          errors.push({ operation: entry.index, message: 'Correct the task dates before editing. Undo cannot restore them.' });
+          continue;
+        }
         const next = { ...task };
-        if (entry.op.scheduled !== undefined) {
-          next.scheduled = entry.op.scheduled === null ? null : dateFrom(entry.op.scheduled);
-        }
-        if (entry.op.due !== undefined) {
-          next.due = entry.op.due === null ? null : dateFrom(entry.op.due);
-        }
-        if (
-          next.scheduled !== null &&
-          next.due !== null &&
-          next.due.ms < next.scheduled.ms
-        ) {
+        if (patch.scheduled !== undefined) next.scheduled = parseTaskDate(patch.scheduled);
+        if (patch.due !== undefined) next.due = parseTaskDate(patch.due);
+        if (next.scheduled && next.due && invertedDates(next.scheduled, next.due, cal, settings.dueDateInclusive)) {
           errors.push({
             operation: entry.index,
             message: `Due date ${next.due.raw} falls before the start ${next.scheduled.raw}.`,
             hint: 'Swap them, or set only the one you meant to move.'
           });
           continue;
-        }
-        byPath.set(entry.path, next);
-        touched.add(entry.path);
-        break;
-      }
-
-      case 'shift': {
-        const bar = bars.get(entry.path);
-        if (!bar) {
-          errors.push({ operation: entry.index, message: 'This task has no position to shift.' });
-          continue;
-        }
-        // The same code a drag on the chart runs, so a shift here and a drag there
-        // land in the same place — including materializing an inferred date.
-        const planned = planDrag(task, bar, 'move', entry.op.days);
-        if (planned === null) {
-          errors.push({ operation: entry.index, message: 'Shift would change nothing.' });
-          continue;
-        }
-        const next = { ...task };
-        if (planned.patch.scheduled !== undefined) {
-          next.scheduled =
-            planned.patch.scheduled === null ? null : dateFrom(planned.patch.scheduled);
-        }
-        if (planned.patch.due !== undefined) {
-          next.due = planned.patch.due === null ? null : dateFrom(planned.patch.due);
         }
         byPath.set(entry.path, next);
         touched.add(entry.path);

@@ -1,5 +1,5 @@
 import type { Bar, GanttTask, TaskDate, TaskPath } from '../types';
-import { formatTaskDate, parseTaskDate, startOfDay } from './dates';
+import { formatTaskDate, parseTaskDate, startOfDay, startOfNextDay } from './dates';
 import {
   minutesPerDay,
   normalizeCalendar,
@@ -55,8 +55,16 @@ export function readBaseline(
   const start = parseTaskDate(task.extra[fields.start]);
   const end = parseTaskDate(task.extra[fields.end]);
   if (start === null || end === null) return null;
-  if (end.ms < start.ms) return null;
+  if ((end.dateOnly ? startOfNextDay(end.ms) - 1 : end.ms) < start.ms) return null;
   return { start, end, rawStart: start.raw, rawEnd: end.raw };
+}
+
+/** Convert a stored baseline to display instants before either renderer sees it. */
+export function baselineExtent(baseline: Baseline, inclusive: boolean): { startMs: number; endMs: number } {
+  return {
+    startMs: baseline.start.ms,
+    endMs: baseline.end.dateOnly && inclusive ? startOfNextDay(baseline.end.ms) : baseline.end.ms
+  };
 }
 
 export interface Variance {
@@ -117,9 +125,7 @@ export interface BaselinePatch {
 /**
  * Build the snapshot for one task from its current bar.
  *
- * Written as all-day values: the baseline records which days were planned, and a
- * time-of-day derived from working-hours arithmetic would imply a precision the plan
- * never had.
+ * Preserve the author's times. All-day ranges remain dates at every zoom.
  */
 export function planBaseline(
   task: GanttTask,
@@ -127,9 +133,12 @@ export function planBaseline(
   fields: BaselineFields = DEFAULT_BASELINE_FIELDS
 ): BaselinePatch {
   const existing = readBaseline(task, fields);
-  const start = formatTaskDate(startOfDay(bar.displayStartMs), true);
-  // The drawn end is exclusive — the start of the day after — so step back inside it.
-  const end = formatTaskDate(startOfDay(bar.displayEndMs - 1), true);
+  const point = bar.kind === 'milestone' ? (task.due ?? task.scheduled)?.raw : undefined;
+  const timed = task.scheduled?.dateOnly === false || task.due?.dateOnly === false;
+  const start = point ?? task.scheduled?.raw ?? (timed
+    ? new Date(bar.startMs).toISOString() : formatTaskDate(startOfDay(bar.displayStartMs), true));
+  const end = point ?? task.due?.raw ?? (timed
+    ? new Date(bar.endMs).toISOString() : formatTaskDate(startOfDay(bar.displayEndMs - 1), true));
   return {
     path: task.path,
     start,

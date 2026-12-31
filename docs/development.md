@@ -73,6 +73,22 @@ Shared fixtures:
 - `tests/fixtures/tasks.ts` — records and a catalog taken from a real vault, covering
   both authored `blockedBy` shapes, blank frontmatter values, due-only tasks,
   zero-estimate milestones, dangling project links and a missing title.
+- `tests/fixtures/workshop.ts` — a six-day calendar with lunch and a named holiday.
+  [Workshop.md](examples/Workshop.md) contains the same calendar for a scratch vault.
+
+### Testing local time
+
+For calendar or timeline changes, run the suite in several time zones. London
+and Berlin repeat different hours, Lord Howe changes by half an hour and
+Santiago can skip midnight. Check that the next day's ruler and daily workload
+both start at local midnight again.
+
+```sh
+for zone in UTC Europe/London Europe/Berlin Australia/Lord_Howe America/Santiago
+do
+  TZ="$zone" npm test || break
+done
+```
 
 ### What is worth testing
 

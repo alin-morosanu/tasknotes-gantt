@@ -5,6 +5,8 @@ the plan those fields already describe, and lets you change it by dragging.
 
 - [Getting started](#getting-started)
 - [Reading the chart](#reading-the-chart)
+- [Zooming to hours](#zooming-to-hours)
+- [Setting up a working calendar](#setting-up-a-working-calendar)
 - [Filtering and grouping](#filtering-and-grouping)
 - [Editing the plan](#editing-the-plan)
 - [Critical path and conflicts](#critical-path-and-conflicts)
@@ -56,15 +58,15 @@ project note. It is read-only by default. See
 | --- | --- |
 | Solid bar | Both `scheduled` and `due` are set. This is a real plan. |
 | Hollow, dashed bar | At least one date was **inferred**. Nothing in the note says this. |
-| Diamond | A milestone: `timeEstimate: 0`, or the same start and end date. |
+| Diamond | A milestone, usually `timeEstimate: 0` or `ganttMilestone: true`. |
 | Red bar with a warning | `due` falls before `scheduled`. Only you know which is wrong. |
 
 Bar colour comes from **your** TaskNotes statuses, so a chart matches the colours on
 your Kanban board.
 
-A bar is drawn across the whole days it covers. A task scheduled and due on the same
-date occupies one full day column, not the eight working hours it literally spans —
-otherwise it would be an invisible sliver.
+An all-day task scheduled and due on the same date fills one day column.
+Explicit times keep their positions. At **Hour**, a bar with one date and a
+time estimate also shows the calculated endpoint.
 
 ### Inferred dates
 
@@ -76,16 +78,17 @@ Most vaults are not fully scheduled. Where a date is missing, the chart works on
 - **No `timeEstimate` either** — the default duration from settings is used.
 
 These bars are drawn hollow and dashed, and their dates appear dimmed and italic in the
-grid, because a guess should never look like something you decided. Dragging one is how
-it becomes real: the guess is the starting point, and the drag writes actual dates to
-the note.
+grid. Moving a timed task with only one date keeps the other end estimated.
+Resize an inferred edge to set that date explicitly. Review the preview before saving.
 
 ### The rest of the chart
 
-- A **red vertical line** marks today.
+- A **red vertical line** marks today. At **Hour** it follows the current minute.
 - **Month dividers** run from the ruler through the chart. A heavier line marks
   the start of each year. Both appear at every zoom level and in SVG and PNG exports.
-- **Weekends** are shaded, at day and week zoom.
+- **Days off** follow the working calendar. At Hour you also see breaks and
+  closed hours. Hover over the ruler to read the holiday name or closed period.
+  Quarter omits the repeating weekly shading to keep the chart legible.
 - At **Day** zoom the weekday sits above the date. **Planned time** below the
   chart adds up the estimates for unfinished tasks. For example, `2h25` means
   2 hours and 25 minutes. A dash means no estimated work falls on that day.
@@ -103,6 +106,115 @@ the note.
   link.
 - A task whose bar is off screen gets a **small arrow** at that edge of the timeline,
   in its status colour. Click it to scroll there.
+
+## Zooming to hours
+
+Use the **Timescale** dropdown or the zoom buttons. Over the bars, hold Ctrl or
+Cmd while scrolling to zoom around the pointer. A two-finger pinch also zooms.
+The dropdown follows the ruler both ways through **Quarter → Month → Week → Day
+→ Hour**. Ordinary scrolling moves the viewport. Zooming keeps the current
+selection and Undo history and leaves task notes untouched.
+
+Hour starts at 48 pixels per hour. A task from 09:15 to 10:45 covers 90 minutes.
+Clock labels follow local time, including skipped and repeated hours when the
+clocks change. **Today** brings the current time into view. The daily
+**Planned time** row is available at **Day**.
+
+In this example, **Assemble the frame** runs from 12:00 to 15:00. The shaded
+hour in the middle is lunch. The team has two hours of work to do.
+
+![Full-day timeline showing the 09:15–10:45 review and the 13:00–14:00 break during assembly.](images/workshop-full.png)
+
+**Working hours only** appears at Hour. Turn it on to collapse closed periods
+in this chart. A task entirely inside a break still has a marker. Click it to
+reveal the full day. If an edit needs a time hidden by the break, the chart
+reveals that time so you can try again. Click **Working hours only** again or
+zoom out to return to a continuous timeline.
+
+![The same workshop with working hours only. A double slash marks the jump from 13:00 to 14:00, and assembly occupies two working hours.](images/workshop-compact.png)
+
+The standalone tab remembers its timescale. A Bases chart saves it in its own
+view. Zooming an embedded chart is temporary and leaves its Markdown unchanged.
+To open an embedded chart at Hour, use this block.
+
+```tngantt
+zoom: hour
+groupBy: none
+```
+
+## Setting up a working calendar
+
+Open **Settings → TaskNotes Gantt Planner → Working calendar**. One calendar
+applies to the vault. Switching calendars recalculates the chart without
+rescheduling existing tasks. Project and task calendar overrides are unavailable.
+
+### Using local settings
+
+1. Choose **Local settings** under **Calendar source** and click **Apply** if
+   you changed the source. Under **Working days**, select Monday to Saturday.
+2. Set **Working hours** to 08:00–13:00. Click **Add interval** and enter
+   14:00–18:00, then **Apply**. Use ordered intervals within a day, with no
+   overlap. Only an end time may be 24:00. Leave gaps for breaks.
+3. In **Holidays**, click **Add holiday** and enter `2027-01-01`. The name
+   `New Year` is optional. Click **Apply**. A holiday closes the entire date.
+
+The regular week now has six working days of nine hours each. Two hours of
+estimated work starting at noon on Thursday 31 December 2026 finish at 15:00,
+after the lunch break. **Capacity per day** is a separate workload limit.
+Set it to 540 minutes if you want a nine-hour limit.
+
+### Using a Markdown calendar
+
+Copy [Workshop.md](examples/Workshop.md) into the vault as
+`Calendars/Workshop.md`. Select **Calendar note**, enter that full vault-relative
+path, check the preview for 54 hours per week and click **Apply**. The chart
+reads the note and follows edits and renames made inside Obsidian. Keep it
+outside hidden folders and folders excluded by TaskNotes.
+
+The YAML frontmatter at the top of the file defines the same calendar.
+
+```yaml
+---
+tngantt: calendar
+description: Workshop
+pattern: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR,SA"
+working_hours:
+  - "08:00-13:00"
+  - "14:00-18:00"
+non_working:
+  - date: "2027-01-01"
+    name: New Year
+---
+```
+
+- `tngantt: calendar` identifies the note. `description` supplies an optional
+  preview label. Calendar notes stay out of the task list even if tagged as tasks.
+- `pattern` accepts a weekly rule with a list of unique weekdays from
+  `MO,TU,WE,TH,FR,SA,SU`. Monthly rules, intervals, end dates and other
+  recurrence options are unsupported. Omitting the rule uses local weekdays.
+- `working_hours` replaces local hours. Omitting it uses local hours.
+- `non_working` replaces local holidays. Supply dates such as `"2027-01-01"`
+  or entries with a date and optional name. Omitting the list means no holidays.
+
+An invalid draft cannot be applied. If the active note becomes unavailable or
+invalid, the chart shows the problem and displays local settings read-only.
+Correct the note or choose **Local settings → Apply** to resume editing. The
+CLI and MCP tools report the problem and stop until the source is valid.
+
+### Choosing when to skip time off
+
+Both controls start off and can be used independently.
+
+- **Schedule in working time** places generated work and automatic pushes
+  within the working calendar. Turning it on leaves existing dates alone.
+- **Snap moves to working time** skips closed periods during manual moves
+  and resizes. With the Workshop calendar, moving an all-day task one day
+  forward from Thursday 31 December lands on Saturday 2 January. Friday is
+  a holiday.
+
+Upgrading preserves an existing single working interval, weekday selection
+and unnamed holidays. Previously the chart shaded Saturday and Sunday even
+when you worked those days. It now shades your actual days off.
 
 ## Filtering and grouping
 
@@ -142,7 +254,7 @@ Filters, hidden groups and collapse state all persist across reloads.
 
 | Gesture | Effect |
 | --- | --- |
-| Drag a bar | Move both dates by the same number of days |
+| Drag a bar | Move the task and preview any dependent changes |
 | Drag its left edge | Change `scheduled` only |
 | Drag its right edge | Change `due` only |
 | Drag a connector dot or Shift-drag between bars | Create a dependency |
@@ -153,7 +265,16 @@ Filters, hidden groups and collapse state all persist across reloads.
 | Ctrl/Cmd + scroll | Zoom the timescale |
 | Click an edge arrow | Scroll to a task that is off screen |
 
-Drags snap to whole days.
+At **Hour**, a timed task moves or resizes by the **Hourly increment**. The
+default is 15 minutes. For example, drag 09:15–10:45 one step right to
+preview 09:30–11:00. Release to save, or press Esc to cancel. Rounding applies
+to the change, so a start at 09:07 moves to 09:22. Use **Undo** to restore the
+previous times and **Redo** to reapply the move.
+
+Other scales and the task menu use whole days. Dragging a date-only task
+also moves it by whole days at Hour. A timed group move can give an all-day
+member a clock time. The chart asks before adding times, even below the usual
+confirmation threshold. Declining keeps the entire group unchanged.
 
 ### Moving several tasks together
 
@@ -161,8 +282,8 @@ Drags snap to whole days.
 2. Click rows or bars to add or remove individual tasks. To select a group, drag
    from empty space on the timeline. Every bar the box touches is selected.
    Hold Shift, Ctrl or Cmd while drawing another box to add to the selection.
-3. Drag any selected bar to move the group, or press ← or → to move it one day
-   at a time. The tasks keep their spacing. **Undo last change** reverses the
+3. Drag any selected bar or press ← or →. The dragged or focused task sets the
+   step. With snapping enabled, spacing follows working time. **Undo last change** reverses the
    whole move, including any changes made by automatic cascading.
 4. Press **Esc** or click the selection count to leave Select mode. During a
    drag, Esc cancels just that drag. Leave Select mode to resize or link tasks.
@@ -364,7 +485,7 @@ A project is matched by any part of its name, so `project: Relaunch` finds
 *PRJ-01 Website Relaunch*. If a name exactly matches one project, only that one is
 used.
 
-Display options: `zoom` (day, week, month, quarter), `groupBy`, `sort`, `height`,
+Display options include `zoom` (hour, day, week, month, quarter), `groupBy`, `sort`, `height`,
 `rowHeight`, `gridWidth`, and the toggles `dependencies`, `arrowheads`, `critical`,
 `violations`, `completed`, `archived`, `capacity`, `baseline`.
 
@@ -445,7 +566,9 @@ is tried first in settings.
 | CSV | The table behind the chart, with float, baseline and variance |
 | Mermaid | A fenced ` ```mermaid ` block — Obsidian renders it, so a project note gets a live timeline |
 
-Exports respect the current filter, so an export contains what you were looking at.
+Exports respect the current filter. SVG and PNG follow the current timescale
+and working-hours view. If an hourly image would be too large, filter to a
+shorter range or zoom out to Day and try again.
 If the filename already exists, the new file gets a suffix such as ` (2)`. This also
 applies to the data report at the vault root.
 
@@ -466,14 +589,16 @@ The chart is fully operable without a pointer. Click it, or tab to it, then:
 | Space | In Select mode, add or remove the focused task |
 | Shift + ↑ / ↓ | In Select mode, extend the selection by one task |
 | Ctrl/Cmd + A | In Select mode, select all tasks in expanded groups, including those off screen |
-| ← / → | Move selected tasks by a day in Select mode, otherwise pan the timeline |
-| Shift + ← / → | Outside Select mode, move the focused task by a day |
-| Alt + ← / → | Outside Select mode, change the focused task's due date by a day |
+| ← / → | Move the selection one step or pan the timeline when there is no selection |
+| Shift + ← / → | Outside Select mode, move the focused task one step |
+| Alt + ← / → | Outside Select mode, resize the end by one step |
+| Alt + Shift + ← / → | Outside Select mode, resize the start by one step |
 | Esc | Cancel a drag, clear the selected dependency or exit Select mode |
 | Shift + F10 or Menu key | Open the focused task's menu |
 | Enter | Inspect the selected dependency, open the task note or toggle the group |
 | Delete or Backspace | Remove the explicitly selected dependency with the chart focused |
 
+A step is one day, or the **Hourly increment** for timed tasks at Hour.
 On a touch screen, pinch to zoom the timescale.
 
 ## Settings reference
@@ -489,9 +614,14 @@ The first two settings are unheaded, at the top of the tab.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Working days | Mon–Fri | Days that carry working hours |
-| Working day | 09:00–17:00 | Used to turn estimates into spans |
-| Holidays | none | Extra non-working dates, `YYYY-MM-DD` per line |
+| Calendar source | Local settings | Use the local calendar or a [Markdown note](#using-a-markdown-calendar) |
+| Working days | Mon–Fri | Weekdays that carry working hours |
+| Working hours | 09:00–17:00 | One or more ordered time intervals per working day |
+| Holidays | none | Closed dates in `YYYY-MM-DD` format with optional names |
+| Working week | 40 hours | Summary of the active weekly pattern before holidays |
+| Schedule in working time | off | Place automatically scheduled work in open periods |
+| Snap moves to working time | off | Skip closed periods in manual moves and resizes |
+| Hourly increment | 15 minutes | Choose 15 minutes, 30 minutes or 1 hour |
 
 ### Dates and durations
 

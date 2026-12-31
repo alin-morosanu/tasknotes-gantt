@@ -13,9 +13,10 @@ import {
   workMinutesBetween,
   type WorkingCalendar
 } from '../model/calendar';
+import { datesForPlacement, placeWork, withinBounds } from '../model/placement';
 import { backwardBound, forwardBound, resolveEarlyStart, resolveLateFinish } from '../model/constraints';
 import { buildAdjacency, buildEdges, detectCycles, topologicalOrder } from '../model/graph';
-import { computeBars, isMilestone } from '../model/geometry';
+import { computeBars, invertedDates, isMilestone } from '../model/geometry';
 import { computeSchedule } from '../model/schedule';
 import { computeCapacity, planLevelling } from '../model/capacity';
 import type { Operation } from './proposal';
@@ -35,22 +36,22 @@ import { idFor, type IdMap } from './ids';
  */
 
 /**
- * Whole working days, throughout.
+ * Legacy mode rounds to whole working days. Working-time scheduling uses
+ * placeWork to respect the precision each task can actually store.
  *
- * Every date in the vault is all-day, and an all-day `scheduled` reads back as the
+ * An all-day `scheduled` reads back as the
  * start of that working day while an inclusive `due` reads back as the end of one. A
  * schedule computed to the minute would therefore contradict itself the moment it was
  * written and read again: a task finishing Tuesday 13:00 is stored as "due Tuesday",
  * comes back as Tuesday 17:00, and its successor — placed at 13:00 — is now too early.
- * Rounding each span out to whole working days is the only granularity that survives
- * the round trip.
+ * Round date-only endpoints before computing the successor's bound.
  */
 function dayStart(cal: WorkingCalendar, ms: number): number {
   return startOfWorkday(cal, snapForward(cal, ms));
 }
 
 function dayEnd(cal: WorkingCalendar, ms: number): number {
-  return endOfWorkday(cal, snapBackward(cal, ms));
+  return endOfWorkday(cal, snapBackward(cal, ms) - 1);
 }
 
 export interface AutoscheduleInput {
@@ -92,6 +93,7 @@ export interface AutoscheduleResult {
 }
 
 interface Prepared {
+  settings: GanttSettings;
   cal: WorkingCalendar;
   edges: Edge[];
   adjacency: ReturnType<typeof buildAdjacency>;
@@ -145,9 +147,11 @@ function prepare(input: AutoscheduleInput): Prepared {
     const task = byPath.get(path);
     const bar = bars.get(path);
     if (task === undefined || bar === undefined) continue;
-    if (!task.completed) continue;
+    const fixedPoint = settings.workingDayScheduling && isMilestone(task) && (task.scheduled || task.due);
+    const unsafe = task.invalidDates || invertedDates(task.scheduled, task.due, cal, settings.dueDateInclusive);
+    if (!task.completed && !fixedPoint && !unsafe) continue;
     fixed.set(path, { startMs: bar.startMs, endMs: bar.endMs });
-    skipped.push({ path, reason: 'already done' });
+    skipped.push({ path, reason: task.completed ? 'already done' : unsafe ? 'check task dates' : 'fixed milestone' });
   }
 
   // Duration is the working length of the task's CURRENT bar — exactly what
@@ -188,7 +192,7 @@ function prepare(input: AutoscheduleInput): Prepared {
   }
 
   return {
-    cal, edges, adjacency, order, byPath, bars, duration, fixed, skipped, guessed, nonWorking
+    settings, cal, edges, adjacency, order, byPath, bars, duration, fixed, skipped, guessed, nonWorking
   };
 }
 
@@ -217,9 +221,19 @@ function forwardPass(
 
     const fromNetwork = resolveEarlyStart(bounds, minutes, p.cal);
     const earliest = Math.max(fromNetwork ?? floorMs, floorMs, pinned.get(path) ?? floorMs);
+    if (p.settings.workingDayScheduling) {
+      const task = p.byPath.get(path)!;
+      let span = placeWork(p.cal, earliest, minutes, 1, task, p.settings.dueDateInclusive);
+      if (!withinBounds(span, bounds)) {
+        // Finishing on a closure must not round back before a finish-to-finish bound.
+        span = placeWork(p.cal, span.startMs + 60_000, minutes, 1, task, p.settings.dueDateInclusive);
+      }
+      spans.set(path, span);
+      continue;
+    }
     const startMs = dayStart(p.cal, earliest);
-    const endMs = minutes === 0 ? startMs : dayEnd(p.cal, addWorkMinutes(p.cal, startMs, minutes));
-    spans.set(path, { startMs, endMs });
+    const endMs = minutes === 0 ? endOfWorkday(p.cal, startMs) : dayEnd(p.cal, addWorkMinutes(p.cal, startMs, minutes));
+    spans.set(path, { startMs: minutes === 0 ? endMs : startMs, endMs });
   }
 
   return spans;
@@ -246,6 +260,15 @@ function backwardPass(p: Prepared, ceilingMs: number): Map<TaskPath, ScheduledSp
 
     const fromNetwork = resolveLateFinish(bounds, minutes, p.cal);
     const latest = Math.min(fromNetwork ?? ceilingMs, ceilingMs);
+    if (p.settings.workingDayScheduling) {
+      const task = p.byPath.get(path)!;
+      let span = placeWork(p.cal, latest, minutes, -1, task, p.settings.dueDateInclusive);
+      if (!withinBounds(span, bounds, -1)) {
+        span = placeWork(p.cal, span.endMs - 60_000, minutes, -1, task, p.settings.dueDateInclusive);
+      }
+      spans.set(path, span);
+      continue;
+    }
     const endMs = dayEnd(p.cal, latest);
     const startMs =
       minutes === 0 ? endMs : dayStart(p.cal, subWorkMinutes(p.cal, endMs, minutes));
@@ -285,12 +308,13 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
   const notes: string[] = [];
   const backward = input.deadlineMs !== undefined && input.startMs === undefined;
 
-  const floorMs = dayStart(p.cal, input.startMs ?? input.now);
+  const floorMs = (input.settings.workingDayScheduling ? snapForward : dayStart)(p.cal, input.startMs ?? input.now);
   // A deadline is read the way a due date is. `--deadline 2026-05-08` with inclusive
   // due dates means "finished by the end of the 8th"; taken as midnight it would
   // quietly mean the 7th, the classic Gantt off-by-one in its other direction.
   const rawDeadline = input.deadlineMs ?? input.now;
-  const ceilingMs = dayEnd(
+  const ceilingMs = input.settings.workingDayScheduling && !input.settings.dueDateInclusive
+    ? startOfWorkday(p.cal, rawDeadline) : dayEnd(
     p.cal,
     input.settings.dueDateInclusive ? endOfWorkday(p.cal, rawDeadline) : rawDeadline
   );
@@ -326,9 +350,12 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
 
       for (let round = 0; round < rounds; round += 1) {
         const bars = spansToBars(spans);
-        const schedule = computeSchedule({ bars, edges: p.edges, calendar: p.cal });
+        const schedule = computeSchedule({
+          bars, edges: p.edges, calendar: p.cal, workingDayScheduling: input.settings.workingDayScheduling
+        });
         const proposals = planLevelling([...p.byPath.values()], bars, {
           ...capacityOptions,
+          excluded: new Set(p.fixed.keys()),
           priorityWeight: (task) =>
             input.catalog.priorities.find((def) => def.value === task.priority)?.weight ?? 0,
           floatMinutes: (path) => schedule.nodes.get(path)?.totalFloat ?? null,
@@ -450,11 +477,17 @@ export function buildScheduleProposal(
     const span = result.spans.get(task.path);
     if (span === undefined) continue;
 
-    const scheduled = formatTaskDate(startOfDay(span.startMs), true);
-    // An inclusive due date names the last day of work, which is the day the span's
-    // end instant falls in. Without `dueDateInclusive` it names the day after.
-    const dueMs = settings.dueDateInclusive ? span.endMs : startOfNextDay(span.endMs - 1);
-    const due = formatTaskDate(startOfDay(dueMs), true);
+    if (settings.workingDayScheduling) {
+      const fields = datesForPlacement(task, span, settings.dueDateInclusive);
+      if (task.scheduled?.raw !== fields.scheduled || task.due?.raw !== fields.due) {
+        operations.push({ op: 'set_dates', id: idFor(task.path, ids), ...fields });
+      }
+      continue;
+    }
+    const point = span.endMs === span.startMs;
+    const scheduled = formatTaskDate(point ? span.endMs - 1 : span.startMs, true);
+    const dueMs = point || settings.dueDateInclusive ? span.endMs - 1 : startOfNextDay(span.endMs - 1);
+    const due = formatTaskDate(dueMs, true);
 
     if (task.scheduled?.raw === scheduled && task.due?.raw === due) continue;
     operations.push({ op: 'set_dates', id: idFor(task.path, ids), scheduled, due });

@@ -12,9 +12,10 @@ import {
   saveTextExport,
   svgToPng
 } from '../export';
-import { exportSvg } from '../export/svg';
+import { exportSvg, graphicSizeProblem } from '../export/svg';
 import { exportCsv } from '../export/csv';
 import { exportMermaid, mermaidCodeBlock } from '../export/mermaid';
+import { minutesPerDay } from '../model/calendar';
 import { calendarFrom } from '../settings/defaults';
 import { Notice } from 'obsidian';
 import type { GanttSettings } from '../settings/defaults';
@@ -68,6 +69,7 @@ export class GanttStandaloneView extends ItemView {
         onOpenTask: (path) => void this.openTask(path),
         writer: this.plugin.writer,
         onChanged: () => void this.reload(),
+        onZoom: () => void this.plugin.saveSettings(),
         onHiddenGroupsChanged: (ids) => void this.applySettings({ hiddenGroups: ids })
       },
       this.chartEl
@@ -140,11 +142,20 @@ export class GanttStandaloneView extends ItemView {
     const path = exportPath(choice.folder, 'Gantt export', choice.format);
     const settings = this.plugin.settings;
 
+    if (choice.format === 'png' || choice.format === 'svg') {
+      const problem = graphicSizeProblem(snapshot.scale, snapshot.bounds, choice.format);
+      if (problem) {
+        new Notice(problem);
+        return;
+      }
+    }
+
     const buildSvg = (): string =>
       exportSvg({
         rows: snapshot.rows,
         dailyLoad: snapshot.dailyLoad,
         bars: snapshot.bars,
+        baselines: snapshot.baselines,
         edges: snapshot.edges,
         scale: snapshot.scale,
         metrics: snapshot.metrics,
@@ -182,7 +193,7 @@ export class GanttStandaloneView extends ItemView {
             calendar: calendarFrom(settings),
             scheduleFor: snapshot.scheduleFor,
             varianceFor: snapshot.varianceFor,
-            minutesPerDay: settings.dayEndMinutes - settings.dayStartMinutes
+            minutesPerDay: minutesPerDay(calendarFrom(settings))
           })
         );
         break;
@@ -228,7 +239,7 @@ export class GanttStandaloneView extends ItemView {
     if (status.mode !== 'api') buildBanner(host, status.reason, 'warn');
 
     const blocked = this.plugin.writer.blockedReason();
-    if (blocked !== null && status.mode === 'api') buildBanner(host, blocked, 'warn');
+    if (blocked !== null && (status.mode === 'api' || this.plugin.calendarProblem)) buildBanner(host, blocked, 'warn');
 
     // Say what the load chart is measuring, and how much of the data it actually
     // covers. Without this, "no resource is over capacity" and "the property you are

@@ -5,7 +5,7 @@ import type { GanttWriter } from '../bridge/writer';
 import type { GanttSettings } from '../settings/defaults';
 import type { GroupBy, SortKey } from '../render/layout';
 import { resourceGroupLabel } from '../model/filter';
-import { ZOOM_LEVELS, type ZoomLevel } from '../render/timescale';
+import type { ZoomLevel } from '../render/timescale';
 
 export interface ToolbarHost {
   settings: GanttSettings;
@@ -33,6 +33,7 @@ const SORT_LABELS: Record<SortKey, string> = {
 };
 
 const ZOOM_LABELS: Record<ZoomLevel, string> = {
+  hour: 'Hour',
   day: 'Day',
   week: 'Week',
   month: 'Month',
@@ -121,12 +122,12 @@ function select<T extends string>(
 export function buildToolbar(containerEl: HTMLElement, host: ToolbarHost): HTMLElement {
   const bar = containerEl.createDiv({ cls: 'tng-toolbar' });
 
-  iconButton(bar, 'zoom-out', 'Zoom out', () => host.controller.zoomOut());
-  const zoomSelect = select(bar, ZOOM_LABELS, host.settings.zoom, 'Timescale', (zoom) => {
-    host.controller.setZoom(zoom);
-    host.onChange({ zoom });
-  });
-  iconButton(bar, 'zoom-in', 'Zoom in', () => host.controller.zoomIn());
+  const zoom = host.controller.zoomControl;
+  iconButton(bar, 'zoom-out', 'Zoom out', () => zoom.step('out'));
+  const zoomSelect = select(bar, ZOOM_LABELS, host.controller.zoom, 'Timescale', level => zoom.select(level));
+  zoom.bind(level => { zoomSelect.value = level; });
+  iconButton(bar, 'zoom-in', 'Zoom in', () => zoom.step('in'));
+  host.controller.mountHours(bar);
   iconButton(bar, 'calendar-clock', 'Scroll to today', () => host.controller.scrollToToday());
 
   bar.createDiv({ cls: 'tng-toolbar-divider' });
@@ -217,12 +218,6 @@ export function buildToolbar(containerEl: HTMLElement, host: ToolbarHost): HTMLE
     completed.toggleClass('is-active', showCompleted);
     host.onChange({ showCompleted });
   });
-
-  // Keep the zoom control in step when the wheel or the buttons change it.
-  const syncZoom = () => {
-    if (ZOOM_LEVELS.includes(host.controller.zoom)) zoomSelect.value = host.controller.zoom;
-  };
-  bar.addEventListener('tng-zoom-changed', syncZoom);
 
   return bar;
 }

@@ -1,16 +1,28 @@
-import type { WorkingCalendar } from '../model/calendar';
+import { normalizeCalendar, validIntervals, type WorkInterval, type WorkingCalendar } from '../model/calendar';
 import type { GroupBy, SortKey } from '../render/layout';
-import type { ZoomLevel } from '../render/timescale';
+import { ZOOM_LEVELS, type ZoomLevel } from '../render/timescale';
 import { DEFAULT_PROGRESS_ORDER, PROGRESS_SOURCES, type ProgressSource } from '../model/progress';
 import { EMPTY_FILTER, type FilterState } from '../model/filter';
 
+/** A resolved calendar follows per-view copies but never gets serialized to data.json. */
+export const NOTE_CALENDAR = Symbol('noteCalendar');
+
 export interface GanttSettings {
+  calendarSource: 'local' | 'note';
+  calendarNote: string;
+  [NOTE_CALENDAR]?: WorkingCalendar;
   /** Weekly working pattern, indexed from Sunday. */
   workdays: boolean[];
   dayStartMinutes: number;
   dayEndMinutes: number;
+  /** Empty preserves the legacy single working window. */
+  workingHours: WorkInterval[];
   /** Non-working dates as `YYYY-MM-DD`. */
   holidays: string[];
+  holidayNames: Record<string, string>;
+  workingDayScheduling: boolean;
+  snapToWorkingDays: boolean;
+  hourStepMinutes: 15 | 30 | 60;
 
   /** Whether an all-day due date means end of that day. */
   dueDateInclusive: boolean;
@@ -74,10 +86,17 @@ export interface GanttSettings {
 }
 
 export const DEFAULT_SETTINGS: GanttSettings = {
+  calendarSource: 'local',
+  calendarNote: '',
   workdays: [false, true, true, true, true, true, false],
   dayStartMinutes: 9 * 60,
   dayEndMinutes: 17 * 60,
+  workingHours: [],
   holidays: [],
+  holidayNames: {},
+  workingDayScheduling: false,
+  snapToWorkingDays: false,
+  hourStepMinutes: 15,
 
   dueDateInclusive: true,
   defaultDurationMinutes: 480,
@@ -128,12 +147,27 @@ export function mergeSettings(stored: unknown): GanttSettings {
   }
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof GanttSettings)[]) restore(key);
 
+  if (merged.calendarSource !== 'note') merged.calendarSource = 'local';
   // A seven-day pattern is assumed everywhere; a truncated array would silently make
   // some weekdays non-working.
-  if (!Array.isArray(merged.workdays) || merged.workdays.length !== 7) {
+  if (!Array.isArray(merged.workdays) || merged.workdays.length !== 7 ||
+    merged.workdays.some(v => typeof v !== 'boolean') || !merged.workdays.some(Boolean)) {
     merged.workdays = [...DEFAULT_SETTINGS.workdays];
   }
-  if (!Array.isArray(merged.holidays)) merged.holidays = [];
+  if (Array.isArray(merged.workingHours) && validIntervals(merged.workingHours)) {
+    applyWorkingHours(merged, merged.workingHours);
+  } else {
+    merged.workingHours = [];
+    if (!validIntervals([{ start: merged.dayStartMinutes, end: merged.dayEndMinutes }])) {
+      merged.dayStartMinutes = DEFAULT_SETTINGS.dayStartMinutes;
+      merged.dayEndMinutes = DEFAULT_SETTINGS.dayEndMinutes;
+    }
+  }
+  merged.holidays = Array.isArray(merged.holidays) ? merged.holidays.filter(d => typeof d === 'string') : [];
+  merged.holidayNames = Object.fromEntries(Object.entries(merged.holidayNames)
+    .filter(([date, name]) => merged.holidays.includes(date) && typeof name === 'string'));
+  if (![15, 30, 60].includes(merged.hourStepMinutes)) merged.hourStepMinutes = DEFAULT_SETTINGS.hourStepMinutes;
+  if (!ZOOM_LEVELS.includes(merged.zoom)) merged.zoom = DEFAULT_SETTINGS.zoom;
   if (!Array.isArray(merged.hiddenGroups)) merged.hiddenGroups = [];
   // A malformed stored filter would silently hide every task with no way to tell why.
   if (
@@ -191,11 +225,25 @@ function migrateNulSentinels(settings: GanttSettings): void {
   }
 }
 
+export function applyWorkingHours(settings: GanttSettings, intervals: WorkInterval[]): void {
+  if (!validIntervals(intervals)) throw new Error('Check the working intervals.');
+  settings.workingHours = intervals;
+  settings.dayStartMinutes = intervals[0]!.start;
+  settings.dayEndMinutes = intervals[intervals.length - 1]!.end;
+}
+
 export function calendarFrom(settings: GanttSettings): WorkingCalendar {
-  return {
+  return settings.calendarSource === 'note' && settings[NOTE_CALENDAR]
+    ? settings[NOTE_CALENDAR] : localCalendarFrom(settings);
+}
+
+export function localCalendarFrom(settings: GanttSettings): WorkingCalendar {
+  return normalizeCalendar({
     workdays: settings.workdays,
     dayStartMinutes: settings.dayStartMinutes,
     dayEndMinutes: settings.dayEndMinutes,
-    holidays: new Set(settings.holidays)
-  };
+    intervals: settings.workingHours.length ? settings.workingHours : undefined,
+    holidays: new Set(settings.holidays),
+    holidayNames: new Map(Object.entries(settings.holidayNames))
+  });
 }

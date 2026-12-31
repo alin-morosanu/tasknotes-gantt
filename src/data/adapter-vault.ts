@@ -37,7 +37,8 @@ export class VaultAdapter {
   constructor(
     private app: App,
     private catalog: TaskNotesCatalog,
-    private resolveLink: (target: string, sourcePath: string) => string | null
+    private resolveLink: (target: string, sourcePath: string) => string | null,
+    private calendarPath?: () => string | undefined
   ) {}
 
   /** Keep the adapter in step with a settings change in TaskNotes. */
@@ -52,7 +53,7 @@ export class VaultAdapter {
   /** Read one file as a task, or null when it does not qualify. */
   readTask(file: TFile): GanttTask | null {
     const ident = this.catalog.identification;
-    if (isExcludedPath(file.path, ident)) return null;
+    if (file.path === this.calendarPath?.() || isExcludedPath(file.path, ident)) return null;
     const cache = this.app.metadataCache.getFileCache(file);
     const frontmatter = cache?.frontmatter ?? {};
     if (!matchesTaskMetadata(frontmatter, collectTags(cache), ident)) return null;

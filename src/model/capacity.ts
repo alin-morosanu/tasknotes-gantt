@@ -1,11 +1,9 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
 import { resourceValuesOf } from './resource';
-import { addDays, startOfDay } from './dates';
+import { startOfDay, startOfNextDay } from './dates';
 import {
-  endOfWorkday,
-  isWorkday,
   normalizeCalendar,
-  startOfWorkday,
+  workMinutesOnDay,
   type WorkingCalendar
 } from './calendar';
 
@@ -93,12 +91,6 @@ export function resourceValues(task: GanttTask, field: string): string[] {
   return values.length > 0 ? values : [UNASSIGNED];
 }
 
-/** Working minutes available on the calendar day containing `dayMs`. */
-function workMinutesOnDay(cal: WorkingCalendar, dayMs: number): number {
-  if (!isWorkday(cal, dayMs)) return 0;
-  return (endOfWorkday(cal, dayMs) - startOfWorkday(cal, dayMs)) / 60_000;
-}
-
 /**
  * The working minutes a bar occupies on each day it touches.
  *
@@ -119,15 +111,9 @@ export function spanByDay(
 
   while (cursor <= last && guard < maxDays) {
     guard += 1;
-    const available = workMinutesOnDay(cal, cursor);
-    if (available > 0) {
-      // Intersect the bar with this day's working window.
-      const from = Math.max(bar.startMs, startOfWorkday(cal, cursor));
-      const to = Math.min(bar.endMs, endOfWorkday(cal, cursor));
-      const minutes = Math.max(0, (to - from) / 60_000);
-      if (minutes > 0) result.set(cursor, minutes);
-    }
-    cursor = addDays(cursor, 1);
+    const minutes = workMinutesOnDay(cal, cursor, bar.startMs, bar.endMs);
+    if (minutes > 0) result.set(cursor, minutes);
+    cursor = startOfNextDay(cursor);
   }
 
   return result;
@@ -284,6 +270,8 @@ export interface LevellingProposal {
 }
 
 export interface LevellingOptions extends CapacityOptions {
+  /** Fixed or cyclic tasks still consume capacity but cannot be moved. */
+  excluded?: ReadonlySet<TaskPath>;
   /** Rank tasks; higher goes first and is left in place. */
   priorityWeight: (task: GanttTask) => number;
   /** Total float in working minutes, so tasks with slack are moved before others. */
@@ -319,7 +307,7 @@ export function planLevelling(
       // Candidates: tasks in this lane whose bar covers the overloaded day and which
       // have not already been proposed for a move.
       const candidates = tasks.filter((task) => {
-        if (proposals.has(task.path)) return false;
+        if (task.completed || proposals.has(task.path)) return false;
         if (!resourceValues(task, options.resourceField).includes(lane.key)) return false;
         if (task.timeEstimate === null || task.timeEstimate <= 0) return false;
         const bar = bars.get(task.path);
@@ -340,7 +328,7 @@ export function planLevelling(
         return a.title.localeCompare(b.title);
       });
 
-      const victim = candidates[0];
+      const victim = candidates.find(task => !options.excluded?.has(task.path) && task.extra['ganttMilestone'] !== true);
       if (!victim) continue;
       const bar = bars.get(victim.path);
       if (!bar) continue;
@@ -349,7 +337,7 @@ export function planLevelling(
       let cursor = day.dayMs;
       let pushDays = 0;
       while (pushDays < options.maxPushDays) {
-        cursor = addDays(cursor, 1);
+        cursor = startOfNextDay(cursor);
         pushDays += 1;
         const next = lane.days.get(cursor);
         if (!next || next.over <= 0.5) break;

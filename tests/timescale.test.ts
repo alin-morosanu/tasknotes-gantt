@@ -6,19 +6,19 @@ import {
   minorTicks,
   msOf,
   startOfWeek,
-  weekendBands,
+  nonWorkingBands,
   widthOf,
   xOf,
   zoomIn,
   zoomOut,
-  ZOOM_PX_PER_DAY
+  ZOOM_LEVELS, ZOOM_PX_PER_DAY
 } from '../src/render/timescale';
 import { DAY_MS, parseTaskDate } from '../src/model/dates';
 
 const at = (s: string) => parseTaskDate(s)!.ms;
 
 describe('calendar boundaries', () => {
-  it.each(['day', 'week', 'month', 'quarter'] as const)('marks exact month and year starts at %s zoom', (zoom) => {
+  it.each(ZOOM_LEVELS)('marks exact month and year starts at %s zoom', (zoom) => {
     const scale = createTimescale(at('2026-11-27'), zoom);
     const lines = calendarDividers(scale, 0, xOf(scale, at('2027-01-31')));
     expect(lines.map(line => line.x)).toEqual([xOf(scale, at('2026-12-01')), xOf(scale, at('2027-01-01'))]);
@@ -69,14 +69,63 @@ describe('coordinate mapping', () => {
 
 describe('zoom stepping', () => {
   it('clamps at both ends instead of wrapping', () => {
-    expect(zoomIn('day')).toBe('day');
+    expect(zoomIn('hour')).toBe('hour');
     expect(zoomOut('quarter')).toBe('quarter');
   });
 
   it('steps one level at a time', () => {
-    expect(zoomOut('day')).toBe('week');
-    expect(zoomOut('week')).toBe('month');
-    expect(zoomIn('month')).toBe('week');
+    for (const [i, level] of ZOOM_LEVELS.entries()) {
+      expect(zoomIn(level)).toBe(ZOOM_LEVELS[i - 1] ?? level);
+      expect(zoomOut(level)).toBe(ZOOM_LEVELS[i + 1] ?? level);
+    }
+  });
+});
+
+describe('hourly ruler', () => {
+  it.each([
+    ['2027-03-28', '2027-03-29'], ['2027-10-31', '2027-11-01'],
+    ['2027-04-04', '2027-04-05'], ['2027-10-03', '2027-10-04'],
+    ['2027-03-14', '2027-03-15'], ['2027-11-07', '2027-11-08'],
+    ['2027-09-05', '2027-09-06']
+  ])('marks the actual local hours of %s, including clock changes', (date, tomorrow) => {
+    const scale = createTimescale(at(date), 'hour');
+    const width = xOf(scale, at(tomorrow));
+    expect(width).toBeCloseTo((at(tomorrow) - at(date)) / 3_600_000 * 48);
+    // Enumerate real minutes independently of the ruler. Different zones skip
+    // or repeat different hours and some shift by just 30 minutes.
+    const expected = [];
+    for (let t = at(date); t < at(tomorrow); t += 60_000) {
+      if (!new Date(t).getMinutes()) expected.push(t);
+    }
+    const ticks = minorTicks(scale, 0, width - 1);
+    expect(ticks.map(t => t.ms)).toEqual(expected);
+    expect(ticks[0]!.midnight).toBe(true);
+    expect(new Set(ticks.map(t => t.label)).size).toBe(ticks.length);
+    for (const tick of ticks) {
+      const hour = new Date(tick.ms).getHours();
+      const copies = expected.filter(t => new Date(t).getHours() === hour);
+      const suffix = copies.length === 1 ? '' : tick.ms === copies[0] ? 'a' : 'b';
+      expect(tick.label).toBe(String(hour).padStart(2, '0') + ':00' + suffix);
+      expect(msOf(scale, tick.x)).toBeCloseTo(tick.ms, 0);
+      expect(minorTicks(scale, tick.x + 1, tick.x + 30)[0]?.ms).toBe(tick.ms);
+    }
+  });
+
+  it('keeps local date boundaries after a skipped midnight', () => {
+    const start = at('2027-09-05'), next = at('2027-09-06');
+    const hour = createTimescale(start, 'hour');
+    const day = createTimescale(start, 'day');
+    expect(majorTicks(hour, 0, xOf(hour, next) + 1).map(t => t.ms)).toEqual([start, next]);
+    expect(minorTicks(day, 0, xOf(day, next) + 1).map(t => t.ms)).toEqual([start, next]);
+    expect(startOfWeek(start)).toBe(at('2027-08-30'));
+    expect(nonWorkingBands(day, 0, xOf(day, next))[0]?.endMs).toBe(next);
+  });
+
+  it('pins the date through midnight and thins labels during a pinch', () => {
+    const scale = createTimescale(at('2026-12-31'), 'hour', 240);
+    expect(majorTicks(scale, 210, 260).map(t => t.label)).toEqual(['Thu 31 Dec 2026', 'Fri 1 Jan 2027']);
+    expect(minorTicks(scale, 0, 239).filter(t => t.label)).toHaveLength(6);
+    expect(minorTicks(scale, 0, Number.MAX_SAFE_INTEGER).length).toBeLessThanOrEqual(2000);
   });
 });
 
@@ -113,7 +162,7 @@ describe('ticks', () => {
   it('marks weekends so the grid can shade them', () => {
     const scale = createTimescale(at('2026-04-13'), 'day');
     const ticks = minorTicks(scale, 0, ZOOM_PX_PER_DAY.day * 6);
-    expect(ticks.filter((t) => t.weekend).map((t) => t.label)).toEqual(['18', '19']);
+    expect(ticks.filter((t) => t.closed).map((t) => t.label)).toEqual(['18', '19']);
   });
 
   it('emits weekly ticks aligned to Mondays at week zoom', () => {
@@ -146,22 +195,22 @@ describe('ticks', () => {
   });
 });
 
-describe('weekendBands', () => {
+describe('nonWorkingBands', () => {
   it('produces a band per weekend day at day zoom', () => {
     const scale = createTimescale(at('2026-04-13'), 'day');
-    const bands = weekendBands(scale, 0, ZOOM_PX_PER_DAY.day * 6);
+    const bands = nonWorkingBands(scale, 0, ZOOM_PX_PER_DAY.day * 7);
     expect(bands).toHaveLength(2);
     expect(bands[0]?.width).toBe(ZOOM_PX_PER_DAY.day);
   });
 
   it('is suppressed at coarse zooms where a day is a few pixels', () => {
     const scale = createTimescale(at('2026-04-13'), 'quarter');
-    expect(weekendBands(scale, 0, 1000)).toEqual([]);
+    expect(nonWorkingBands(scale, 0, 1000)).toEqual([]);
   });
 
   it('places a band exactly over its day', () => {
     const scale = createTimescale(at('2026-04-13'), 'day');
-    const bands = weekendBands(scale, 0, ZOOM_PX_PER_DAY.day * 6);
+    const bands = nonWorkingBands(scale, 0, ZOOM_PX_PER_DAY.day * 7);
     const saturday = at('2026-04-18');
     expect(bands[0]?.x).toBeCloseTo(xOf(scale, saturday), 6);
     expect(msOf(scale, bands[0]!.x + bands[0]!.width)).toBeCloseTo(saturday + DAY_MS, 0);

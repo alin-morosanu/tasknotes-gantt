@@ -99,6 +99,10 @@ export interface GanttTask {
   archived: boolean;
   scheduled: TaskDate | null;
   due: TaskDate | null;
+  /** Empty template properties look undated on the chart but must survive Undo. */
+  blankDates?: Partial<Record<'scheduled' | 'due', null | ''>>;
+  /** Present values that cannot be restored by a date patch, such as template expressions. */
+  invalidDates?: Partial<Record<'scheduled' | 'due', true>>;
   completedDate: TaskDate | null;
   /** Effort in minutes. Null when absent or blank; 0 is meaningful (a milestone). */
   timeEstimate: number | null;

@@ -3,8 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
+import manifest from '../manifest.json';
+import { applyScope, snapshotFor } from '../scripts/cli/session';
+import { readVault } from '../scripts/cli/vault';
 import { createServer, defaultVaultFrom } from '../scripts/mcp/server';
 import { note, readAll, removeScratchVaults, scratchVault } from './fixtures/vault';
+import { workshop } from './fixtures/workshop';
 
 /**
  * The MCP server, driven over a real transport.
@@ -134,6 +138,47 @@ describe('the tool surface', () => {
 });
 
 describe('gantt_snapshot', () => {
+  it('reads the documented Workshop calendar like local settings and stops on an invalid note', async () => {
+    const calendarNote = 'TaskNotes/Tasks/Workshop.md';
+    const calendar = fs.readFileSync('docs/examples/Workshop.md', 'utf8');
+    const settingsDir = path.join(vault, '.obsidian/plugins', manifest.id);
+    fs.mkdirSync(settingsDir);
+    fs.writeFileSync(path.join(vault, calendarNote), calendar);
+    fs.writeFileSync(path.join(vault, 'TaskNotes/Tasks/Workshop job.md'), note('JOB-0001', {
+      scheduled: '2026-12-31T12:00', timeEstimate: '120', assignee: 'Ada'
+    }));
+    const original = readAll(vault);
+    const snapshot = async (settings: object) => {
+      fs.writeFileSync(path.join(settingsDir, 'data.json'), JSON.stringify(settings));
+      const data = readVault(vault);
+      const cli = snapshotFor(data, applyScope(data, {}));
+      const response = await mcp.call('gantt_snapshot', { format: 'json' });
+      expect(response.isError).toBe(false);
+      expect(JSON.parse(response.text)).toEqual({ ...cli, generatedAt: expect.any(String) });
+      return cli;
+    };
+
+    const local = await snapshot(workshop);
+    const fromNote = await snapshot({ calendarSource: 'note', calendarNote, workingDayScheduling: true });
+    expect(fromNote).toEqual({ ...local, generatedAt: expect.any(String) });
+    expect(fromNote.calendar).toMatchObject({
+      hoursPerDay: 9, workingHours: ['08:00-13:00', '14:00-18:00'],
+      holidayNames: { '2027-01-01': 'New Year' }, workingDayScheduling: true
+    });
+    expect(fromNote.scope.taskCount).toBe(3);
+    expect(fromNote.tasks.find(t => t.id === 'JOB-0001')).toMatchObject({
+      durationMinutes: 120, end: { date: '2026-12-31', origin: 'inferred' }
+    });
+    expect(fromNote.resources).toContainEqual(expect.objectContaining({ name: 'Ada', totalHours: 2 }));
+    expect(readAll(vault)).toEqual(original);
+
+    fs.writeFileSync(path.join(vault, calendarNote), calendar.replace('14:00-', '12:00-'));
+    expect(() => readVault(vault)).toThrow(/Workshop\.md.*working_hours/);
+    const error = await mcp.call('gantt_snapshot', { format: 'json' });
+    expect(error.isError).toBe(true);
+    expect(error.text).toMatch(/Workshop\.md.*working_hours/);
+  });
+
   it('reads the vault it was started with', async () => {
     const { text, isError } = await mcp.call('gantt_snapshot', {});
     expect(isError).toBe(false);

@@ -2,13 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import manifest from '../../manifest.json';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, parseDocument } from 'yaml';
 import type { GanttTask, TaskNotesCatalog } from '../../src/types';
 import { buildCatalog } from '../../src/bridge/catalog';
 import { normalizeTask, type NormalizeContext, type RawTaskRecord } from '../../src/data/normalize';
 import { matchesNoteContent } from './identify';
 import { isExcludedPath } from '../../src/data/identify';
-import { DEFAULT_SETTINGS, mergeSettings, type GanttSettings } from '../../src/settings/defaults';
+import { readCalendarNote } from '../../src/data/calendar-note';
+import { DEFAULT_SETTINGS, localCalendarFrom, NOTE_CALENDAR, mergeSettings, type GanttSettings } from '../../src/settings/defaults';
 
 /**
  * Reads an Obsidian vault from disk.
@@ -192,6 +193,21 @@ export function readVault(vaultPath: string): VaultData {
 
   const absolute = markdownFiles(root, config);
   const relative = absolute.map((p) => path.relative(root, p).split(path.sep).join('/'));
+  // Only files in the original walk are eligible. Symlinks and hidden folders are never followed.
+  if (settings.calendarSource === 'note') {
+    settings[NOTE_CALENDAR] = readCalendarNote(settings.calendarNote, catalog.identification,
+      localCalendarFrom(settings), name => {
+        const file = absolute[relative.indexOf(name)];
+        if (!file) return null;
+        const { frontmatter } = splitNote(fs.readFileSync(file, 'utf8'));
+        // Task discovery tolerates incomplete templates. Calendar errors must stop a plan.
+        const document = parseDocument(frontmatter ?? '', { logLevel: 'silent' });
+        const error = document.errors[0];
+        if (error) throw new Error(`Check YAML indentation at line ${(error.linePos?.[0]?.line ?? 0) + 1}.`);
+        const value: unknown = document.toJS();
+        return isRecord(value) ? value : {};
+      }).calendar;
+  }
   const resolve = makeResolver(relative);
   const context: NormalizeContext = { catalog, resolveLink: (target) => resolve(target) };
 
@@ -203,6 +219,7 @@ export function readVault(vaultPath: string): VaultData {
     const rel = relative[i];
     if (file === undefined || rel === undefined) continue;
     // Keep paths available for link resolution without opening excluded notes.
+    if (settings.calendarSource === 'note' && rel === settings.calendarNote) continue;
     if (isExcludedPath(rel, catalog.identification)) continue;
 
     try {
