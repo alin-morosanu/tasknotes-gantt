@@ -9,6 +9,8 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.5] - 2026-12-31
+
 ### Added
 
 - See what changed after each update. Use **Show changelog** to read the
@@ -208,7 +210,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.4...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.5...HEAD
+[0.3.5]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.4...0.3.5
 [0.3.4]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.3...0.3.4
 [0.3.3]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.2...0.3.3
 [0.3.2]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.1...0.3.2
