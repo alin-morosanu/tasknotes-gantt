@@ -82,6 +82,25 @@ describe('zoom stepping', () => {
 });
 
 describe('hourly ruler', () => {
+  it.each([['2027-04-04', '2027-04-05'], ['2027-10-03', '2027-10-04']])(
+    'aligns ticks after a half-hour clock change on %s', (date, tomorrow) => {
+      const scale = createTimescale(at(date), 'hour');
+      const expected = [];
+      for (let t = at(date); t < at(tomorrow); t += 60_000) {
+        if (!new Date(t).getMinutes()) expected.push(t);
+      }
+      const ticks = minorTicks(scale, 0, xOf(scale, at(tomorrow)) - 1);
+      expect(ticks.map(t => t.ms)).toEqual(expected);
+      for (const tick of ticks) {
+        const hour = new Date(tick.ms).getHours();
+        const copies = expected.filter(t => new Date(t).getHours() === hour);
+        const suffix = copies.length === 1 ? '' : tick.ms === copies[0] ? 'a' : 'b';
+        expect(tick.label).toBe(String(hour).padStart(2, '0') + ':00' + suffix);
+        expect(minorTicks(scale, tick.x + 1, tick.x + 12)[0]?.ms).toBe(tick.ms);
+      }
+    }
+  );
+
   it.each([['2027-03-28', '2027-03-29'], ['2027-10-31', '2027-11-01']])(
     'spans the actual hours of %s and identifies a repeated hour', (start, finish) => {
       const scale = createTimescale(at(start), 'hour');

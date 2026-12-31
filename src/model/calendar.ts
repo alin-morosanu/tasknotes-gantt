@@ -95,14 +95,19 @@ export function localMinute(ms: number, minutes: number): number {
   return date.getTime();
 }
 
-/** Date-only endpoints keep their authored day, even if it is closed. */
+/** Use the first real opening and last real close on a clock-change day.
+ * A local time alone can skip an opening or select the first of two closes.
+ * A closed date still keeps its authored day, with the nominal endpoints. */
 export function startOfWorkday(cal: WorkingCalendar, ms: number): number {
-  return localMinute(ms, cal.intervals?.[0]?.start ?? cal.dayStartMinutes);
+  return workWindows(cal, ms)[0]?.startMs ??
+    localMinute(ms, cal.intervals?.[0]?.start ?? cal.dayStartMinutes);
 }
 
 export function endOfWorkday(cal: WorkingCalendar, ms: number): number {
+  const windows = workWindows(cal, ms);
   const hours = cal.intervals;
-  return localMinute(ms, hours?.[hours.length - 1]?.end ?? cal.dayEndMinutes);
+  return windows[windows.length - 1]?.endMs ??
+    localMinute(ms, hours?.[hours.length - 1]?.end ?? cal.dayEndMinutes);
 }
 
 /**

@@ -158,13 +158,27 @@ export function calendarDividers(scale: Timescale, fromX: number, toX: number) {
  * choose the first occurrence of a repeated hour in autumn. */
 function startOfHour(ms: number): number {
   const d = new Date(ms);
-  return ms - d.getMinutes() * MINUTE_MS - d.getSeconds() * 1000 - d.getMilliseconds();
+  const candidate = d.getTime() - d.getMinutes() * MINUTE_MS - d.getSeconds() * 1000 - d.getMilliseconds();
+  // A half-hour clock change can put that subtraction on the other side
+  // of the transition, at :30 in the previous hour.
+  return candidate - new Date(candidate).getMinutes() * MINUTE_MS;
+}
+
+function nextHour(ms: number): number {
+  const next = ms + HOUR_MS;
+  const minute = new Date(next).getMinutes();
+  if (minute === 0) return next;
+  const earlier = startOfHour(next);
+  return earlier > ms ? earlier : next + (60 - minute) * MINUTE_MS;
 }
 
 function hourLabel(d: Date, pxPerHour: number): string {
   const hour = d.getHours();
   const label = String(hour).padStart(2, '0') + ':00';
-  const repeated = (delta: number) => new Date(d.getTime() + delta).getHours() === hour;
+  const repeated = (delta: number) => {
+    const other = new Date(d.getTime() + delta);
+    return other.getHours() === hour && other.getMinutes() === 0;
+  };
   const suffix = repeated(-HOUR_MS) ? 'b' : repeated(HOUR_MS) ? 'a' : '';
   const stride = [1, 2, 3, 4, 6, 12, 24].find(n => n * pxPerHour >= 40) ?? 24;
   return hour % stride === 0 && (!suffix || stride === 1) ? label + suffix : '';
@@ -199,7 +213,7 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
   switch (scale.zoom) {
     case 'hour':
       cursor = startOfHour(fromMs);
-      step = ms => ms + HOUR_MS;
+      step = nextHour;
       label = d => hourLabel(d, scale.pxPerDay / 24);
       break;
     case 'day':
@@ -239,7 +253,7 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
       // Jump across even a long holiday in one step. If work resumes at
       // 08:30, the first whole-hour tick belongs at 09:00.
       const hour = startOfHour(gap.endMs);
-      cursor = hour < gap.endMs ? hour + HOUR_MS : hour;
+      cursor = hour < gap.endMs ? nextHour(hour) : hour;
       continue;
     }
     const d = new Date(cursor);

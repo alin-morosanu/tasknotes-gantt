@@ -80,6 +80,18 @@ describe('split shifts and named holidays', () => {
     expect(workMinutesBetween(repeated, start, end)).toBe(open);
   });
 
+  it.each([
+    ['2027-03-28', '01:30-02:15'], ['2027-10-31', '01:15-01:45'],
+    ['2027-04-04', '01:30-01:45'], ['2027-10-03', '02:15-03:45']
+  ])('uses actual shift boundaries for date-only tasks on %s (%s)', (date, hours) => {
+    const day = at(date);
+    const cal = { ...workshop, workdays: Array<boolean>(7).fill(true), intervals: parseWorkingHours([hours]) };
+    const spans = workWindows(cal, day);
+    expect(spans.length).toBeGreaterThan(0);
+    expect(startOfWorkday(cal, day)).toBe(spans[0]!.startMs);
+    expect(endOfWorkday(cal, day)).toBe(spans[spans.length - 1]!.endMs);
+  });
+
   it('checks calendar input before it is saved', () => {
     expect(parseHolidays(['2028-02-29', { date: '2027-01-01', name: 'New Year' }])).toEqual({
       holidays: ['2028-02-29', '2027-01-01'], holidayNames: { '2027-01-01': 'New Year' }
