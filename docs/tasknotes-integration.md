@@ -163,8 +163,16 @@ through `metadataCache.getFirstLinkpathDest`.
 midnight; `new Date('2026-04-15')` parses as UTC and shifts every bar a day west of
 Greenwich.
 
-**Blank values are common.** `scheduled:` with nothing after it parses as `null`, not as
-a missing key, and must read as absent rather than as an error.
+**Blank values are common.** `scheduled:` with nothing after it parses as
+`null`. The chart can infer dates for missing and blank values. On Undo,
+`tasks.update` receives the original null or empty string for a blank template
+field and an explicit `undefined` for a field that was absent. Leaving a key
+out of the update keeps its current value.
+
+**Timed edits** preserve explicit offsets and sub-minute precision. The planner
+refuses an ambiguous local time during a repeated hour before writing.
+Adding a time to a missing or date-only field through an hourly edit requires
+confirmation, even for a single task.
 
 **Links dangle.** The reference vault has five project links pointing at notes that do
 not exist, across 23 tasks. Those form their own group with a warning rather than being

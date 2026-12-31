@@ -9,6 +9,25 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Added
+
+- Zoom to **Hour** for timed tasks and estimates. Move or resize in 15, 30 or
+  60-minute steps. **Working hours only** collapses breaks and days off, with
+  markers to reveal tasks that fall inside them.
+- Set split shifts, working days and named holidays in Settings or use a
+  [calendar note](docs/examples/Workshop.md). Choose whether automatic scheduling,
+  manual moves or both should follow the calendar.
+- The CLI and MCP snapshots include working intervals, holiday names and task
+  durations in working minutes.
+
+### Fixed
+
+- The **Timescale** dropdown follows zoom gestures over the bars in both directions.
+  Bases and embedded charts keep their own zoom.
+- Shading follows the active calendar, including working Saturdays and weekday
+  holidays. Work estimates, capacity and dependency checks account for breaks.
+- Undo removes newly added date fields and restores blank template properties.
+
 ## [0.3.3] - 2026-12-30
 
 ### Added

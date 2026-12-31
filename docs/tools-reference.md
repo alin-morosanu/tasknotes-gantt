@@ -33,6 +33,13 @@ folder, set `TNG_CONFIG_DIR` to its name when starting the CLI or MCP server.
 Use a single folder name inside the vault. This setting determines where the
 tools read TaskNotes exclusions, field mappings and the planner calendar.
 
+The CLI and MCP server read the same [working calendar](user-guide.md#setting-up-a-working-calendar)
+as the chart. To use [Workshop.md](examples/Workshop.md), copy it into the
+vault and select it in the planner settings. Both tools resolve the saved
+vault-relative path on each read. If the selected file is missing, excluded
+or malformed, correct the reported problem or switch back to local settings
+before requesting a plan. Neither tool edits the calendar.
+
 ```sh
 TNG_CONFIG_DIR=.obsidian-work node bin/tng.mjs snapshot --vault ~/vault
 ```
@@ -227,8 +234,12 @@ writing an operation that did not apply would commit a change set nobody describ
 
 ## `schedule` / `gantt_schedule`
 
-Lay work out over the working calendar and the dependency network. Emits a proposal;
-writes nothing.
+Lay work out over the working calendar and the dependency network. This creates
+a proposal without changing tasks. With **Schedule in working time** enabled,
+timed endpoints keep their precision across shifts and holidays. If only one
+timed date was supplied, the other endpoint stays inferred from the estimate. Check
+the proposed fields before applying them. **Snap moves to working time** and
+**Hourly increment** control interactive edits in the chart.
 
 | CLI | MCP | Meaning |
 | --- | --- | --- |
@@ -318,7 +329,8 @@ filename. Case-insensitive.
 generatedAt   string                ISO timestamp
 vault         string                absolute path
 scope         { description, taskCount, totalInVault }
-calendar      { workdays[], dayStart, dayEnd, hoursPerDay, holidays[], dueDateInclusive }
+calendar      { workdays[], dayStart, dayEnd, workingHours[], hoursPerDay,
+                holidays[], holidayNames, workingDayScheduling, dueDateInclusive }
 vocabulary    { statuses[{value,label,done}], priorities[{value,label,weight}], userFields[] }
 timeline      { start, end }        null when nothing is scheduled
 problems      { conflicts[], cycles[][] }
@@ -328,6 +340,11 @@ resources     SnapshotResource[]
 tasks         SnapshotTask[]
 ```
 
+`workingHours` lists local intervals in order. For example, the Workshop
+calendar returns `["08:00-13:00", "14:00-18:00"]`. The day spans ten clock
+hours and includes nine working hours. `holidays` includes every closed
+date and `holidayNames` maps named dates to their labels.
+
 **`tasks[]`**
 
 | Field | Type | Notes |
@@ -336,8 +353,9 @@ tasks         SnapshotTask[]
 | `path` | `string` | Vault-relative note path |
 | `title`, `status`, `priority` | `string` | |
 | `done` | `boolean` | Whether that status counts as complete |
-| `start`, `end` | `{ date, origin }` | `origin` is `"authored"` or `"inferred"` |
+| `start`, `end` | `{ date, origin }` | Local date only. `origin` is `"authored"` or `"inferred"` |
 | `durationDays` | `number` | **Working** days the bar spans |
+| `durationMinutes` | `number` | Working minutes within the bar, excluding breaks and days off |
 | `estimateMinutes` | `number \| null` | |
 | `milestone` | `boolean?` | Present only when true |
 | `projects`, `contexts` | `string[]` | |

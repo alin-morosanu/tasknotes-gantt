@@ -45,12 +45,17 @@ src/
 
   data/
     normalize.ts        Raw frontmatter -> GanttTask. Pure.
+    calendar-note.ts    Validate a selected calendar from the cache or CLI reader.
     adapter-vault.ts    Reads from the metadata cache.
     adapter-bases.ts    Reads from Bases query results.
 
   model/                All pure. All unit tested.
     dates.ts            Parsing, formatting, DST-safe day arithmetic.
-    calendar.ts         Working days, hours, holidays; working-time arithmetic.
+    calendar.ts         Working days, local intervals, holidays and elapsed work.
+    calendar-input.ts   Shared interval and holiday validation.
+    placement.ts        Place working minutes at representable date/time boundaries.
+    move.ts             One preview, write and inverse for selected task paths.
+    minute-move.ts      Hour increments, offsets and edge-specific snapping.
     geometry.ts         Dates -> bars, including inference.
     graph.ts            Edges, cycles, topological order, components.
     constraints.ts      The four ICS relation types as bounds.
@@ -66,12 +71,14 @@ src/
 
   render/               Pure geometry plus one canvas painter.
     timescale.ts        Time <-> pixels, ruler ticks.
+    working-axis.ts     Map collapsed closed periods to shared coordinates.
     layout.ts           Tasks -> rows; virtualization.
     canvas.ts           The painter, hit-testing, edge routing.
     theme.ts            Obsidian CSS variables -> a concrete palette.
 
   ui/                   The effectful shell.
     controller.ts       State, orchestration, interaction. The largest file.
+    zoom.ts             Apply zoom immediately and persist settled gestures.
     selection.ts        Box geometry and unique task paths for selection.
     dependencies.ts     Connector labels, hover card and dependency dialog.
     view-standalone.ts  ItemView.
@@ -148,16 +155,31 @@ These are the things that will break if changed carelessly. Each was a real bug.
 
 ### Bars carry two extents
 
-`Bar.startMs`/`endMs` are the true working-time instants; every duration, float and
-variance calculation uses them. `Bar.displayStartMs`/`displayEndMs` are snapped out to
-whole days and are what the canvas draws.
+`Bar.startMs` and `endMs` hold the instants used for duration, float and
+variance. The canvas, hit tests, connectors and graphic exports use
+`displayStartMs` and `displayEndMs`. Zooming reprojects the latter pair without
+recomputing the task or writing its fields.
 
 A task scheduled and due on the same date spans 09:00–17:00 — a third of a day column,
 which is a 1–2px sliver at month zoom and invisible below it. Drawing the day-snapped
 extent makes a one-day task read as one day. Conflating the two would either make short
 tasks invisible or make a one-day task report three days of duration (24h ÷ 8h).
 
-Endpoints the author gave an explicit time to are never widened.
+Explicit times retain their positions. At Hour a timed or estimated task with a
+missing endpoint uses its calculated working-time extent. All-day bars still
+fill their date columns.
+
+### One zoom state per view
+
+`TimelineZoom` keeps the pointer or pinch midpoint over the same instant within
+the scroll range. The toolbar binding updates on each change. Persisting waits
+until the gesture settles. A Bases chart saves its own option, the standalone
+tab saves the default and a Markdown block keeps its changes in memory.
+
+In compact Hour, `xOf` and `msOf` use an index of closed periods. A start at
+a collapsed boundary means the next opening. A finish means the previous
+closing. Tasks wholly inside a closed period retain a marker that reveals the
+full day. The same projection feeds the ruler, bar geometry and exports.
 
 ### Writes go to two different places
 
@@ -215,8 +237,16 @@ ordinary slack as an error.
 
 ### Working-time arithmetic must terminate
 
-`normalizeCalendar` repairs a calendar with no working days or an inverted day window,
-and every walker is bounded. A user can switch every weekday off; the UI must not hang.
+`normalizeCalendar` repairs invalid legacy settings. The editor rejects
+overlaps and empty weeks. `workWindows` resolves local shift boundaries into
+intervals of actual elapsed time, including clock changes. Walks are bounded.
+
+The active calendar comes from local settings or one validated Markdown note.
+The resolved note lives under a symbol on the in-memory settings object so
+JSON persistence retains only the source choice, path and local preferences.
+If the note fails validation, the plugin blocks writes and labels the local
+fallback. The headless tools fail the request. The two readers share the same
+calendar parser. They never treat a calendar as a task.
 
 ### Group moves operate on unique task paths
 
@@ -224,7 +254,8 @@ Each chart keeps its own selection. Rebuilding the rows drops paths that no long
 have a selectable row. Scrolling only changes the painted slice and keeps the
 selection intact. Two rows for the same note share a single selection entry.
 
-`planSelection` applies the same day offset to each selected task. With automatic
+`planMove` resolves a common day or minute offset at the anchor task. The
+controller uses its preview for confirmation and the final write. With automatic
 cascading enabled, `planCascade` seeds all explicit moves before visiting successors
 in topological order. This keeps selected tasks together and gives each unselected
 successor the largest required shift across its moved predecessors. The writer
@@ -289,14 +320,13 @@ Zero is a legitimate answer. Two tasks on the same closed weekend, one waiting o
 other, overlap by no work at all — but the order is still contradictory, so the
 violation is reported with a magnitude of `0d` rather than dropped.
 
-### A generated schedule works in whole working days
+### Schedule only dates the vault can represent
 
-An all-day `scheduled` reads back as the start of that working day, and an inclusive
-`due` as the end of one. A schedule computed to the minute would therefore contradict
-itself the moment it was written and read again: a task finishing Tuesday 13:00 is
-stored as "due Tuesday", comes back as Tuesday 17:00, and its successor — placed at
-13:00 — is now too early. Whole working days is the only granularity that survives the
-round trip.
+An all-day `scheduled` reads back as the opening of that working day, and an
+inclusive `due` as its close. The default scheduler uses whole working days.
+When `workingDayScheduling` is on, `placeWork` can place timed endpoints within
+shifts. It still respects date-only endpoints. A date-only Tuesday finish
+must clear Tuesday's closing time before its finish-to-start successor begins.
 
 For the same reason `autoschedule` takes a task's duration from the working length of
 its **current bar**, exactly as `computeSchedule` does, rather than from `timeEstimate`.
@@ -305,14 +335,14 @@ span containing no working time at all — several tasks in the reference vault 
 scheduled Saturday to Sunday — where the estimate answers instead, because a zero-length
 task lets its finish-to-start successor start the same morning.
 
-### Clearing a key blanks it rather than deleting it
+### Undo preserves empty date properties
 
-By the time a clear reaches the file, nothing records whether the key was blank before
-the change or created by it. Blanking leaves an empty line behind in the second case;
-deleting destroys a blank key the author wrote in the first. Blank `scheduled:` and
-`due:` keys are common in a TaskNotes vault and created keys are not, so blanking loses
-less. An empty value reads back as absent, so the difference is cosmetic — but only one
-of the two rules can lose a line somebody wrote.
+The chart treats missing, null and empty string dates as undated. During
+normalization, `blankDates` retains explicit empty values under the mapped
+field names. An inverse patch uses this information to restore template
+fields. TaskNotes receives an own key with value `undefined` only when Undo
+should remove the newly added property. Untouched keys are omitted. The CLI
+uses its own file writer and backup mechanism.
 
 ### The catalog is read live, never captured
 

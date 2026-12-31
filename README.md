@@ -13,6 +13,13 @@ the plan those fields already describe — and lets you change it by dragging.
 - **Three surfaces.** A Bases view that inherits any `.base` file's filters, a
   standalone tab covering the whole vault, and a `tngantt` block that draws a live
   chart inside any note.
+- **[Hourly planning](docs/user-guide.md#zooming-to-hours).** Zoom over a bar with
+  Ctrl/Cmd + scroll or a pinch. The Timescale dropdown follows the chart. Move
+  timed tasks in 15, 30 or 60-minute steps and optionally collapse closed hours.
+- **[Working calendar](docs/user-guide.md#setting-up-a-working-calendar).** Choose
+  weekdays, split shifts and named holidays in Settings or use a
+  [calendar note](docs/examples/Workshop.md). Choose separately whether automatic
+  scheduling and manual edits skip time off.
 - **Editing.** Drag a bar to reschedule or its ends to resize. Drag a connector
   dot or Shift-drag between bars to create any of the four dependency types.
 - **Group moves.** Turn on **Select**, click tasks or draw a box around bars,
