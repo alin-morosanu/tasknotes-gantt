@@ -43,6 +43,7 @@ export class GanttEmbed extends MarkdownRenderChild {
     this.registerEvent(this.plugin.app.metadataCache.on('changed', onChange));
     this.registerEvent(this.plugin.app.vault.on('delete', onChange));
     this.registerEvent(this.plugin.app.vault.on('rename', onChange));
+    this.register(this.plugin.onSettingsChange(onChange));
     this.registerEvent(
       this.plugin.app.workspace.on('resize', () => this.controller?.requestRender())
     );

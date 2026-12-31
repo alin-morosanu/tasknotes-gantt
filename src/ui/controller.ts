@@ -231,7 +231,7 @@ export class GanttController {
         rowHeight: this.metrics.rowHeight,
         headerHeight: this.metrics.headerHeight,
         statuses: () => host.catalog().statuses,
-        calendar: calendarFrom(host.settings),
+        calendar: () => calendarFrom(host.settings),
         onToggleGroup: (id) => this.toggleGroup(id),
         onToggleGroupVisible: (id) => this.toggleGroupVisible(id),
         onSelect: (index) => this.selectRow(index),

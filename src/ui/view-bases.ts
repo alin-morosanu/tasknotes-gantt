@@ -91,12 +91,15 @@ export class GanttBasesView extends BasesView {
 
     // Per-view options override the plugin defaults for this view only.
     const defaults = this.plugin.settings;
+    // Refresh the calendar and other inherited options without replacing this view's zoom mid-gesture.
+    const zoom = this.viewSettings.zoom;
+    Object.assign(this.viewSettings, defaults);
     // Bases reserves groupBy for a structured value. Older charts used a string.
     const legacyGroup = this.config?.get('groupBy');
     this.viewSettings.groupBy = this.option('ganttGroupBy',
       typeof legacyGroup === 'string' ? legacyGroup as GanttSettings['groupBy'] : defaults.groupBy);
     this.viewSettings.sortKey = this.option('sortKey', defaults.sortKey);
-    if (!controller.zoomControl.pending) this.viewSettings.zoom = this.option('zoom', defaults.zoom);
+    this.viewSettings.zoom = controller.zoomControl.pending ? zoom : this.option('zoom', defaults.zoom);
     this.viewSettings.showDependencies = this.option('showDependencies', defaults.showDependencies);
     this.viewSettings.showArrowheads = this.option('showArrowheads', defaults.showArrowheads);
     this.viewSettings.rowHeight = defaults.rowHeight;

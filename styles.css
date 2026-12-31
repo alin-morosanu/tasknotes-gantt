@@ -659,6 +659,42 @@
   border-top: none;
 }
 
+.tng-calendar-editor {
+  display: grid;
+  gap: var(--size-4-2);
+  min-width: 0;
+  width: 100%;
+}
+
+.tng-calendar-row,
+.tng-calendar-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--size-4-1);
+}
+
+.tng-calendar-row + .tng-calendar-row {
+  margin-top: var(--size-4-1);
+}
+
+.tng-calendar-row input[type="text"] {
+  flex: 1 1 7em;
+  width: 7em;
+  min-width: 0;
+}
+
+.tng-calendar-message {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  text-align: end;
+}
+
+.tng-calendar-message.mod-warning {
+  color: var(--text-error);
+}
+
 /* ---------- keyboard focus ---------- */
 
 .tng-scroll:focus-visible {

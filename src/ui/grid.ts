@@ -17,7 +17,7 @@ export interface GridHost {
   rowHeight: number;
   headerHeight: number;
   statuses: () => readonly StatusDef[];
-  calendar: WorkingCalendar;
+  calendar: () => WorkingCalendar;
   onToggleGroup: (id: string) => void;
   /** Switch a whole group's tasks in or out of the chart. */
   onToggleGroupVisible: (id: string) => void;
@@ -319,7 +319,7 @@ export class TaskGrid {
         start.setText('');
         end.addClass('is-milestone');
       }
-      const days = barDurationDays(bar, this.host.calendar);
+      const days = barDurationDays(bar, this.host.calendar());
       el.title = `${row.label}\n${startText} to ${endText}${
         bar.kind === 'milestone' ? ' (milestone)' : ` — ${days.toFixed(days < 10 ? 1 : 0)}d`
       }${inferred ? '\nDates partly inferred from the estimate.' : ''}${

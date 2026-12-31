@@ -33,6 +33,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
 
   private unloaded = false;
   private events: TaskNotesEvents | null = null;
+  private settingsListeners = new Set<() => void>();
 
   /**
    * Resolves once the bridge has connected and the catalog is loaded.
@@ -298,6 +299,12 @@ export default class TaskNotesGanttPlugin extends Plugin {
   /** Public entry point for the settings tab. */
   refreshAllViews(): void {
     this.refreshViews();
+    for (const refresh of this.settingsListeners) refresh();
+  }
+
+  onSettingsChange(refresh: () => void): () => void {
+    this.settingsListeners.add(refresh);
+    return () => this.settingsListeners.delete(refresh);
   }
 
   /** Read every task in the vault, normalized. */
