@@ -253,8 +253,8 @@ describe('planLevellingRun', () => {
     ];
     const excluded = new Set<TaskPath>(['TaskNotes/Tasks/A.md', 'TaskNotes/Tasks/B.md']);
     const result = run(tasks, { excluded });
-    // It may still be chosen as a levelling victim, but nothing tries to reason about
-    // its dependencies, which have no earliest start to work from.
+    // The cycle consumes capacity but is never a target for a proposed move.
+    expect(result.patches.map(p => p.patch.path)).toEqual(['TaskNotes/Tasks/C.md']);
     expect(result.settled).toBe(true);
   });
 

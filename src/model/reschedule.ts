@@ -1,8 +1,10 @@
 import type { Bar, GanttTask, RelType, TaskPath } from '../types';
-import { addDays, DAY_MS, formatTaskDate, parseTaskDate, startOfDay } from './dates';
-import { forwardBound } from './constraints';
+import { addDays, daysBetween, formatTaskDate, parseTaskDate, startOfDay, startOfNextDay } from './dates';
+import { forwardBound, resolveEarlyStart, type Bound } from './constraints';
 import { topologicalOrder, type Adjacency } from './graph';
-import type { WorkingCalendar } from './calendar';
+import { minutesPerDay, workMinutesBetween, type WorkingCalendar } from './calendar';
+import { computeBar, isMilestone } from './geometry';
+import { placeWork, withinBounds } from './placement';
 
 /**
  * Turns a drag gesture into the frontmatter changes it implies.
@@ -124,6 +126,10 @@ export function planDrag(
     patch.due = formatFor(task, 'due', clamped);
   }
 
+  return reversible(task, patch);
+}
+
+export function reversible(task: GanttTask, patch: TaskDatePatch): ReversiblePatch | null {
   // Clamping can leave the patch identical to what is already stored.
   const unchanged =
     (patch.scheduled === undefined || patch.scheduled === task.scheduled?.raw) &&
@@ -165,8 +171,88 @@ export function planSelection(
   return patches;
 }
 
-/**
- * Plan a drag that also pushes everything downstream.
+export interface PlacementOptions {
+  calendar: WorkingCalendar;
+  workingDayScheduling?: boolean;
+  dueDateInclusive?: boolean;
+  defaultDurationMinutes?: number;
+  precise?: boolean;
+}
+
+/** Reproject the exact stored fields, including inferred dates and inclusive due days. */
+export function barAfterPatch(
+  task: GanttTask, patch: TaskDatePatch, options: PlacementOptions, todayMs: number
+): Bar {
+  return computeBar({
+    ...task,
+    scheduled: patch.scheduled === undefined ? task.scheduled : parseTaskDate(patch.scheduled),
+    due: patch.due === undefined ? task.due : parseTaskDate(patch.due)
+  }, {
+    calendar: options.calendar, dueDateInclusive: options.dueDateInclusive ?? true,
+    defaultDurationMinutes: options.defaultDurationMinutes ?? 480, todayMs
+  });
+}
+
+/** Shared by automatic moves. Check the actual round trip before moving another task. */
+export function planPush(
+  task: GanttTask, bar: Bar, bounds: readonly Bound[], options: PlacementOptions
+): { change: ReversiblePatch; bar: Bar } | null {
+  if (withinBounds(bar, bounds) || task.completed ||
+      (isMilestone(task) && (task.scheduled || task.due))) return null;
+  const cal = options.calendar;
+  const inclusive = options.dueDateInclusive ?? true;
+  const hasTime = task.scheduled?.dateOnly === false || task.due?.dateOnly === false;
+  const precise = options.precise && hasTime;
+  const scheduled = options.workingDayScheduling;
+  const minutes = isMilestone(task) ? 0 : workMinutesBetween(cal, bar.startMs, bar.endMs) ||
+    task.timeEstimate || minutesPerDay(cal);
+  let anchor = Math.max(bar.startMs, resolveEarlyStart(bounds, minutes, cal) ?? bar.startMs);
+  let days = 0;
+  let elapsed = 0;
+  for (const bound of bounds) {
+    const actual = bound.field === 'start' ? bar.startMs : bar.endMs;
+    days = Math.max(days, daysBetween(actual, bound.ms));
+    elapsed = Math.max(elapsed, bound.ms - actual);
+  }
+  // If a finish bound falls in closed time, walking backward and forward can land
+  // at the preceding close. Advance once more and check the serialized span again.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    let change: ReversiblePatch | null;
+    if (scheduled || precise) {
+      const timedStart = task.scheduled ? !task.scheduled.dateOnly : hasTime;
+      const timedEnd = task.due ? !task.due.dateOnly : hasTime;
+      const proposed = scheduled
+        ? placeWork(cal, anchor, minutes, 1, timedStart, timedEnd, inclusive)
+        : { startMs: bar.startMs + elapsed, endMs: bar.endMs + elapsed };
+      const patch: TaskDatePatch = { path: task.path };
+      if (task.scheduled || !hasTime) patch.scheduled = formatTaskDate(proposed.startMs, !timedStart);
+      if (task.due || !hasTime) {
+        const finish = !timedEnd && inclusive && minutes ? proposed.endMs - 1 : proposed.endMs;
+        patch.due = formatTaskDate(finish, !timedEnd);
+      }
+      change = reversible(task, patch);
+      anchor = timedStart ? proposed.startMs + 60_000 : startOfNextDay(proposed.startMs);
+    } else {
+      change = planDrag(task, bar, 'move', days++);
+    }
+    if (!change) continue;
+    const next = barAfterPatch(task, change.patch, options, bar.startMs);
+    if (next.startMs >= bar.startMs && next.endMs >= bar.endMs && withinBounds(next, bounds)) {
+      return { change, bar: next };
+    }
+    elapsed += Math.max(60_000, ...bounds.map(b => b.ms - (b.field === 'start' ? next.startMs : next.endMs)));
+  }
+  return null;
+}
+
+export interface PushContext extends PlacementOptions {
+  tasks: ReadonlyMap<TaskPath, GanttTask>;
+  bars: ReadonlyMap<TaskPath, Bar>;
+  adjacency: Adjacency;
+  excluded: ReadonlySet<TaskPath>;
+}
+
+/** Plan a drag that also pushes everything downstream.
  *
  * Moving one bar in a dependency chain normally leaves the plan self-contradictory:
  * the successors now start before the thing that blocks them. Cascade resolves that by
@@ -178,14 +264,7 @@ export function planSelection(
  */
 export function planCascade(
   primary: ReversiblePatch | readonly ReversiblePatch[],
-  context: {
-    tasks: ReadonlyMap<TaskPath, GanttTask>;
-    bars: ReadonlyMap<TaskPath, Bar>;
-    adjacency: Adjacency;
-    calendar: WorkingCalendar;
-    /** Paths inside a dependency cycle, which are left alone. */
-    excluded: ReadonlySet<TaskPath>;
-  }
+  context: PushContext
 ): ReversiblePatch[] {
   const { tasks, bars, adjacency, calendar: cal, excluded } = context;
   const patches = 'patch' in primary ? [primary] : [...primary];
@@ -200,8 +279,9 @@ export function planCascade(
   const moved = new Set<TaskPath>();
   for (const change of patches) {
     const path = change.patch.path;
-    const next = shiftedSpan(change, tasks.get(path), bars.get(path));
-    if (next) spans.set(path, next);
+    const task = tasks.get(path);
+    const bar = bars.get(path);
+    if (task && bar) spans.set(path, barAfterPatch(task, change.patch, context, bar.startMs));
     moved.add(path);
   }
 
@@ -211,37 +291,18 @@ export function planCascade(
     const task = tasks.get(path);
     const bar = bars.get(path);
     if (!task || !bar) continue;
-    let days = 0;
+    const bounds: Bound[] = [];
     for (const edge of adjacency.predecessors.get(path) ?? []) {
       if (!moved.has(edge.from)) continue;
       const pred = spans.get(edge.from);
-      if (!pred) continue;
-      const bound = forwardBound(edge, pred.startMs, pred.endMs, cal);
-      const actual = bound.field === 'start' ? bar.startMs : bar.endMs;
-      days = Math.max(days, Math.ceil((bound.ms - actual) / DAY_MS));
+      if (pred) bounds.push(forwardBound(edge, pred.startMs, pred.endMs, cal));
     }
-    if (!days) continue;
-    const planned = planDrag(task, bar, 'move', days);
-    if (!planned) continue;
-    const next = shiftedSpan(planned, task, bar);
-    if (next) spans.set(path, next);
-    patches.push(planned);
+    const next = planPush(task, bar, bounds, context);
+    if (!next) continue;
+    spans.set(path, next.bar);
+    patches.push(next.change);
     moved.add(path);
   }
 
   return patches;
-}
-
-/** The span a patch implies, for propagating a cascade without re-deriving bars. */
-function shiftedSpan(
-  planned: ReversiblePatch,
-  task: GanttTask | undefined,
-  bar: Bar | undefined
-): { startMs: number; endMs: number } | null {
-  if (!task || !bar) return null;
-  const scheduled = planned.patch.scheduled;
-  const due = planned.patch.due;
-  const startMs = typeof scheduled === 'string' ? parseTaskDate(scheduled)?.ms ?? bar.startMs : bar.startMs;
-  const endMs = typeof due === 'string' ? parseTaskDate(due)?.ms ?? bar.endMs : bar.endMs;
-  return { startMs, endMs };
 }

@@ -41,7 +41,7 @@ export function renderBrief(snapshot: AgentSnapshot, options: BriefOptions = {})
   push();
   push(
     `Working week: ${snapshot.calendar.workdays.join(', ')}, ` +
-      `${snapshot.calendar.dayStart}–${snapshot.calendar.dayEnd} ` +
+      snapshot.calendar.workingHours.map(span => span.replace('-', '–')).join(', ') + ' ' +
       `(${snapshot.calendar.hoursPerDay}h/day). ` +
       `A due date means end of that day: ${snapshot.calendar.dueDateInclusive ? 'yes' : 'no'}.`
   );

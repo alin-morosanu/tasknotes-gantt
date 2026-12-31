@@ -4,6 +4,7 @@ import { dependencyLink, sameEdge, type DependencyLink } from '../model/dependen
 import { buildAdjacency, buildEdges, detectCycles, linkPreviewGraph, wouldCreateCycle } from '../model/graph';
 import { computeBars, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
+import { minutesPerDay } from '../model/calendar';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
   buildRows,
@@ -789,6 +790,7 @@ export class GanttController {
       bars: this.bars,
       edges: this.edges,
       calendar: calendarFrom(this.host.settings),
+      workingDayScheduling: this.host.settings.workingDayScheduling,
       labelFor: (path) => this.tasks.find((t) => t.path === path)?.title ?? path
     });
     this.schedule = result;
@@ -835,7 +837,8 @@ export class GanttController {
       tasks: new Map(this.tasks.map((t) => [t.path, t])),
       bars: this.bars,
       adjacency: this.adjacency,
-      calendar: calendarFrom(this.host.settings),
+      ...this.geometry,
+      workingDayScheduling: this.host.settings.workingDayScheduling,
       excluded: this.excludedByCycle
     });
 
@@ -868,7 +871,8 @@ export class GanttController {
     const settings = this.host.settings;
     const field = settings.resourceField;
     const run = planLevellingRun(this.tasks, this.bars, {
-      calendar: calendarFrom(settings),
+      ...this.geometry,
+      workingDayScheduling: settings.workingDayScheduling,
       resourceField: field,
       defaultCapacityMinutes: settings.defaultCapacityMinutesPerDay,
       capacityOverrides: settings.capacityOverrides,
@@ -1028,7 +1032,7 @@ export class GanttController {
   floatDaysFor(path: TaskPath): number | null {
     const node = this.schedule?.nodes.get(path);
     if (!node) return null;
-    const perDay = this.host.settings.dayEndMinutes - this.host.settings.dayStartMinutes;
+    const perDay = minutesPerDay(this.geometry.calendar);
     return perDay > 0 ? node.totalFloat / perDay : null;
   }
 
@@ -1475,7 +1479,8 @@ export class GanttController {
         tasks: taskMap,
         bars: this.bars,
         adjacency: this.adjacency,
-        calendar: calendarFrom(this.host.settings),
+        ...this.geometry,
+        workingDayScheduling: this.host.settings.workingDayScheduling,
         excluded
       });
     }

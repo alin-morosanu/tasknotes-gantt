@@ -4,6 +4,7 @@ import {
   addWorkMinutes,
   endOfWorkday,
   minutesPerDay,
+  workMinutesBetween,
   normalizeCalendar,
   snapForward,
   startOfWorkday,
@@ -217,6 +218,6 @@ export function boundsOf(
 export function barDurationDays(bar: Bar, cal: WorkingCalendar): number {
   if (bar.kind === 'milestone') return 0;
   const c = normalizeCalendar(cal);
-  const minutes = (bar.endMs - bar.startMs) / 60_000;
+  const minutes = workMinutesBetween(c, bar.startMs, bar.endMs);
   return minutes / minutesPerDay(c);
 }

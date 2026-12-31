@@ -1,9 +1,7 @@
-import type { Bar, Cycle, Edge, GanttTask, TaskPath } from '../types';
-import { addDays, DAY_MS } from './dates';
-import { forwardBound } from './constraints';
-import { planDrag, type ReversiblePatch } from './reschedule';
-import { topologicalOrder, type Adjacency } from './graph';
-import type { WorkingCalendar } from './calendar';
+import type { Bar, Cycle, Edge, TaskPath } from '../types';
+import { forwardBound, type Bound } from './constraints';
+import { planPush, type PushContext, type ReversiblePatch } from './reschedule';
+import { topologicalOrder } from './graph';
 
 /**
  * Proposals for the two problems the chart reports but cannot resolve on its own.
@@ -13,32 +11,7 @@ import type { WorkingCalendar } from './calendar';
  * points at its own contradictions.
  */
 
-export interface AutofixContext {
-  tasks: ReadonlyMap<TaskPath, GanttTask>;
-  bars: ReadonlyMap<TaskPath, Bar>;
-  adjacency: Adjacency;
-  calendar: WorkingCalendar;
-  /** Tasks inside a cycle, which have no meaningful earliest start. */
-  excluded: ReadonlySet<TaskPath>;
-}
-
-/**
- * How far past a constraint a successor is scheduled, or 0 when it is satisfied.
- *
- * Exported because levelling needs the same rule: pushing a task off an overloaded day
- * moves it past its successors, and both passes must agree on what "too early" means.
- */
-export function shortfallDays(
-  edge: Edge,
-  predSpan: { startMs: number; endMs: number },
-  succSpan: { startMs: number; endMs: number },
-  cal: WorkingCalendar
-): number {
-  const bound = forwardBound(edge, predSpan.startMs, predSpan.endMs, cal);
-  const actual = bound.field === 'start' ? succSpan.startMs : succSpan.endMs;
-  if (actual >= bound.ms) return 0;
-  return Math.ceil((bound.ms - actual) / DAY_MS);
-}
+export type AutofixContext = PushContext;
 
 /**
  * Push every task that starts before a dependency allows, until none do.
@@ -65,34 +38,16 @@ export function planConflictFixes(context: AutofixContext): ReversiblePatch[] {
     const span = spans.get(path);
     if (!task || !bar || !span) continue;
 
-    let needed = 0;
+    const bounds: Bound[] = [];
     for (const edge of adjacency.predecessors.get(path) ?? []) {
       if (excluded.has(edge.from)) continue;
-      const predSpan = spans.get(edge.from);
-      if (!predSpan) continue;
-      needed = Math.max(needed, shortfallDays(edge, predSpan, span, cal));
+      const pred = spans.get(edge.from);
+      if (pred) bounds.push(forwardBound(edge, pred.startMs, pred.endMs, cal));
     }
-    if (needed <= 0) continue;
-
-    // Verify rather than trust the arithmetic: a day is not always 24 hours, and a
-    // shift that lands an hour short across a clock change would leave the conflict
-    // reported but unfixed.
-    let delta = needed;
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const moved = { startMs: addDays(span.startMs, delta), endMs: addDays(span.endMs, delta) };
-      const stillShort = (adjacency.predecessors.get(path) ?? []).some((edge) => {
-        if (excluded.has(edge.from)) return false;
-        const predSpan = spans.get(edge.from);
-        return predSpan ? shortfallDays(edge, predSpan, moved, cal) > 0 : false;
-      });
-      if (!stillShort) break;
-      delta += 1;
-    }
-
-    const planned = planDrag(task, bar, 'move', delta);
-    if (!planned) continue;
-    patches.push(planned);
-    spans.set(path, { startMs: addDays(span.startMs, delta), endMs: addDays(span.endMs, delta) });
+    const next = planPush(task, bar, bounds, context);
+    if (!next) continue;
+    patches.push(next.change);
+    spans.set(path, next.bar);
   }
 
   return patches;

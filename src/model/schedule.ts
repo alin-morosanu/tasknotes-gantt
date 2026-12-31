@@ -1,6 +1,8 @@
 import type { Bar, Edge, ScheduleNode, ScheduleResult, TaskPath } from '../types';
 import {
   addWorkMinutes,
+  snapForward,
+  snapBackward,
   workMinutesBetween,
   type WorkingCalendar
 } from './calendar';
@@ -40,6 +42,7 @@ export interface ScheduleInput {
   bars: ReadonlyMap<TaskPath, Bar>;
   edges: readonly Edge[];
   calendar: WorkingCalendar;
+  workingDayScheduling?: boolean;
   /** Total float at or below which a task counts as critical, in working minutes. */
   criticalThresholdMinutes?: number;
   /** Resolve a path to a display name, for violation messages. */
@@ -121,6 +124,7 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
       start = resolveEarlyStart(bounds, duration.get(path) ?? 0, cal) ?? bar.startMs;
     }
 
+    if (input.workingDayScheduling && preds.length && duration.get(path)) start = snapForward(cal, start);
     es.set(path, start);
     ef.set(path, addWorkMinutes(cal, start, duration.get(path) ?? 0));
   }
@@ -170,6 +174,7 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
         projectEndMs;
     }
 
+    if (input.workingDayScheduling && duration.get(path)) finish = snapBackward(cal, finish);
     lf.set(path, finish);
     ls.set(path, addWorkMinutes(cal, finish, -(duration.get(path) ?? 0)));
   }
