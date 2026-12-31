@@ -186,7 +186,14 @@ export function hitZone(
   }
   const padding = scale.zoom === 'hour' ? Math.max(2, (14 - width) / 2) : 2;
   if (x < left - padding || x > left + width + padding) return null;
-  if (width < HANDLE_PX * 3) return 'body';
+  if (width < HANDLE_PX * 3) {
+    // At the Hour preset even a 15-minute task has room for two short handles.
+    if (scale.zoom === 'hour' && width >= 10 && x >= left && x <= right) {
+      if (x < left + width / 4) return 'start';
+      if (x > right - width / 4) return 'end';
+    }
+    return 'body';
+  }
   if (x <= left + HANDLE_PX) return 'start';
   if (x >= left + width - HANDLE_PX) return 'end';
   return 'body';

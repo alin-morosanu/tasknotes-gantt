@@ -15,6 +15,8 @@ export interface WriteOptions {
   label: string;
   /** The caller has already shown the user a preview and received confirmation. */
   preconfirmed?: boolean;
+  /** A sub-day edit adds a time to a date-only or missing field. */
+  confirmTimes?: boolean;
   reason?: string;
 }
 
@@ -75,8 +77,10 @@ export class GanttWriter {
   async apply(patches: readonly ReversiblePatch[], options: WriteOptions): Promise<WriteResult> {
     if (!patches.length) return { written: 0, failed: [], cancelled: false };
     if (this.blocked()) return cancelled();
-    if (!options.preconfirmed && patches.length > this.host.confirmThreshold()) {
-      const approved = await this.host.confirm(options.label, patches.map((p) => p.description));
+    if (options.confirmTimes || (!options.preconfirmed && patches.length > this.host.confirmThreshold())) {
+      const label = options.confirmTimes ? 'Add clock times and apply changes?' : options.label;
+      const approved = await this.host.confirm(label, patches.map(p => options.confirmTimes
+        ? `${p.patch.path} — ${p.description}` : p.description));
       if (!approved || this.blocked()) return cancelled();
     }
     const edits = patches
@@ -121,8 +125,11 @@ export class GanttWriter {
 
   private writeDate(patch: TaskDatePatch, reason: string): Promise<void> {
     const fields: Record<string, unknown> = {};
-    if (patch.scheduled !== undefined) fields['scheduled'] = patch.scheduled;
-    if (patch.due !== undefined) fields['due'] = patch.due;
+    // TaskNotes tasks.update distinguishes omission (keep), an own key with
+    // undefined (remove), and null (leave a blank YAML property). Our inverse
+    // uses null to restore an absent field. Keep both edits in one API call.
+    if (patch.scheduled !== undefined) fields['scheduled'] = patch.scheduled ?? undefined;
+    if (patch.due !== undefined) fields['due'] = patch.due ?? undefined;
     return this.mutate(patch.path, reason, (tasks, ctx) => tasks.update(patch.path, fields, ctx));
   }
 

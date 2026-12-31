@@ -6,6 +6,7 @@ import { hourRange } from '../render/bar-label';
 import { computeBars, projectBar, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
 import { minutesPerDay } from '../model/calendar';
+import { editStep, dragSteps, type EditStep } from '../model/minute-move';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
   buildRows,
@@ -123,7 +124,8 @@ interface DragState {
   mode: DragMode;
   startClientX: number;
   anchor: TaskPath;
-  dayDelta: number;
+  step: EditStep;
+  delta: number;
   plan?: MovePlan;
   rows?: readonly Row[];
   moved: boolean;
@@ -499,11 +501,11 @@ export class GanttController {
           event.preventDefault();
           event.stopPropagation();
           if (!event.altKey && !event.repeat && this.canEdit) {
-            void this.commitMove(new Set(this.selectedIds), 'move', direction);
+            this.moveByKey(new Set(this.selectedIds), 'move', direction);
           }
           return;
         }
-        // Plain arrows pan; with a modifier they move the focused task by a day.
+        // Plain arrows pan. The same edit increments apply to the keyboard and pointer.
         if (!event.shiftKey && !event.altKey) {
           event.preventDefault();
           this.scrollEl.scrollLeft += direction * this.scale.pxPerDay * (this.zoom === 'hour' ? 1 / 24 : 7);
@@ -512,8 +514,9 @@ export class GanttController {
         }
         if (this.selecting || row?.kind !== 'task' || !row.bar || !this.canEdit) return;
         event.preventDefault();
-        const mode: DragMode = event.altKey ? 'resize-end' : 'move';
-        void this.commitMove(new Set([row.id]), mode, direction);
+        event.stopPropagation();
+        const mode: DragMode = event.altKey ? (event.shiftKey ? 'resize-start' : 'resize-end') : 'move';
+        if (!event.repeat) this.moveByKey(new Set([row.id]), mode, direction);
         return;
       }
       default:
@@ -1140,9 +1143,6 @@ export class GanttController {
     this.selectedIds.clear();
     this.rootEl.toggleClass('is-selecting', this.selecting);
     this.liveRegion.setAttribute('aria-multiselectable', String(this.selecting));
-    this.scrollEl.setAttribute('aria-label', this.selecting
-      ? 'Select tasks. Space toggles a task. Left and right move the selection by one day. Escape exits.'
-      : 'Gantt chart. Use arrow keys to move between tasks.');
     this.scrollEl.focus({ preventScroll: true });
     if (this.selecting) {
       // Entering Select should leave the current date range and rows in view.
@@ -1168,10 +1168,17 @@ export class GanttController {
 
   private syncSelection(): void {
     this.grid.setSelection(this.selectedIds, this.selecting, this.focusedRow);
-    const label = this.rows[this.focusedRow]?.label ?? '';
+    const row = this.rows[this.focusedRow];
+    const label = row ? this.describeRow(row) : '';
+    const selectionStep = this.zoom === 'hour'
+      ? `Timed tasks move by ${this.host.settings.hourStepMinutes} minutes. Date-only tasks move by one day.`
+      : 'Tasks move by one day.';
+    this.scrollEl.setAttribute('aria-label', this.selecting
+      ? `Select tasks. Space toggles a task. Left and right move the selection. ${selectionStep} Escape exits.`
+      : 'Gantt chart. Use arrow keys to move between tasks.');
     this.selectionStatus.setText(this.inspector.selected
       ? `Selected dependency. ${this.inspector.describe(this.inspector.selected)}`
-      : this.selecting ? `${label}. ${this.selectedIds.size} selected.` : '');
+      : this.selecting ? `${label}. ${this.selectedIds.size} selected.` : label);
     this.requestRender();
   }
 
@@ -1264,7 +1271,7 @@ export class GanttController {
         this.focusedRow = hit.index;
         this.drag = {
           paths: new Set(this.selectedIds), mode: 'move', startClientX: event.clientX,
-          anchor: hit.row.id, dayDelta: 0, moved: false
+          anchor: hit.row.id, step: this.stepFor(hit.row, 'move'), delta: 0, moved: false
         };
       } else {
         this.box = {
@@ -1308,7 +1315,7 @@ export class GanttController {
       paths: new Set([hit.row.id]),
       mode,
       startClientX: event.clientX,
-      anchor: hit.row.id, dayDelta: 0,
+      anchor: hit.row.id, step: this.stepFor(hit.row, mode), delta: 0,
       moved: false
     };
     event.preventDefault();
@@ -1383,10 +1390,10 @@ export class GanttController {
       const deltaPx = event.clientX - this.drag.startClientX;
       // At quarter zoom a single day is only 1.6px wide.
       if (!this.drag.moved && Math.abs(deltaPx) < Math.min(4, Math.max(2, this.scale.pxPerDay))) return;
-      const dayDelta = Math.round(deltaPx / this.scale.pxPerDay);
-      if (dayDelta !== this.drag.dayDelta) {
-        this.drag.dayDelta = dayDelta;
-        this.drag.moved = this.drag.moved || dayDelta !== 0;
+      const delta = dragSteps(deltaPx, this.scale.pxPerDay, this.drag.step);
+      if (delta !== this.drag.delta) {
+        this.drag.delta = delta;
+        this.drag.moved = this.drag.moved || delta !== 0;
         this.previewMove(this.drag);
         this.requestRender();
       }
@@ -1507,11 +1514,23 @@ export class GanttController {
     }
   };
 
-  private movePlan(paths: ReadonlySet<TaskPath>, mode: DragMode, delta: number, anchor?: TaskPath): MovePlan {
+  private stepFor(row: Row, mode: DragMode): EditStep {
+    return row.task ? editStep(row.task, mode, this.zoom === 'hour', this.host.settings.hourStepMinutes) : 'day';
+  }
+
+  private moveByKey(paths: ReadonlySet<TaskPath>, mode: DragMode, direction: number): void {
+    const focused = this.rows[this.focusedRow];
+    const row = focused && paths.has(focused.id) ? focused : this.rows.find(r => paths.has(r.id));
+    if (row) void this.applyMove(this.movePlan(paths, mode, direction, row.id, this.stepFor(row, mode)), mode);
+  }
+
+  private movePlan(
+    paths: ReadonlySet<TaskPath>, mode: DragMode, delta: number, anchor?: TaskPath, step: EditStep = 'day'
+  ): MovePlan {
     const settings = this.host.settings;
     const focused = this.rows[this.focusedRow]?.id;
     return planMove({
-      paths, mode, delta,
+      paths, mode, delta, step,
       anchor: anchor ?? (focused && paths.has(focused) ? focused : paths.values().next().value ?? '')
     }, {
       ...this.geometry, tasks: new Map(this.tasks.map(task => [task.path, task])),
@@ -1540,6 +1559,7 @@ export class GanttController {
     const label = mode === 'move' ? `Reschedule ${target}` : `Resize ${target}`;
     const extra = plan.changes.length - plan.primaryCount;
     const result = await writer.apply(plan.changes, {
+      confirmTimes: plan.confirmTimes,
       label: extra ? `${label} and ${extra} dependent${extra > 1 ? 's' : ''}` : label
     });
     if (result.written > 0) this.host.onChanged?.();
@@ -1897,7 +1917,7 @@ export class GanttController {
 
   /** Keep the preview order fixed even if the change would sort a task into another row. */
   private previewMove(drag: DragState): void {
-    const plan = this.movePlan(drag.paths, drag.mode, drag.dayDelta, drag.anchor);
+    const plan = this.movePlan(drag.paths, drag.mode, drag.delta, drag.anchor, drag.step);
     drag.plan = plan;
     const bars = new Map(this.bars);
     for (const [path, bar] of plan.bars) bars.set(path, bar);

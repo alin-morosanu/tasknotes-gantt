@@ -148,6 +148,39 @@ describe('write gating', () => {
 });
 
 describe('confirmation', () => {
+  it('removes newly authored times on undo without clearing an untouched field', async () => {
+    const h = harness();
+    const change = patch('a.md', '2027-01-05T10:30');
+    change.inverse.scheduled = null;
+    await h.writer.apply([change], { label: 'Set start', confirmTimes: true });
+    await h.writer.undo();
+    expect(h.updates[1]?.fields).toStrictEqual({ scheduled: undefined });
+    change.patch.due = '2027-01-05T12:00';
+    change.inverse.due = null;
+    await h.writer.apply([change], { label: 'Set both', confirmTimes: true });
+    await h.writer.undo();
+    expect(h.updates[3]?.fields).toStrictEqual({ scheduled: undefined, due: undefined });
+  });
+
+  it('always confirms a time conversion, and cancels the entire group before the first write', async () => {
+    const h = harness();
+    h.setConfirmResult(false);
+    const batch = [patch('a.md', '2027-01-05T10:30'), patch('b.md', '2027-01-05T11:30')];
+    const options = { label: 'Move selection', confirmTimes: true };
+    const result = await h.writer.apply(batch, options);
+    expect(result.cancelled).toBe(true);
+    expect(h.updates).toEqual([]);
+    expect(h.writer.canUndo).toBe(false);
+    expect(h.confirmCalls[0]?.label).toContain('clock times');
+    expect(h.confirmCalls[0]?.descriptions).toEqual(batch.map(p => p.patch.path + ' — ' + p.description));
+    h.setConfirmResult(true);
+    h.failOn('b.md');
+    expect((await h.writer.apply(batch, options)).written).toBe(1);
+    expect((await h.writer.undo()).written).toBe(1);
+    expect(h.updates.map(update => update.fields)).toEqual([
+      { scheduled: '2027-01-05T10:30' }, { scheduled: '2026-04-14' }
+    ]);
+  });
   it('applies a small change without asking', async () => {
     const h = harness();
     h.setThreshold(10);

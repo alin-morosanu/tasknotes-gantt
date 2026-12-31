@@ -662,14 +662,11 @@
   font-family: var(--font-monospace);
   color: var(--text-normal);
   padding: 2px 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 
 .tng-confirm-more {
-  color: var(--text-faint);
-  font-style: italic;
+  margin-top: var(--size-4-2);
 }
 
 .tng-setting-compact {

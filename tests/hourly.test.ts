@@ -45,6 +45,7 @@ describe('hourly projection', () => {
     expect(b).toMatchObject({ x: 516, width: 12 });
     expect([444, 475, 516].map(x => hitZone(first, scale, x))).toEqual(['start', 'body', 'end']);
     expect(hitZone(second, scale, 515)).toBe('body');
+    expect([517, 522, 527].map(x => hitZone(second, scale, x))).toEqual(['start', 'body', 'end']);
     expect(hitZone(second, scale, 530.1)).toBeNull();
     expect(connectors(second, b, metrics).map(p => p.x)).toEqual([506, 538]);
     expect(anchorsFor(edge, first, second, a, b, metrics)).toMatchObject({ from: { x: 516 }, to: { x: 516 } });

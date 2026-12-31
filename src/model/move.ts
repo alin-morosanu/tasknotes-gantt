@@ -3,6 +3,7 @@ import { addDays, formatEditTime, formatTaskDate, parseTaskDate, startOfDay } fr
 import { addWorkMinutes, workMinutesBetween, workWindows, type WorkingCalendar } from './calendar';
 import { dueDay } from './placement';
 import { isMilestone } from './geometry';
+import { minutePlanner, type EditStep } from './minute-move';
 import {
   barAfterPatch, planCascade, planDrag, reversible,
   type DragMode, type PushContext, type ReversiblePatch, type TaskDatePatch
@@ -12,7 +13,9 @@ export interface MoveRequest {
   paths: ReadonlySet<TaskPath>;
   anchor: TaskPath;
   mode: DragMode;
+  /** Integer number of increments. Commands and coarser views default to days. */
   delta: number;
+  step?: EditStep;
 }
 
 export interface MoveContext extends PushContext {
@@ -26,6 +29,7 @@ export interface MovePlan {
   bars: Map<TaskPath, Bar>;
   tasks: Map<TaskPath, GanttTask>;
   problem?: string;
+  confirmTimes?: boolean;
 }
 
 const MAX_DAYS = 20_000;
@@ -103,28 +107,37 @@ function snappedDay(
 
 /** All input paths use the same saved fields, rendered positions, inverse and cascade. */
 export function planMove(request: MoveRequest, context: MoveContext): MovePlan {
-  const { mode, delta, paths } = request;
+  const { mode, delta, paths, step = 'day' } = request;
   const { tasks, bars } = context;
   const empty: MovePlan = { primaryCount: 0, changes: [], bars: new Map(), tasks: new Map() };
   const anchor = tasks.get(request.anchor);
   const origin = bars.get(request.anchor);
   if (!anchor || !origin || !delta || !Number.isSafeInteger(delta)) return empty;
   try {
-    const count = context.snapToWorkingDays
+    const minuteChange = step === 'day' ? null : minutePlanner(
+      anchor, origin, mode, delta, step, context.calendar, context.snapToWorkingDays);
+    const count = !minuteChange && context.snapToWorkingDays
       ? openDayOffset(context.calendar, anchorTime(anchor, origin, mode), delta) : delta;
     const primary: ReversiblePatch[] = [];
     for (const path of paths) {
       const task = tasks.get(path);
       const bar = bars.get(path);
       if (!task || !bar) return { ...empty, problem: 'The selected tasks changed. Select them again.' };
-      const change = context.snapToWorkingDays ? snappedDay(task, bar, mode, count, context)
-        : planDrag(task, bar, mode, count);
+      const change = minuteChange ? minuteChange(task, bar)
+        : context.snapToWorkingDays ? snappedDay(task, bar, mode, count, context)
+          : planDrag(task, bar, mode, count);
       if (change) primary.push(change);
     }
-    const changes = context.cascadeDependents ? planCascade(primary, context) : primary;
+    const changes = context.cascadeDependents ? planCascade(primary,
+      minuteChange ? { ...context, precise: true } : context) : primary;
     const result: MovePlan = { primaryCount: primary.length, changes, bars: new Map(), tasks: new Map() };
     for (const { patch } of changes) {
       const task = tasks.get(patch.path)!;
+      for (const field of ['scheduled', 'due'] as const) {
+        if (task[field]?.dateOnly !== false && parseTaskDate(patch[field])?.dateOnly === false) {
+          result.confirmTimes = true;
+        }
+      }
       const next = barAfterPatch(task, patch, context, bars.get(patch.path)!.startMs);
       if (next.kind === 'invalid') {
         return { ...empty, problem: `${task.title} would finish before it starts.` };
