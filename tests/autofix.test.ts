@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Bar, Cycle, Edge, GanttTask, RelType, TaskPath } from '../src/types';
 import { DEFAULT_CALENDAR } from '../src/model/calendar';
 import { parseTaskDate } from '../src/model/dates';
@@ -6,6 +6,7 @@ import { computeBar, type GeometryOptions } from '../src/model/geometry';
 import { buildAdjacency, detectCycles } from '../src/model/graph';
 import { computeSchedule } from '../src/model/schedule';
 import { planConflictFixes, planCycleBreaks, type AutofixContext } from '../src/model/autofix';
+import { conflictBanner, openConflicts } from '../src/ui/conflicts';
 import { makeTask } from './fixtures/build';
 
 const at = (s: string) => parseTaskDate(s)!.ms;
@@ -27,16 +28,17 @@ interface Fixture extends AutofixContext {
   cycles: Cycle[];
 }
 
-/** Build a fixture from `[path, scheduled, due]` triples and a set of edges. */
-function fixture(defs: [string, string, string][], edges: Edge[]): Fixture {
+/** Build a fixture from dates, optional task overrides and a set of edges. */
+function fixture(defs: [string, string, string, Partial<GanttTask>?][], edges: Edge[]): Fixture {
   const tasks = new Map<TaskPath, GanttTask>();
   const bars = new Map<TaskPath, Bar>();
-  for (const [path, scheduled, due] of defs) {
+  for (const [path, scheduled, due, overrides] of defs) {
     const task = makeTask({
       path,
       title: path,
       scheduled: parseTaskDate(scheduled),
-      due: parseTaskDate(due)
+      due: parseTaskDate(due),
+      ...overrides
     });
     tasks.set(path, task);
     bars.set(path, computeBar(task, geometry));
@@ -63,6 +65,107 @@ function violationsAfter(f: Fixture, patches: { patch: { path: string; scheduled
   }
   return computeSchedule({ bars, edges: f.edges, calendar: cal }).violations;
 }
+
+describe('dependency warnings', () => {
+  const day = '2026-04-13';
+
+  it('leaves completed work in the schedule without flagging or offering to move it', () => {
+    const f = fixture([
+      ['a', day, day], ['b', day, day], ['done', day, day, { completed: true }]
+    ], [edge('a', 'done'), edge('b', 'done')]);
+    const violations = violationsAfter(f, []);
+    expect(violations).toHaveLength(2);
+    const conflicts = openConflicts(violations, f.tasks);
+    expect(conflicts.size).toBe(0);
+    const plan = vi.fn(() => planConflictFixes(f));
+    expect(conflictBanner(conflicts, { plan, apply: vi.fn() })).toBeNull();
+    expect(plan).not.toHaveBeenCalled();
+  });
+
+  it('counts each open successor once and keeps all its links, even from completed tasks', () => {
+    const f = fixture([
+      ['a', day, day, { completed: true }], ['b', day, day, { completed: true }],
+      ['work', day, day]
+    ], [edge('a', 'work'), edge('b', 'work')]);
+    const conflicts = openConflicts(violationsAfter(f, []), f.tasks);
+    expect(conflicts.get('work')).toHaveLength(2);
+    const readOnly = conflictBanner(conflicts);
+    expect(readOnly?.message).toMatch(/^1 open task has a dependency conflict\./);
+    expect(readOnly?.message.match(/work must start/g)).toHaveLength(1);
+    expect(readOnly?.action).toBeUndefined();
+    const apply = vi.fn();
+    const banner = conflictBanner(conflicts, { plan: () => planConflictFixes(f), apply });
+    expect(banner?.action?.label).toBe('Reschedule 1 task');
+    expect(apply).not.toHaveBeenCalled();
+    banner?.action?.onClick();
+    expect(apply).toHaveBeenCalledWith(planConflictFixes(f));
+  });
+
+  it('does not propose hidden archived work as part of an open task repair', () => {
+    const f = fixture([
+      ['a', day, day], ['archive', day, day, { archived: true }], ['work', day, day]
+    ], [edge('a', 'archive'), edge('archive', 'work')]);
+    const conflicts = openConflicts(violationsAfter(f, []), f.tasks);
+    expect([...conflicts.keys()]).toEqual(['work']);
+    expect(planConflictFixes(f).map(({ patch }) => patch.path)).toEqual(['work']);
+  });
+
+  it('shows up to three distinct examples even when one task has several conflicts', () => {
+    const f = fixture([
+      ['a', day, day], ['b', day, day], ['first', day, day], ['second', day, day],
+      ['third', day, day], ['fourth', day, day]
+    ], [
+      edge('a', 'first'), edge('b', 'first'), edge('a', 'second'),
+      edge('b', 'third'), edge('a', 'fourth')
+    ]);
+    const banner = conflictBanner(openConflicts(violationsAfter(f, []), f.tasks));
+    expect(banner?.message).toBe(
+      '4 open tasks have dependency conflicts. first must start after a. second must start after a. third must start after b …'
+    );
+  });
+
+  it('keeps fixed milestones and invalid dates visible for manual review without a dead button', () => {
+    const f = fixture([
+      ['a', '2026-04-17', '2026-04-17'],
+      ['deadline', day, day, { timeEstimate: 0 }],
+      ['inverted', '2026-04-14', day],
+      ['malformed', day, day, { due: null, invalidDates: { due: true } }]
+    ], [edge('a', 'deadline'), edge('a', 'inverted'), edge('a', 'malformed')]);
+    expect(planConflictFixes(f)).toEqual([]);
+    const conflicts = openConflicts(violationsAfter(f, []), f.tasks);
+    const banner = conflictBanner(conflicts, { plan: () => planConflictFixes(f), apply: vi.fn() });
+    expect(banner?.message).toContain('3 open tasks have dependency conflicts.');
+    expect(banner?.message).toContain('3 tasks need manual review.');
+    expect(banner?.action).toBeUndefined();
+  });
+
+  it('distinguishes manual conflicts from downstream moves in a partial repair', () => {
+    const f = fixture([
+      ['a', '2026-04-17', '2026-04-17'], ['pinned', day, day, { timeEstimate: 0 }],
+      ['work', day, day], ['next', '2026-04-14', '2026-04-14']
+    ], [edge('a', 'pinned'), edge('a', 'work'), edge('work', 'next')]);
+    const conflicts = openConflicts(violationsAfter(f, []), f.tasks);
+    const apply = vi.fn();
+    const banner = conflictBanner(conflicts, { plan: () => planConflictFixes(f), apply });
+    expect(banner?.message).toContain('1 task needs manual review.');
+    expect(banner?.action?.label).toBe('Reschedule 2 tasks');
+    banner?.action?.onClick();
+    const changes = planConflictFixes(f);
+    expect(changes.map(({ patch }) => patch.path)).toEqual(['work', 'next']);
+    expect(apply).toHaveBeenCalledWith(changes);
+  });
+
+  it('can still render the chart when a move would land on an ambiguous local time', () => {
+    const f = fixture([['a', day, day], ['b', day, day]], [edge('a', 'b')]);
+    const conflicts = openConflicts(violationsAfter(f, []), f.tasks);
+    const banner = conflictBanner(conflicts, {
+      plan: () => { throw new Error('01:30 occurs twice during the clock change.'); },
+      apply: vi.fn()
+    });
+    expect(banner?.message).toContain('01:30 occurs twice');
+    expect(banner?.action).toBeUndefined();
+  });
+});
 
 // 2026-04-13 is a Monday.
 describe('planConflictFixes', () => {

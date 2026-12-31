@@ -9,6 +9,12 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Fixed
+
+- Dependency warnings count each open task once. **Reschedule** shows how many
+  tasks would move, leaves completed and archived tasks alone, and appears
+  only when the chart can make a change.
+
 ## [0.3.5] - 2026-12-31
 
 ### Added

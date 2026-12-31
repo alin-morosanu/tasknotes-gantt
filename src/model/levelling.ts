@@ -90,7 +90,7 @@ export function planLevellingRun(
    *
    * Only tasks whose predecessors actually moved. A task already in conflict before
    * any of this ran is somebody else's problem — the chart offers a separate
-   * "Reschedule them" for exactly that — and quietly fixing it here would mean a
+   * "Reschedule" action for that — and quietly fixing it here would mean a
    * click labelled "level resources" rewrote dates that have nothing to do with
    * capacity. On the reference vault that was the difference between moving 45 tasks
    * and moving the handful the overload actually implicates.

@@ -337,7 +337,7 @@ float is the plan's. When they disagree, say so — that is usually the useful f
 ```bash
 # 1. See the shape of it.
 tng doctor --project "PRJ-06"
-#    -> 2 tasks scheduled before a dependency allows.
+#    -> 2 dependency conflicts across 2 tasks.
 
 # 2. Ask for a layout that resolves them.
 tng schedule --project "PRJ-06" --start 2026-05-04 --out /tmp/p.json

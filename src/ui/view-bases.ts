@@ -167,17 +167,8 @@ export class GanttBasesView extends BasesView {
       );
     }
 
-    const violations = this.controller?.scheduleResult?.violations ?? [];
-    if (violations.length > 0) {
-      const first = violations.slice(0, 3).map((v) => v.message).join('; ');
-      buildBanner(
-        this.bannersEl,
-        `${violations.length} task${violations.length === 1 ? '' : 's'} scheduled before a dependency allows: ${first}${
-          violations.length > 3 ? ', …' : ''
-        }`,
-        'warn'
-      );
-    }
+    const warning = this.controller?.dependencyWarning();
+    if (warning) buildBanner(this.bannersEl, warning.message, 'warn');
 
     const cycles = this.controller?.cycleReport ?? [];
     if (cycles.length > 0) {
