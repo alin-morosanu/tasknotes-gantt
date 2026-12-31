@@ -68,9 +68,12 @@ describe('closed time', () => {
   it.each([['12:59', 623.2, false], ['13:00', 624, true], ['14:00', 672, false]] as const)(
     'aligns the time marker with the same boundaries at %s', (hhmm, x, closed) => {
       const now = at('2027-01-02T' + hhmm);
-      expect(xOf(scale, now)).toBeCloseTo(x);
-      expect(timeAt(scale, xOf(scale, now)).includes('Closed')).toBe(closed);
-      expect(svg(scale, 1, now)).toContain('x1="' + xOf(scale, now) + '" y1="0"');
+      const marker = xOf(scale, now);
+      expect(marker).toBeCloseTo(x);
+      expect(timeAt(scale, marker).includes('Closed')).toBe(closed);
+      expect(svg(scale, 1, now)).toContain(
+        `<line x1="${marker}" y1="${metrics.headerHeight}" x2="${marker}" y2="${metrics.headerHeight + metrics.rowHeight}"`
+      );
     });
 
   it('uses real local midnight boundaries across the clock change', () => {
