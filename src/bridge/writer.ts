@@ -126,10 +126,10 @@ export class GanttWriter {
   private writeDate(patch: TaskDatePatch, reason: string): Promise<void> {
     const fields: Record<string, unknown> = {};
     // TaskNotes tasks.update distinguishes omission (keep), an own key with
-    // undefined (remove), and null (leave a blank YAML property). Our inverse
-    // uses null to restore an absent field. Keep both edits in one API call.
-    if (patch.scheduled !== undefined) fields['scheduled'] = patch.scheduled ?? undefined;
-    if (patch.due !== undefined) fields['due'] = patch.due ?? undefined;
+    // undefined (remove), and null or '' (restore an explicit blank).
+    for (const key of ['scheduled', 'due'] as const) {
+      if (patch[key] !== undefined) fields[key] = patch[key] ?? patch.blankDates?.[key];
+    }
     return this.mutate(patch.path, reason, (tasks, ctx) => tasks.update(patch.path, fields, ctx));
   }
 

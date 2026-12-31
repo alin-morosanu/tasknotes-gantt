@@ -25,6 +25,8 @@ export interface TaskDatePatch {
   path: TaskPath;
   scheduled?: string | null;
   due?: string | null;
+  /** Inverse patches retain explicit blanks when clearing a date. */
+  blankDates?: GanttTask['blankDates'];
 }
 
 /** A patch plus the values it replaces, which is what makes undo possible. */
@@ -88,6 +90,7 @@ function describe(task: GanttTask, patch: TaskDatePatch): string {
  */
 function inverseOf(task: GanttTask, patch: TaskDatePatch): TaskDatePatch {
   const inverse: TaskDatePatch = { path: task.path };
+  if (task.blankDates) inverse.blankDates = task.blankDates;
   if (patch.scheduled !== undefined) inverse.scheduled = task.scheduled?.raw ?? null;
   if (patch.due !== undefined) inverse.due = task.due?.raw ?? null;
   return inverse;

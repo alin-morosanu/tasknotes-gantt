@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GanttWriter, type WriterHost } from '../src/bridge/writer';
-import type { ReversiblePatch } from '../src/model/reschedule';
+import { reversible, type ReversiblePatch } from '../src/model/reschedule';
+import { normalizeTask } from '../src/data/normalize';
+import { CATALOG } from './fixtures/tasks';
 import { clearNotices, notices } from './stubs/obsidian';
 import type { RawDependency } from '../src/types';
 
@@ -160,6 +162,23 @@ describe('confirmation', () => {
     await h.writer.apply([change], { label: 'Set both', confirmTimes: true });
     await h.writer.undo();
     expect(h.updates[3]?.fields).toStrictEqual({ scheduled: undefined, due: undefined });
+  });
+
+  it.each([null, ''])('restores a mapped blank date (%j) and removes only the previously absent date', async blank => {
+    const h = harness();
+    const catalog = { ...CATALOG, fieldMapping: { ...CATALOG.fieldMapping, scheduled: 'start', due: 'finish' } };
+    const task = normalizeTask({ path: 'template.md', frontmatter: { finish: blank } },
+      { catalog, resolveLink: () => null });
+    const change = reversible(task, {
+      path: task.path, scheduled: '2027-01-05T11:00', due: '2027-01-05T12:00'
+    })!;
+    await h.writer.apply([change], { label: 'Plan', confirmTimes: true });
+    await h.writer.undo();
+    await h.writer.redo();
+    await h.writer.undo();
+    for (const i of [1, 3]) {
+      expect(h.updates[i]?.fields).toStrictEqual({ scheduled: undefined, due: blank });
+    }
   });
 
   it('always confirms a time conversion, and cancels the entire group before the first write', async () => {

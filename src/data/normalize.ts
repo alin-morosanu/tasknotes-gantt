@@ -217,6 +217,11 @@ export function normalizeTask(record: RawTaskRecord, ctx: NormalizeContext): Gan
   }
 
   const sortOrderValue = fm[map.sortOrder];
+  let blankDates: GanttTask['blankDates'];
+  for (const key of ['scheduled', 'due'] as const) {
+    const value = fm[map[key]];
+    if (value === null || value === '') (blankDates ??= {})[key] = value;
+  }
 
   return {
     path: record.path,
@@ -230,6 +235,7 @@ export function normalizeTask(record: RawTaskRecord, ctx: NormalizeContext): Gan
     archived: tags.includes(map.archiveTag),
     scheduled: parseTaskDate(fm[map.scheduled]),
     due: parseTaskDate(fm[map.due]),
+    ...(blankDates && { blankDates }),
     completedDate: parseTaskDate(fm[map.completedDate]),
     timeEstimate: toNumber(fm[map.timeEstimate]),
     trackedMinutes: sumTimeEntries(fm[map.timeEntries]),
