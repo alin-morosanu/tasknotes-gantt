@@ -21,7 +21,7 @@ const VERSION_HEADING = /^## \[(\d+\.\d+\.\d+)\] - (\d{4}-\d{2}-\d{2})( \[YANKED
 
 /** Split the file into its sections, keyed by heading line. */
 function sections(text) {
-  const lines = text.split('\n');
+  const lines = text.split(/\r?\n/);
   const starts = lines.flatMap((line, i) => (line.startsWith('## ') ? [i] : []));
   const linksAt = lines.findIndex((line) => /^\[[^\]]+\]: /.test(line));
   return { lines, starts, linksAt: linksAt === -1 ? lines.length : linksAt };
@@ -43,6 +43,17 @@ export function versionBody(text, version) {
   if (at === -1) throw new Error(`CHANGELOG.md has no section for ${version}.`);
   const next = starts.find((i) => i > at) ?? linksAt;
   return lines.slice(at + 1, next).join('\n').trim();
+}
+
+/** The in-app changelog contains published notes only, newest first. */
+export function publishedReleases(text) {
+  const { lines, starts, linksAt } = sections(text);
+  return starts.flatMap((at, i) => {
+    const match = VERSION_HEADING.exec(lines[at]);
+    if (!match || match[3]) return [];
+    const body = lines.slice(at + 1, starts[i + 1] ?? linksAt).join('\n').trim();
+    return [{ version: match[1], date: match[2], body }];
+  });
 }
 
 /**
@@ -97,7 +108,7 @@ export function releaseChangelog(text, version, date, repo = REPO) {
  */
 export function lint(text) {
   const problems = [];
-  const lines = text.split('\n');
+  const { lines } = sections(text);
   if (lines[0] !== '# Changelog') problems.push('The first line must be "# Changelog".');
   if (!text.includes('Keep a Changelog')) problems.push('The header must say it follows Keep a Changelog.');
   if (!text.includes('Semantic Versioning')) problems.push('The header must say it follows Semantic Versioning.');

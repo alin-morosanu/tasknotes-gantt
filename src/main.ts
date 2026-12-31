@@ -18,6 +18,9 @@ import { planBaseline, planClearBaseline, summariseSlippage } from './model/base
 import { computeBars } from './model/geometry';
 import { calendarFrom, localCalendarFrom, NOTE_CALENDAR } from './settings/defaults';
 import { readCalendarNote, type CalendarNote } from './data/calendar-note';
+import releases from '../CHANGELOG.md';
+import { updateNotes, type Release } from './model/changelog';
+import { ChangelogModal } from './ui/changelog';
 
 const REPORT_PATH = 'TaskNotes Gantt Planner report.md';
 
@@ -35,6 +38,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
   calendarProblem: string | null = null;
   private unloaded = false;
   private events: TaskNotesEvents | null = null;
+  private changelog?: ChangelogModal;
   private settingsListeners = new Set<() => void>();
 
   /**
@@ -47,7 +51,8 @@ export default class TaskNotesGanttPlugin extends Plugin {
   private ready: Promise<void> = Promise.resolve();
 
   async onload(): Promise<void> {
-    this.settings = mergeSettings(await this.loadData());
+    const stored: unknown = await this.loadData();
+    this.settings = mergeSettings(stored);
 
     if (this.unloaded) return;
     this.bridge = new TaskNotesBridge(this.app, this.manifest.version);
@@ -90,6 +95,12 @@ export default class TaskNotesGanttPlugin extends Plugin {
       id: 'open-gantt-view',
       name: 'Open chart',
       callback: () => void this.activateView()
+    });
+
+    this.addCommand({
+      id: 'show-changelog',
+      name: 'Show changelog',
+      callback: () => this.showChangelog()
     });
 
     this.addCommand({
@@ -146,11 +157,37 @@ export default class TaskNotesGanttPlugin extends Plugin {
         void this.connect().catch(() => {
           if (!this.unloaded) new Notice('TaskNotes Gantt Planner: could not connect to TaskNotes.');
         }).finally(resolve);
+        this.showUpdateNotes(stored);
       });
     });
 
     this.registerBasesViewWithRetry();
     this.registerVaultListeners();
+  }
+
+  /** Record updates locally even when automatic display is disabled. No
+   * settings rewrite on startup and no synced version changes across devices. */
+  private showUpdateNotes(stored: unknown): void {
+    const key = `${this.manifest.id}:last-version`;
+    let notes: readonly Release[] | null;
+    try {
+      notes = updateNotes(releases, this.manifest.version, this.app.loadLocalStorage(key), stored);
+      if (!notes) return;
+      this.app.saveLocalStorage(key, this.manifest.version);
+    } catch {
+      // Without a durable marker, leave the changelog available on demand.
+      return;
+    }
+    if (notes.length && this.settings.showChangelogOnUpdate) this.showChangelog(notes);
+  }
+
+  showChangelog(updates?: readonly Release[]): void {
+    if (this.unloaded) return;
+    this.changelog?.close();
+    this.changelog = new ChangelogModal(this.app, updates ?? releases, () => {
+      this.changelog = undefined;
+    }, updates ? this : undefined);
+    this.changelog.open();
   }
 
   /** Await bridge readiness. Views call this before their first read. */
@@ -422,6 +459,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
 
   onunload(): void {
     this.unloaded = true;
+    this.changelog?.close();
     this.events?.stop();
     this.events = null;
     this.bridge?.unload();

@@ -615,12 +615,13 @@ On a touch screen, pinch to zoom the timescale.
 
 ## Settings reference
 
-The first two settings are unheaded, at the top of the tab.
+These options appear at the top of the tab.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Safe mode | off | Makes the chart read-only |
 | Confirm changes above | 10 | Ask before a change touching more tasks than this |
+| Show changelog after updates | on | Show release notes once after an upgrade. Use **View changelog** to see the history at any time. |
 
 ### Working calendar
 
@@ -769,6 +770,18 @@ community plugin. The planner and its command-line tools leave that folder alone
    views need no changes.
 
 ### Later updates
+
+After an update, **What’s new** shows the changes since the last version you
+used in this vault on this device. The notes are bundled with the plugin and
+work offline. Use **Done** or Esc to close the dialog. Turn off **Show after
+updates** in the dialog or **Show changelog after updates** in settings to
+skip it in future.
+
+Open the command palette and run **TaskNotes Gantt Planner: Show changelog**
+to read the full history. You can also choose **View changelog** in settings.
+Older versions did not record the installed version. On the first upgrade
+from one of those versions, existing settings let the planner show the latest
+release. Without saved settings it starts quietly, as on a fresh install.
 
 What changed in each version is in [the changelog](../CHANGELOG.md). Versions follow
 [Semantic Versioning](https://semver.org): while the version starts with `0.`, a change

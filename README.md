@@ -146,6 +146,10 @@ preserve your settings. Another project uses the old ID in the community directo
 
 ## Versioning
 
+After an update, the planner shows release notes once. You can turn this off
+in settings. Run **Show changelog** from the command palette to browse the
+[release history offline](docs/user-guide.md#later-updates).
+
 Releases follow [Semantic Versioning](https://semver.org), and every change is recorded
 in the [changelog](CHANGELOG.md) in [Keep a Changelog](https://keepachangelog.com)
 format. While the version starts with `0.`, a minor bump (0.1 → 0.2) may need you to

@@ -651,6 +651,40 @@
   }
 }
 
+.tng-changelog {
+  max-height: 55vh;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding-inline-end: var(--size-4-3);
+  margin-bottom: var(--size-4-3);
+  font-size: var(--font-ui-medium);
+}
+
+.tng-changelog code,
+.tng-changelog pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tng-changelog h2 {
+  font-size: var(--font-ui-medium);
+  color: var(--text-muted);
+}
+
+.tng-changelog h3 {
+  margin: var(--size-4-3) 0 var(--size-2-2);
+  font-size: var(--font-ui-medium);
+}
+
+.tng-changelog.markdown-rendered ul {
+  margin: 0 0 var(--size-4-4);
+  padding-inline-start: var(--size-4-5);
+}
+
+.tng-changelog li + li {
+  margin-top: var(--size-2-2);
+}
+
 /* ---------- confirmation dialog ---------- */
 
 .tng-confirm-summary {

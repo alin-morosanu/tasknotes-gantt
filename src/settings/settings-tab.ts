@@ -3,6 +3,7 @@ import { calendarFrom } from './defaults';
 import { baselineFieldError } from '../bridge/frontmatter';
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type TaskNotesGanttPlugin from '../main';
+import { addChangelogToggle } from '../ui/changelog';
 import { PROGRESS_LABELS, PROGRESS_SOURCES, type ProgressSource } from '../model/progress';
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -91,6 +92,11 @@ export class GanttSettingTab extends PluginSettingTab {
             await this.save();
           })
       );
+    });
+
+    row('Show changelog after updates', 'See what changed the first time a new version loads.', setting => {
+      setting.addButton(button => button.setButtonText('View changelog').onClick(() => this.plugin.showChangelog()));
+      addChangelogToggle(setting, this.plugin);
     });
 
     section('Working calendar');

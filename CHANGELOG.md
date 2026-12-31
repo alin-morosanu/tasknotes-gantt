@@ -9,11 +9,16 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Added
+
+- See what changed after each update. Use **Show changelog** to read the
+  release history offline. You can turn off automatic display in settings.
+
 ### Fixed
 
-- Resize either end of a task at **Hour**, including all-day and very short
-  tasks. Hover over a bar to see the resize handles. The chart asks before
-  adding a time or saving an estimated endpoint.
+- In **Hour** view, hover over a bar and drag either handle to resize the
+  task. This works for all-day tasks and tasks just a few minutes long.
+  The chart asks before adding a time or saving an estimated start or end.
 
 ## [0.3.4] - 2026-12-31
 
