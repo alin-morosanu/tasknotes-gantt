@@ -5,7 +5,7 @@ import { CATALOG } from './fixtures/tasks';
 import { DEFAULT_CALENDAR, workMinutesBetween } from '../src/model/calendar';
 import { computeBars, barDurationDays } from '../src/model/geometry';
 import { planMove, type MoveContext } from '../src/model/move';
-import { dragSteps, editStep, type MinuteStep } from '../src/model/minute-move';
+import { dragSteps, dragThreshold, editStep, type MinuteStep } from '../src/model/minute-move';
 import { buildAdjacency } from '../src/model/graph';
 import { formatEditTime, formatTaskDate, MINUTE_MS, parseTaskDate } from '../src/model/dates';
 import type { DragMode } from '../src/model/reschedule';
@@ -119,6 +119,13 @@ describe('hourly edits', () => {
     expect(workMinutesBetween(calendar, bar.startMs, bar.endMs)).toBe(workMinutesBetween(calendar, at(start), at(end)));
   });
 
+  it('allows one step at the narrow end of Hour during a pinch', () => {
+    expect(dragThreshold(278, 15)).toBeLessThanOrEqual(3);
+    expect(dragSteps(3, 278, 15)).toBe(1);
+    expect(dragThreshold(1152, 15)).toBe(4);
+    expect(dragThreshold(1.6, 'day')).toBe(2);
+  });
+
   it.each([15, 30, 60] as const)('rounds the pointer delta at %i minutes and uses the keyboard plan', step => {
     const pixels = step * 0.8;
     expect(dragSteps(-pixels / 2, 1152, step)).toBe(-1);
@@ -147,6 +154,65 @@ describe('hourly edits', () => {
     expect(hourly([lunch], 1, 'resize-start', true).changes[0]!.patch).toEqual({ path: 'A', scheduled: thu + 'T14:00' });
     expect(hourly([timed], 9, 'resize-start').problem).toContain('start after');
     expect(hourly([timed], -9, 'resize-end').changes).toEqual([]);
+  });
+
+  it.each([15, 30, 60] as const)('resizes all-day edges from their visible boundaries by %i minutes', step => {
+    for (const mode of ['resize-start', 'resize-end'] as const) {
+      const start = mode === 'resize-start';
+      const field = start ? 'scheduled' : 'due';
+      const increment = editStep(a, mode, true, step);
+      expect(increment).toBe(step);
+      expect(editStep(a, mode, false, step)).toBe('day');
+      const pixels = (start ? 1 : -1) * step * 0.8;
+      const plan = hourly([a], dragSteps(pixels, 1152, increment), mode, false, step);
+      const target = (start ? at(thu) : at(holiday)) + (start ? step : -step) * MINUTE_MS;
+      expect(plan.confirmTimes).toBe(true);
+      expect(plan.changes[0]?.patch).toEqual({ path: 'A', [field]: formatTaskDate(target, false) });
+      expect(plan.changes[0]?.inverse).toEqual({ path: 'A', [field]: thu });
+      expect(plan.bars.get('A')).toMatchObject({
+        displayStartMs: start ? target : at(thu), displayEndMs: start ? at(holiday) : target
+      });
+    }
+  });
+
+  it('uses the painted edge of a mixed task and the working boundary on a compact chart', () => {
+    const mixed = work('A', thu + 'T11:45', thu);
+    expect(hourly([mixed], -1, 'resize-end').changes[0]?.patch).toEqual({ path: 'A', due: thu + 'T23:45' });
+    const ctx = context([a], [], { hourly: true, workingHoursOnly: true, snapToWorkingDays: false });
+    const request = { paths: new Set(['A']), anchor: 'A', step: 15 } as const;
+    const start = planMove({ ...request, mode: 'resize-start', delta: 1 }, ctx);
+    const end = planMove({ ...request, mode: 'resize-end', delta: -1 }, ctx);
+    expect(start.changes[0]?.patch).toEqual({ path: 'A', scheduled: thu + 'T08:15' });
+    expect(end.changes[0]?.patch).toEqual({ path: 'A', due: thu + 'T17:45' });
+  });
+
+  it('holds an estimated opposite edge in place on resize and restores its absence on undo', () => {
+    const startOnly = { ...timed, due: null, timeEstimate: 90 };
+    const endOnly = { ...timed, scheduled: null, timeEstimate: 90 };
+    const start = hourly([startOnly], 1, 'resize-start');
+    const end = hourly([endOnly], -1, 'resize-end');
+    expect(start.changes[0]?.patch).toEqual({ path: 'A', scheduled: thu + 'T09:25', due: thu + 'T10:40' });
+    expect(start.changes[0]?.inverse).toEqual({ path: 'A', scheduled: thu + 'T09:10', due: null });
+    expect(end.changes[0]?.patch).toEqual({ path: 'A', scheduled: thu + 'T09:10', due: thu + 'T10:25' });
+    expect(end.changes[0]?.inverse).toEqual({ path: 'A', scheduled: null, due: thu + 'T10:40' });
+    expect(start.confirmTimes && end.confirmTimes).toBe(true);
+    expect(hourly([startOnly], 1).changes[0]?.patch).toEqual({ path: 'A', scheduled: thu + 'T09:25' });
+  });
+
+  it('keeps the displayed workday anchor when resizing a date-only estimate', () => {
+    const startOnly = { ...a, due: null, timeEstimate: 90 };
+    const endOnly = { ...a, scheduled: null, timeEstimate: 90 };
+    const end = hourly([startOnly], 1, 'resize-end');
+    const start = hourly([endOnly], -1, 'resize-start');
+    expect(end.bars.get('A')).toMatchObject({
+      displayStartMs: at(thu + 'T08:00'), displayEndMs: at(thu + 'T09:45')
+    });
+    expect(start.bars.get('A')).toMatchObject({
+      displayStartMs: at(thu + 'T16:15'), displayEndMs: at(thu + 'T18:00')
+    });
+    expect(end.confirmTimes && start.confirmTimes).toBe(true);
+    expect(end.changes[0]?.inverse).toEqual({ path: 'A', scheduled: thu, due: null });
+    expect(start.changes[0]?.inverse).toEqual({ path: 'A', scheduled: null, due: thu });
   });
 
   it('walks backwards into open time and keeps closing instants valid for finishes', () => {

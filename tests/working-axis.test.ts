@@ -129,6 +129,7 @@ describe('working-hour coordinates', () => {
     expect(aRect).toMatchObject({ x: 236, width: 8 });
     expect(bRect.x).toBe(432);
     expect(hitZone(a, compact, 240)).toBe('body');
+    expect(aRect.handles).toBeUndefined();
     expect(tasksInBox(rows, compact, metrics, { x: 237, y: 0, width: 199, height: 56 }))
       .toEqual(new Set(['A', 'B']));
     const edge = { from: 'A', to: 'B', uid: 'A', reltype: 'FINISHTOSTART' as const, gapMinutes: 0 };

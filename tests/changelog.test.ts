@@ -1,6 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { lint, releaseChangelog, unreleasedBody, versionBody } from '../scripts/changelog.mjs';
+import { lint, publishedReleases, releaseChangelog, unreleasedBody, versionBody } from '../scripts/changelog.mjs';
+import { changelogMarkdown, updateNotes } from '../src/model/changelog';
+import { mergeSettings } from '../src/settings/defaults';
 
 /**
  * The changelog follows Keep a Changelog, and the release commit moves it mechanically.
@@ -30,7 +32,61 @@ describe('the real CHANGELOG.md', () => {
   it('has a section for the version in manifest.json', () => {
     // A release whose version has no entry would publish empty release notes.
     const version = JSON.parse(readFileSync('manifest.json', 'utf8')).version as string;
-    expect(() => versionBody(readFileSync('CHANGELOG.md', 'utf8'), version)).not.toThrow();
+    const text = readFileSync('CHANGELOG.md', 'utf8');
+    expect(publishedReleases(text)[0]).toMatchObject({ version, body: versionBody(text, version) });
+  });
+});
+
+describe('in-app changelog', () => {
+  const releases = ['1.0.0', '0.4.0', '0.3.10', '0.3.9', '0.3.8'].map(version =>
+    ({ version, date: '2026-12-31', body: '- Example.' }));
+
+  it('bundles released notes without drafts, yanked versions or compare links', () => {
+    const text = FIRST.replace('[unreleased]:', [
+      '## [1.0.2] - 2026-12-31', '', '### Fixed', '', '- Published.',
+      '## [1.0.1] - 2026-12-30 [YANKED]', '', '- Withdrawn.',
+      '## [1.0.0] - 2026-12-29', '', '- Initial.', '', '[unreleased]:'
+    ].join('\n'));
+    expect(publishedReleases(text)).toEqual([
+      { version: '1.0.2', date: '2026-12-31', body: '### Fixed\n\n- Published.' },
+      { version: '1.0.0', date: '2026-12-29', body: '- Initial.' }
+    ]);
+  });
+
+  it('bundles the same release notes on Windows and Unix checkouts', () => {
+    const unix = releaseChangelog(FIRST, '0.1.0', '2026-12-31', REPO);
+    const windows = unix.replaceAll('\n', '\r\n');
+    expect(publishedReleases(windows)).toEqual(publishedReleases(unix));
+    expect(lint(windows)).toEqual([]);
+  });
+
+  it('records a fresh install quietly and recognizes legacy settings only once', () => {
+    for (const stored of [undefined, null, {}, { zoom: 'day', showChangelogOnUpdate: true }]) {
+      expect(updateNotes(releases, '0.3.10', null, stored)).toEqual([]);
+    }
+    const legacy = { zoom: 'day' };
+    expect(updateNotes(releases, '0.3.10', null, legacy)).toEqual([releases[2]]);
+    expect(updateNotes(releases, '0.3.10', '0.3.10', legacy)).toBeNull();
+    expect(updateNotes(releases, '0.3.10', 'invalid', legacy)).toEqual([]);
+  });
+
+  it('shows skipped releases newest first and preserves the marker through a rollback', () => {
+    expect(updateNotes(releases, '0.4.0', '0.3.9', {})).toEqual(releases.slice(1, 3));
+    expect(updateNotes(releases, '0.3.9', '0.3.10', {})).toBeNull();
+    expect(updateNotes(releases, '0.4.0-dev', '0.3.9', {})).toBeNull();
+    expect(updateNotes(releases, '1.0.0', '0.4.0', {})).toEqual([releases[0]]);
+  });
+
+  it('reflows wrapped text and preserves nested lists and markup', () => {
+    const body = '### Added\n\n- A **new**\n  feature.\n  - Details.\n- Another.';
+    expect(changelogMarkdown([{ ...releases[0]!, body }]))
+      .toContain('### Added\n\n- A **new** feature.\n  - Details.\n- Another.');
+  });
+
+  it('keeps the opt-out across settings saves', () => {
+    expect(mergeSettings({}).showChangelogOnUpdate).toBe(true);
+    expect(mergeSettings({ showChangelogOnUpdate: false }).showChangelogOnUpdate).toBe(false);
+    expect(mergeSettings({ showChangelogOnUpdate: 'no' }).showChangelogOnUpdate).toBe(true);
   });
 });
 

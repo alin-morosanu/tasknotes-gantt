@@ -3,7 +3,7 @@ import { exportSvg, graphicSizeProblem } from '../src/export/svg';
 import { baselineExtent, planBaseline, readBaseline } from '../src/model/baseline';
 import { computeBar, projectBar } from '../src/model/geometry';
 import { hourRange } from '../src/render/bar-label';
-import { anchorsFor, barRect, connectors, DEFAULT_METRICS as metrics, hitZone } from '../src/render/canvas';
+import { anchorsFor, barRect, connectorAt, connectors, DEFAULT_METRICS as metrics, hitZone } from '../src/render/canvas';
 import { groupBar, type Row } from '../src/render/layout';
 import { readPalette } from '../src/render/theme';
 import { createTimescale } from '../src/render/timescale';
@@ -44,7 +44,7 @@ describe('hourly projection', () => {
     const b = barRect(second, 1, scale, metrics);
     expect(b).toMatchObject({ x: 516, width: 12 });
     expect([444, 475, 516].map(x => hitZone(first, scale, x))).toEqual(['start', 'body', 'end']);
-    expect(hitZone(second, scale, 515)).toBe('body');
+    expect(hitZone(second, scale, 515)).toBe('start');
     expect([517, 522, 527].map(x => hitZone(second, scale, x))).toEqual(['start', 'body', 'end']);
     expect(hitZone(second, scale, 530.1)).toBeNull();
     expect(connectors(second, b, metrics).map(p => p.x)).toEqual([506, 538]);
@@ -60,8 +60,43 @@ describe('hourly projection', () => {
       const bar = computeBar(work('Late', day + 'T23:30', end), options);
       const rect = barRect(bar, 0, scale, metrics);
       expect(rect.width).toBeCloseTo(width);
-      expect(hitZone(bar, scale, rect.x + 5)).toBe(width < 1 ? 'body' : 'start');
+      expect(hitZone(bar, scale, rect.x + 5)).toBe(width < 1 ? 'end' : 'start');
       expect(hitZone(bar, scale, rect.x + width / 2)).toBe('body');
+    }
+  });
+
+  it.each([1, 5, 15, 30, 90])('keeps two visible grips, a move target and separate dots at %i minutes', minutes => {
+    for (const pxPerDay of [278.6, 1152]) {
+      const zoom = { ...scale, pxPerDay };
+      const bar = { ...first, displayEndMs: first.displayStartMs + minutes * 60_000 };
+      const rect = barRect(bar, 0, zoom, metrics);
+      const centre = rect.x + rect.width / 2;
+      const y = rect.y + rect.height / 2;
+      for (const x of [centre - 1.5, centre, centre + 1.5]) {
+        expect(hitZone(bar, zoom, x)).toBe('body');
+      }
+      for (const side of ['start', 'end'] as const) {
+        const grip = rect.handles![side];
+        for (const x of [grip - 2, grip, grip + 2]) {
+          expect(hitZone(bar, zoom, x)).toBe(side);
+          expect(connectorAt(bar, rect, metrics, x, y)).toBeNull();
+        }
+      }
+      for (const dot of connectors(bar, rect, metrics)) {
+        expect(hitZone(bar, zoom, dot.x)).toBeNull();
+        expect(connectorAt(bar, rect, metrics, dot.x, dot.y)).toBe(dot.end);
+      }
+    }
+  });
+
+  it('does not offer grips on milestones, invalid dates or tiny coarse bars', () => {
+    const point = computeBar(work('Gate', day, null, { timeEstimate: 0 }), options);
+    const invalid = computeBar(work('Oops', day + 'T13:00', day + 'T10:00'), options);
+    const month = createTimescale(at(day), 'month');
+    for (const [bar, zoom] of [[point, scale], [invalid, scale], [first, month]] as const) {
+      const rect = barRect(bar, 0, zoom, metrics);
+      expect(rect.handles).toBeUndefined();
+      expect(hitZone(bar, zoom, rect.x)).toBe('body');
     }
   });
 

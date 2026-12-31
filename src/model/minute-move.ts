@@ -1,32 +1,45 @@
 import type { Bar, GanttTask } from '../types';
 import { addWorkMinutes, snapBackward, snapForward, workMinutesBetween, type WorkingCalendar } from './calendar';
 import { formatEditTime, MINUTE_MS } from './dates';
-import { isMilestone } from './geometry';
+import { isMilestone, usesExactTime } from './geometry';
 import { reversible, type DragMode, type TaskDatePatch } from './reschedule';
 
 export type MinuteStep = 15 | 30 | 60;
 export type EditStep = 'day' | MinuteStep;
 
+function stepPixels(pxPerDay: number, step: EditStep): number {
+  return step === 'day' ? pxPerDay : pxPerDay * step / 1440;
+}
+
+/** A single step can be under four pixels during a pinch or at Quarter. */
+export function dragThreshold(pxPerDay: number, step: EditStep): number {
+  return Math.min(4, Math.max(2, stepPixels(pxPerDay, step)));
+}
+
 /** Round the change in position, never the authored time of day. */
 export function dragSteps(pixels: number, pxPerDay: number, step: EditStep): number {
-  const width = step === 'day' ? pxPerDay : pxPerDay * step / 1440;
-  return Math.sign(pixels) * Math.round(Math.abs(pixels) / width);
+  return Math.sign(pixels) * Math.round(Math.abs(pixels) / stepPixels(pxPerDay, step));
 }
 
-/** Moving an all-day anchor always means whole days. An inferred edge can be
- * resized independently at Hour, with confirmation before storing a new time. */
+/** All-day bodies move in days. At Hour every edge follows the hourly grid,
+ * with confirmation before a resize adds a clock time. */
 export function editStep(task: GanttTask, mode: DragMode, hourly: boolean, increment: MinuteStep): EditStep {
   if (!hourly) return 'day';
+  if (mode !== 'move') return increment;
   const timed = task.scheduled?.dateOnly === false || task.due?.dateOnly === false;
-  const missing = mode === 'resize-start' && !task.scheduled || mode === 'resize-end' && !task.due;
-  return timed || missing || (!task.scheduled && !task.due) ? increment : 'day';
+  return timed || (!task.scheduled && !task.due) ? increment : 'day';
 }
 
-export function editReference(task: GanttTask, bar: Bar, mode: DragMode) {
+export function editReference(task: GanttTask, bar: Bar, mode: DragMode, workingHoursOnly = false) {
   // A task with only a deadline moves by that deadline. Its estimate still owns the start.
   const finish = mode === 'resize-end' ||
     (mode === 'move' && !!task.due && (!task.scheduled || isMilestone(task)));
-  const value = finish ? bar.endMs : bar.startMs;
+  // On the full timeline a date-only edge is drawn at midnight. On the
+  // compact axis the same pixel represents the opening or closing of work.
+  const date = finish ? task.due : task.scheduled;
+  const painted = mode !== 'move' && !workingHoursOnly && date?.dateOnly !== false;
+  const value = painted ? (finish ? bar.displayEndMs : bar.displayStartMs)
+    : (finish ? bar.endMs : bar.startMs);
   // An unplanned task may have been computed from Date.now(), including seconds.
   const ms = task.scheduled || task.due ? value : Math.floor(value / MINUTE_MS) * MINUTE_MS;
   return { finish, ms };
@@ -51,9 +64,9 @@ function snap(
  * every selected member by the same elapsed or working-minute offset. */
 export function minutePlanner(
   anchor: GanttTask, origin: Bar, mode: DragMode, steps: number, step: MinuteStep,
-  calendar: WorkingCalendar, snapping: boolean
+  calendar: WorkingCalendar, snapping: boolean, workingHoursOnly = false
 ) {
-  const ref = editReference(anchor, origin, mode);
+  const ref = editReference(anchor, origin, mode, workingHoursOnly);
   const delta = step * steps;
   const proposal = ref.ms + delta * MINUTE_MS;
   const target = snapping ? snap(calendar, proposal, delta, ref.finish, step) : proposal;
@@ -61,7 +74,7 @@ export function minutePlanner(
 
   return (task: GanttTask, bar: Bar) => {
     if (isMilestone(task) && mode !== 'move') return null;
-    const { ms, finish } = editReference(task, bar, mode);
+    const { ms, finish } = editReference(task, bar, mode, workingHoursOnly);
     let next = target;
     if (task.path !== anchor.path) {
       if (!snapping) next = ms + offset * MINUTE_MS;
@@ -73,12 +86,18 @@ export function minutePlanner(
     const patch: TaskDatePatch = { path: task.path };
     const start = (value: number) => formatEditTime(value, task.scheduled);
     const end = (value: number) => formatEditTime(value, task.due);
+    // An estimate follows its anchor. Fix the opposite edge when resizing so
+    // it neither follows the drag nor widens to midnight on becoming planned.
     if (mode === 'resize-start') {
-      if (next > bar.endMs) throw new Error(`${task.title} would start after it finishes.`);
+      const limit = task.due ? bar.endMs : editReference(task, bar, 'resize-end', workingHoursOnly).ms;
+      if (next > limit) throw new Error(`${task.title} would start after it finishes.`);
       patch.scheduled = start(next);
+      if (!task.due || (task.due.dateOnly && !task.scheduled && usesExactTime(task))) patch.due = end(limit);
     } else if (mode === 'resize-end') {
-      if (next < bar.startMs) throw new Error(`${task.title} would finish before it starts.`);
+      const limit = task.scheduled ? bar.startMs : editReference(task, bar, 'resize-start', workingHoursOnly).ms;
+      if (next < limit) throw new Error(`${task.title} would finish before it starts.`);
       patch.due = end(next);
+      if (!task.scheduled || (task.scheduled.dateOnly && !task.due && usesExactTime(task))) patch.scheduled = start(limit);
     } else if (finish) {
       patch.due = end(next);
       if (task.scheduled) patch.scheduled = start(task.scheduled.ms + next - ms);

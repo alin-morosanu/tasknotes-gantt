@@ -56,6 +56,7 @@ export interface RenderInput {
   hoveredId: string | null;
   /** Only interactive charts supply an index. Exports never draw edit controls. */
   connectorRow?: number;
+  resize?: { index: number; zone: HitZone };
   inspectedEdges?: ReadonlySet<Edge>;
   selectedIds: ReadonlySet<string>;
   showDependencies: boolean;
@@ -180,12 +181,31 @@ export function hiddenEditTime(
   return null;
 }
 
-function barHorizontal(bar: Bar, scale: Timescale) {
+interface BarRect {
+  x: number;
+  width: number;
+  y: number;
+  height: number;
+  /** Centres and hit radius of the two grips, in chart coordinates. */
+  handles?: { start: number; end: number; radius: number };
+}
+
+function barHorizontal(bar: Bar, scale: Timescale): Omit<BarRect, 'y' | 'height'> {
   const x = xOf(scale, bar.displayStartMs);
   if (bar.kind !== 'milestone' && insideBreak(bar, scale)) return { x: x - 4, width: 8 };
   const rawWidth = xOf(scale, bar.displayEndMs) - x;
   // Preserve sub-minute geometry at Hour. Enlarge the hit area separately.
-  return { x, width: scale.zoom === 'hour' && rawWidth > 0 ? rawWidth : Math.max(rawWidth, 2) };
+  const width = scale.zoom === 'hour' && rawWidth > 0 ? rawWidth : Math.max(rawWidth, 2);
+  if (bar.kind === 'milestone' || bar.kind === 'invalid' ||
+    (bar.kind === 'unplanned' && bar.startMs === bar.endMs) ||
+    (scale.zoom !== 'hour' && width < HANDLE_PX * 3)) return { x, width };
+
+  // Keep a four-pixel move target even on a sub-pixel task. As the bar
+  // shrinks, move the six-pixel grips outwards instead of shrinking them.
+  const inset = Math.min(HANDLE_PX, (width - 4) / 2);
+  const radius = Math.max(3, (inset + 2) / 2);
+  const offset = inset - radius;
+  return { x, width, handles: { start: x + offset, end: x + width - offset, radius } };
 }
 
 function barRectFor(
@@ -193,7 +213,7 @@ function barRectFor(
   scale: Timescale,
   y: number,
   metrics: ChartMetrics
-): { x: number; width: number; y: number; height: number } {
+): BarRect {
   return {
     ...barHorizontal(bar, scale),
     y: y + (metrics.rowHeight - metrics.barHeight) / 2,
@@ -211,33 +231,24 @@ const MILESTONE_HIT_RADIUS = HANDLE_PX + 2;
 /**
  * Hit-test a bar against a timeline x coordinate.
  *
- * Narrow bars are all body: a one-day bar at month zoom is under 5px wide, and
- * splitting that into three zones would make it impossible to grab reliably.
+ * The same bounds drive painting and grabbing. At coarse zoom a narrow bar
+ * remains a single move target.
  */
 export function hitZone(
   bar: Bar,
   scale: Timescale,
   x: number
 ): HitZone | null {
-  const { x: left, width } = barHorizontal(bar, scale);
-  const right = left + width;
+  const { x: left, width, handles } = barHorizontal(bar, scale);
   // Milestones are a diamond centred on their instant, so they get a fixed target.
   if (bar.kind === 'milestone') {
     return Math.abs(x - left) <= MILESTONE_HIT_RADIUS ? 'body' : null;
   }
-  const padding = scale.zoom === 'hour' ? Math.max(2, (14 - width) / 2) : 2;
-  if (x < left - padding || x > left + width + padding) return null;
-  if (width < HANDLE_PX * 3) {
-    // At the Hour preset even a 15-minute task has room for two short handles.
-    if (scale.zoom === 'hour' && width >= 10 && x >= left && x <= right) {
-      if (x < left + width / 4) return 'start';
-      if (x > right - width / 4) return 'end';
-    }
-    return 'body';
+  if (handles) {
+    if (Math.abs(x - handles.start) <= handles.radius) return 'start';
+    if (Math.abs(x - handles.end) <= handles.radius) return 'end';
   }
-  if (x <= left + HANDLE_PX) return 'start';
-  if (x >= left + width - HANDLE_PX) return 'end';
-  return 'body';
+  return x >= left - 2 && x <= left + width + 2 ? 'body' : null;
 }
 
 /** Where a bar sits on screen, for hit-testing and for the DOM overlay. */
@@ -246,7 +257,7 @@ export function barRect(
   rowIndex: number,
   scale: Timescale,
   metrics: ChartMetrics
-): { x: number; width: number; y: number; height: number } {
+): BarRect {
   return barRectFor(bar, scale, rowIndex * metrics.rowHeight, metrics);
 }
 
@@ -460,11 +471,11 @@ function drawBar(
   ctx: CanvasRenderingContext2D,
   row: Row,
   bar: Bar,
-  y: number,
+  index: number,
   input: RenderInput
 ): void {
   const { palette, metrics, scale } = input;
-  const rect = barRectFor(bar, scale, y, metrics);
+  const rect = barRect(bar, index, scale, metrics);
   const inferred =
     bar.kind === 'inferred-start' || bar.kind === 'inferred-end' || bar.kind === 'unplanned';
   const color = fillFor(bar, row, input);
@@ -566,6 +577,22 @@ function drawBar(
     drawViolationBadge(ctx, rect.x, rect.y + rect.height / 2, palette);
   }
 
+  if (rect.handles && input.resize?.index === index) {
+    // Two-tone grips stay legible on both filled and hollow bars. Keep the
+    // vertical shape distinct from the round dependency connectors.
+    for (const side of ['start', 'end'] as const) {
+      const active = input.resize.zone === side;
+      const width = active ? 5 : 3;
+      const pad = active ? 1 : 3;
+      roundedRect(ctx, rect.handles[side] - width / 2, rect.y + pad, width, rect.height - pad * 2, 2);
+      ctx.fillStyle = active ? palette.barText : palette.background;
+      ctx.strokeStyle = active ? palette.accent : palette.text;
+      ctx.lineWidth = 1;
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
   ctx.restore();
 }
 
@@ -618,9 +645,11 @@ export function anchorOn(
 
 /** Start and finish sit outside the resize hit area, even on a one-pixel task. */
 export function connectors(bar: Bar, rect: ReturnType<typeof barRect>, metrics: ChartMetrics) {
+  const padding = rect.handles ? rect.x - rect.handles.start + rect.handles.radius : 2;
+  const offset = padding + 8;
   return (['start', 'finish'] as const).map(end => {
     const { x, y } = anchorOn(bar, rect, end, metrics);
-    return { end, x: x + (end === 'start' ? -10 : 10), y };
+    return { end, x: x + (end === 'start' ? -offset : offset), y };
   });
 }
 
@@ -1094,7 +1123,7 @@ export function renderChart(ctx: CanvasRenderingContext2D, input: RenderInput): 
     if (!row.bar) continue;
     const baseline = input.baselines.get(row.id);
     if (baseline) drawBaseline(ctx, baseline, i * metrics.rowHeight, input);
-    drawBar(ctx, row, row.bar, i * metrics.rowHeight, input);
+    drawBar(ctx, row, row.bar, i, input);
     if (row.kind === 'task' && i === input.connectorRow) {
       ctx.save();
       ctx.fillStyle = input.palette.background;

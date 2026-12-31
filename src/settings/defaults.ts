@@ -81,6 +81,7 @@ export interface GanttSettings {
 
   /** Blocks every write path when true. */
   safeMode: boolean;
+  showChangelogOnUpdate: boolean;
   /** Operations touching more than this many tasks require confirmation. */
   confirmThreshold: number;
 }
@@ -130,6 +131,7 @@ export const DEFAULT_SETTINGS: GanttSettings = {
   exportFolder: '',
 
   safeMode: false,
+  showChangelogOnUpdate: true,
   confirmThreshold: 10
 };
 

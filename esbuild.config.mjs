@@ -1,6 +1,8 @@
 import esbuild from 'esbuild';
 import process from 'process';
+import { readFile } from 'node:fs/promises';
 import { builtinModules, isBuiltin } from 'node:module';
+import { publishedReleases } from './scripts/changelog.mjs';
 import { deploy } from './scripts/deploy.mjs';
 
 const production = process.argv[2] === 'production';
@@ -69,6 +71,15 @@ const context = await esbuild.context({
   minify: production,
   logLevel: 'info',
   plugins: [
+    {
+      name: 'bundle-release-notes',
+      setup(build) {
+        build.onLoad({ filter: /[/\\]CHANGELOG\.md$/ }, async ({ path }) => ({
+          contents: JSON.stringify(publishedReleases(await readFile(path, 'utf8'))),
+          loader: 'json'
+        }));
+      }
+    },
     {
       name: 'mobile-compatible-plugin',
       setup(build) {

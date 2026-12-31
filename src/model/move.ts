@@ -20,6 +20,7 @@ export interface MoveRequest {
 
 export interface MoveContext extends PushContext {
   snapToWorkingDays: boolean;
+  workingHoursOnly?: boolean;
   cascadeDependents: boolean;
 }
 
@@ -140,7 +141,7 @@ export function planMove(request: MoveRequest, context: MoveContext): MovePlan {
       }
     }
     const minuteChange = step === 'day' ? null : minutePlanner(
-      anchor, origin, mode, delta, step, context.calendar, context.snapToWorkingDays);
+      anchor, origin, mode, delta, step, context.calendar, context.snapToWorkingDays, context.workingHoursOnly);
     const count = !minuteChange && context.snapToWorkingDays
       ? openDayOffset(context.calendar, anchorTime(anchor, origin, mode), delta) : delta;
     const primary: ReversiblePatch[] = [];

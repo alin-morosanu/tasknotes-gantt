@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync, statSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { publishedReleases } from './changelog.mjs';
 
 const read = (file) => JSON.parse(readFileSync(file, 'utf8'));
 const manifest = read('manifest.json');
@@ -55,7 +56,11 @@ runInNewContext(readFileSync('main.js', 'utf8'), {
 const plugin = new bundle.exports.default();
 const file = new TFile();
 let writes = 0;
+const local = new Map();
+const versionKey = manifest.id + ':last-version';
 plugin.app = {
+  loadLocalStorage: key => local.get(key) ?? null,
+  saveLocalStorage: (key, value) => local.set(key, value),
   vault: {
     configDir: '.config', adapter: { exists: async () => false }, on() {},
     getMarkdownFiles: () => [file], getAbstractFileByPath: () => file
@@ -78,10 +83,42 @@ assert.ok(plugin.settingsTab);
 assert.equal(plugin.language, 'tngantt');
 assert.ok(commands.has('open-gantt-view') && commands.has('undo-last-change'));
 assert.ok(commands.has('redo-last-change'));
+assert.ok(commands.has('show-changelog'));
+assert.equal(local.get(versionKey), manifest.version);
+assert.equal(plugin.changelog, undefined, 'A fresh installation should open quietly');
 assert.equal(plugin.bridge.isWritable, false);
 assert.equal(plugin.readTasks().length, 1);
 await plugin.setBaseline();
 assert.equal(writes, 0, 'Read-only mode must prevent baseline changes');
 plugin.onunload();
-for (const fn of cleanup) fn();
-console.log('Plugin metadata, assets, startup and read-only checks passed.');
+for (const fn of cleanup.splice(0)) fn();
+
+// Verify the notes actually made it into main.js and the update gate works
+// without a DOM. Reuse this vault's storage across plugin reloads.
+const displayed = [];
+async function reload(settings) {
+  commands.clear();
+  const next = new bundle.exports.default();
+  next.app = plugin.app;
+  next.loadData = async () => settings;
+  next.showChangelog = notes => displayed.push(notes);
+  await next.onload();
+  await next.whenReady();
+  assert.equal(local.get(versionKey), manifest.version);
+  next.onunload();
+  for (const fn of cleanup.splice(0)) fn();
+}
+const history = publishedReleases(readFileSync('CHANGELOG.md', 'utf8'));
+local.delete(versionKey);
+await reload({ zoom: 'day' });
+assert.equal(displayed.length, 1, 'Existing installs should see the latest release');
+assert.deepEqual(structuredClone(displayed[0]), history.slice(0, 1));
+await reload({ zoom: 'day' });
+assert.equal(displayed.length, 1, 'Reloading should stay quiet');
+local.set(versionKey, '0.0.0');
+await reload({ showChangelogOnUpdate: false });
+assert.equal(displayed.length, 1, 'Opting out should suppress the dialog');
+local.set(versionKey, '0.0.0');
+await reload({ showChangelogOnUpdate: true });
+assert.deepEqual(structuredClone(displayed[1]), history, 'Skipped releases should be available offline');
+console.log('Plugin metadata, assets, startup, changelog and read-only checks passed.');
