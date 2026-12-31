@@ -1,0 +1,85 @@
+import { it, expect, describe } from 'vitest';
+import { work, geometry, at } from './fixtures/workshop';
+import { computeBars, barDurationDays } from '../src/model/geometry';
+import { planMove, type MoveContext } from '../src/model/move';
+import { buildAdjacency } from '../src/model/graph';
+import { formatEditTime, parseTaskDate } from '../src/model/dates';
+import type { DragMode } from '../src/model/reschedule';
+import type { Edge, GanttTask } from '../src/types';
+
+const thu = '2026-12-31', holiday = '2027-01-01', sat = '2027-01-02', mon = '2027-01-04';
+const a = work('A', thu, thu);
+const b = work('B', sat, sat);
+const c = work('C', mon, mon);
+
+function context(tasks: GanttTask[], edges: Edge[] = [], over: Partial<MoveContext> = {}): MoveContext {
+  const bars = computeBars(tasks, { ...geometry, ...over });
+  return {
+    ...geometry, tasks: new Map(tasks.map(t => [t.path, t])), bars,
+    adjacency: buildAdjacency([...bars.keys()], edges), excluded: new Set<string>(),
+    snapToWorkingDays: true, workingDayScheduling: true, cascadeDependents: true, ...over
+  };
+}
+
+function move(tasks: GanttTask[], delta: number, mode: DragMode = 'move', over: Partial<MoveContext> = {}) {
+  return planMove({ paths: new Set(tasks.map(t => t.path)), anchor: tasks[0]!.path, mode, delta },
+    context(tasks, [], over));
+}
+
+describe('a shared preview and write plan', () => {
+  it('uses the initiating bar to count open dates, in either direction', () => {
+    for (const delta of [1, 2]) {
+      const result = move([a, b, a], delta);
+      expect(result.changes.map(p => p.patch.scheduled)).toEqual([sat, mon]);
+      expect(result.tasks.get('A')?.due?.raw).toBe(sat);
+      expect(result.bars.get('B')?.startMs).toBe(at(mon + 'T08:00'));
+      const undo = move([...result.tasks.values()], -delta);
+      expect(undo.changes.map(p => p.patch.due)).toEqual([thu, sat]);
+    }
+    expect(move([a, b], 0).changes).toEqual([]);
+    expect(move([a], 1, 'move', { snapToWorkingDays: false }).changes[0]!.patch.scheduled).toBe(holiday);
+  });
+
+  it('preserves working duration and existing times and resizes only the requested edge', () => {
+    const timed = work('A', thu + 'T09:10', sat + 'T16:15');
+    const plan = move([timed], 1);
+    expect(plan.changes[0]!.patch).toEqual({ path: 'A', scheduled: sat + 'T09:10', due: mon + 'T16:15' });
+    expect(barDurationDays(plan.bars.get('A')!, geometry.calendar)).toBe(
+      barDurationDays(context([timed]).bars.get('A')!, geometry.calendar));
+    expect(move([timed], 1, 'resize-start').changes[0]?.patch).toEqual({ path: 'A', scheduled: sat + 'T09:10' });
+    expect(move([timed], -1, 'resize-end').changes[0]?.patch).toEqual({ path: 'A', due: thu + 'T16:15' });
+    expect(move([timed], 9, 'resize-start').changes).toEqual([]);
+    expect(move([a], 1, 'resize-end').changes[0]?.patch).toEqual({ path: 'A', due: sat });
+  });
+
+  it('keeps estimates inferred and milestones at one instant', () => {
+    const task = work('A', thu + 'T12:00', null, { timeEstimate: 120 });
+    const plan = move([task], 1);
+    expect(plan.changes[0]?.patch).toEqual({ path: 'A', scheduled: sat + 'T12:00' });
+    expect(plan.bars.get('A')!.endMs).toBe(at(sat + 'T15:00'));
+    const point = { ...task, timeEstimate: 0 };
+    const bar = move([point], -1).bars.get('A')!;
+    expect(bar.startMs).toBe(bar.endMs);
+    expect(move([point], 1, 'resize-end').changes).toEqual([]);
+  });
+
+  it('leaves selected successors in the primary set and previews a downstream push once', () => {
+    const edges: Edge[] = [['A', 'B'], ['B', 'C']].map(([from, to]) =>
+      ({ from: from!, to: to!, uid: from!, reltype: 'FINISHTOSTART', gapMinutes: 0 }));
+    const result = planMove({ paths: new Set(['B', 'A']), anchor: 'A', mode: 'move', delta: 1 },
+      context([a, b, c], edges));
+    expect(result.primaryCount).toBe(2);
+    expect(result.changes.map(p => p.patch.path)).toEqual(['B', 'A', 'C']);
+    expect(result.tasks.get('C')?.scheduled?.raw).toBe('2027-01-05');
+    expect(result.changes[2]?.inverse.scheduled).toBe(mon);
+  });
+
+  it('retains raw offsets and refuses a repeated time without an offset', () => {
+    const value = '2027-10-31T01:10:15.222+01:00';
+    const original = parseTaskDate(value)!;
+    expect(formatEditTime(original.ms, original)).toBe(value);
+    if (new Date(at('2027-10-31')).getTimezoneOffset() !== new Date(at('2027-11-01')).getTimezoneOffset()) {
+      expect(() => formatEditTime(at('2027-10-31T01:15'))).toThrow('occurs twice');
+    }
+  });
+});

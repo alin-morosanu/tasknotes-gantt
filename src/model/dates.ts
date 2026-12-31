@@ -72,6 +72,28 @@ export function formatTaskDate(ms: number, dateOnly: boolean): string {
   return `${date}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/** Preserve explicit offsets and sub-minute precision. A repeated local time without
+ * an offset cannot identify a single instant in TaskNotes, so refuse the edit. */
+export function formatEditTime(ms: number, original?: TaskDate | null): string {
+  const zone = original?.raw.match(/(Z|[+-]\d{2}:?\d{2})$/)?.[0];
+  const date = new Date(ms);
+  if (zone) {
+    const shift = zone === 'Z' ? 0 : (zone.startsWith('-') ? -1 : 1) *
+      (Number(zone.slice(1, 3)) * 60 + Number(zone.slice(-2)));
+    const iso = new Date(ms + shift * MINUTE_MS).toISOString();
+    return iso.slice(0, date.getMilliseconds() ? 23 : date.getSeconds() ? 19 : 16) + zone;
+  }
+  const local = formatTaskDate(ms, false);
+  for (const neighbor of [ms - DAY_MS, ms + DAY_MS]) {
+    const offsetChange = new Date(neighbor).getTimezoneOffset() - date.getTimezoneOffset();
+    if (offsetChange && formatTaskDate(ms + offsetChange * MINUTE_MS, false) === local) {
+      throw new Error(`${local} occurs twice during the clock change. Choose an unambiguous time.`);
+    }
+  }
+  const iso = date.toISOString();
+  return local + (date.getMilliseconds() ? iso.slice(16, 23) : date.getSeconds() ? iso.slice(16, 19) : '');
+}
+
 /** Local midnight at the start of the day containing `ms`. */
 export function startOfDay(ms: number): number {
   const d = new Date(ms);

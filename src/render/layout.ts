@@ -21,7 +21,7 @@ export interface Row {
   bar?: Bar;
   /** Group rows only: how many task rows they contain. */
   count?: number;
-  /** Capacity rows only: the tasks whose load the histogram shows. */
+  /** Members of a group or its load histogram. */
   members?: GanttTask[];
   /** Group rows only: true when the group's project link resolved to nothing. */
   unresolved?: boolean;
@@ -166,7 +166,7 @@ export interface BuildRowsResult {
  * Keep both spans exact. A date-only bar already ends at the following midnight,
  * so rounding it again with the canvas bounds would add a day to the group.
  */
-function groupBar(
+export function groupBar(
   path: TaskPath,
   members: readonly GanttTask[],
   bars: ReadonlyMap<TaskPath, Bar>
@@ -247,6 +247,7 @@ export function buildRows(
         label: bucket.label,
         depth: 0,
         count: members.length,
+        members,
         collapsed,
         unresolved: bucket.unresolved,
         visible: !hidden

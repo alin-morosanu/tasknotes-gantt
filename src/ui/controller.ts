@@ -8,6 +8,7 @@ import { minutesPerDay } from '../model/calendar';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
   buildRows,
+  groupBar,
   makeComparator,
   visibleRows,
   type Row
@@ -35,19 +36,14 @@ import {
   type Timescale,
   type ZoomLevel
 } from '../render/timescale';
-import { addDays, DAY_MS, startOfDay } from '../model/dates';
+import { startOfDay } from '../model/dates';
 import { TaskGrid } from './grid';
 import { TimelineZoom } from './zoom';
 import { DependencyInspector } from './dependencies';
 import { selectablePaths, selectionRect, tasksInBox, type Point } from './selection';
 import { Menu, Notice } from 'obsidian';
-import {
-  planCascade,
-  planSelection,
-  relTypeFor,
-  type DragMode,
-  type ReversiblePatch
-} from '../model/reschedule';
+import { relTypeFor, type DragMode } from '../model/reschedule';
+import { planMove, type MovePlan } from '../model/move';
 import { computeSchedule, criticalEdges, violationsByTask } from '../model/schedule';
 import { planConflictFixes, planCycleBreaks, type CycleBreak } from '../model/autofix';
 import {
@@ -121,7 +117,10 @@ interface DragState {
   paths: ReadonlySet<TaskPath>;
   mode: DragMode;
   startClientX: number;
+  anchor: TaskPath;
   dayDelta: number;
+  plan?: MovePlan;
+  rows?: readonly Row[];
   moved: boolean;
 }
 
@@ -190,6 +189,7 @@ export class GanttController {
   private selecting = false;
   private box: BoxGesture | null = null;
   private boxEl: HTMLElement;
+  private previewEl: HTMLElement;
   private pointerId: number | null = null;
   private selectionStatus: HTMLElement;
   private inspector: DependencyInspector;
@@ -284,6 +284,8 @@ export class GanttController {
     }, host.onZoom);
     this.boxEl = this.timelineEl.createDiv({ cls: 'tng-selection-box' });
     this.boxEl.hide();
+    this.previewEl = this.timelineEl.createDiv({ cls: 'tng-move-preview', attr: { role: 'status' } });
+    this.previewEl.hide();
     this.selectionStatus = this.timelineEl.createDiv({ cls: 'tng-a11y', attr: { role: 'status' } });
 
     // An off-screen mirror of the visible rows. Canvas is invisible to screen readers,
@@ -1224,7 +1226,7 @@ export class GanttController {
         this.focusedRow = hit.index;
         this.drag = {
           paths: new Set(this.selectedIds), mode: 'move', startClientX: event.clientX,
-          dayDelta: 0, moved: false
+          anchor: hit.row.id, dayDelta: 0, moved: false
         };
       } else {
         this.box = {
@@ -1268,7 +1270,7 @@ export class GanttController {
       paths: new Set([hit.row.id]),
       mode,
       startClientX: event.clientX,
-      dayDelta: 0,
+      anchor: hit.row.id, dayDelta: 0,
       moved: false
     };
     event.preventDefault();
@@ -1338,12 +1340,11 @@ export class GanttController {
       const deltaPx = event.clientX - this.drag.startClientX;
       // At quarter zoom a single day is only 1.6px wide.
       if (!this.drag.moved && Math.abs(deltaPx) < Math.min(4, Math.max(2, this.scale.pxPerDay))) return;
-      // Snap to whole days: every date in the vault is all-day, so a sub-day drag has
-      // nothing to express.
       const dayDelta = Math.round(deltaPx / this.scale.pxPerDay);
       if (dayDelta !== this.drag.dayDelta) {
         this.drag.dayDelta = dayDelta;
         this.drag.moved = this.drag.moved || dayDelta !== 0;
+        this.previewMove(this.drag);
         this.requestRender();
       }
       return;
@@ -1409,6 +1410,10 @@ export class GanttController {
     const pointer = this.pointerId;
     if (this.link) this.inspector.clear();
     this.pointerId = null;
+    if (this.drag) {
+      this.grid.previewRows(this.rows);
+      this.previewEl.hide();
+    }
     this.drag = null;
     this.link = null;
     this.box = null;
@@ -1447,7 +1452,7 @@ export class GanttController {
 
     if (drag) {
       this.suppressClick = drag.moved;
-      if (drag.moved) void this.commitMove(drag.paths, drag.mode, drag.dayDelta);
+      if (drag.moved && drag.plan) void this.applyMove(drag.plan, drag.mode);
       return;
     }
 
@@ -1458,35 +1463,39 @@ export class GanttController {
     }
   };
 
+  private movePlan(paths: ReadonlySet<TaskPath>, mode: DragMode, delta: number, anchor?: TaskPath): MovePlan {
+    const settings = this.host.settings;
+    const focused = this.rows[this.focusedRow]?.id;
+    return planMove({
+      paths, mode, delta,
+      anchor: anchor ?? (focused && paths.has(focused) ? focused : paths.values().next().value ?? '')
+    }, {
+      ...this.geometry, tasks: new Map(this.tasks.map(task => [task.path, task])),
+      bars: this.bars, adjacency: this.adjacency, excluded: this.excludedByCycle,
+      snapToWorkingDays: settings.snapToWorkingDays,
+      workingDayScheduling: settings.workingDayScheduling,
+      cascadeDependents: settings.cascadeDependents
+    });
+  }
+
   private async commitMove(paths: ReadonlySet<TaskPath>, mode: DragMode, days: number): Promise<void> {
+    if (!this.canEdit || this.disposed || !days) return;
+    await this.applyMove(this.movePlan(paths, mode, days), mode);
+  }
+
+  private async applyMove(plan: MovePlan, mode: DragMode): Promise<void> {
     const writer = this.host.writer;
-    if (!writer || this.disposed || !days) return;
-    const taskMap = new Map(this.tasks.map((t) => [t.path, t]));
-    const planned = planSelection(paths, taskMap, this.bars, mode, days);
-    const first = planned[0];
-    if (!first) return;
-    const target = planned.length > 1 ? `${planned.length} tasks` : taskMap.get(first.patch.path)?.title;
-    const label = mode === 'move' ? `Reschedule ${target}` : `Resize ${target}`;
-
-    // Cascade pushes successors that the move would otherwise contradict. It is opt-in
-    // because it can rewrite many notes from one gesture; the writer's threshold then
-    // shows exactly which.
-    let patches: ReversiblePatch[] = planned;
-    if (this.host.settings.cascadeDependents) {
-      const excluded = new Set<TaskPath>();
-      for (const cycle of this.cycles) for (const member of cycle) excluded.add(member);
-      patches = planCascade(planned, {
-        tasks: taskMap,
-        bars: this.bars,
-        adjacency: this.adjacency,
-        ...this.geometry,
-        workingDayScheduling: this.host.settings.workingDayScheduling,
-        excluded
-      });
+    if (!writer || this.disposed || !this.canEdit) return;
+    if (plan.problem) {
+      new Notice(plan.problem);
+      return;
     }
-
-    const extra = patches.length - planned.length;
-    const result = await writer.apply(patches, {
+    const first = plan.changes[0];
+    if (!first) return;
+    const target = plan.primaryCount > 1 ? `${plan.primaryCount} tasks` : plan.tasks.get(first.patch.path)?.title;
+    const label = mode === 'move' ? `Reschedule ${target}` : `Resize ${target}`;
+    const extra = plan.changes.length - plan.primaryCount;
+    const result = await writer.apply(plan.changes, {
       label: extra ? `${label} and ${extra} dependent${extra > 1 ? 's' : ''}` : label
     });
     if (result.written > 0) this.host.onChanged?.();
@@ -1842,39 +1851,25 @@ export class GanttController {
     });
   }
 
-  /**
-   * Shift a bar by whole days for the drag preview.
-   *
-   * Only the drawn extents move; the logical instants are recomputed properly from
-   * the written dates once the drag commits.
-   */
-  private previewBar(bar: Bar, mode: DragMode, dayDelta: number): Bar {
-    const shift = (ms: number) => addDays(ms, dayDelta);
-    if (mode === 'move') {
-      return {
-        ...bar,
-        startMs: shift(bar.startMs),
-        endMs: shift(bar.endMs),
-        displayStartMs: shift(bar.displayStartMs),
-        displayEndMs: shift(bar.displayEndMs)
-      };
-    }
-    if (mode === 'resize-start') {
-      // Never let the start cross the end; a same-day span is the floor.
-      const displayStartMs = Math.min(shift(bar.displayStartMs), bar.displayEndMs - DAY_MS);
-      return { ...bar, startMs: shift(bar.startMs), displayStartMs };
-    }
-    const displayEndMs = Math.max(shift(bar.displayEndMs), bar.displayStartMs + DAY_MS);
-    return { ...bar, endMs: shift(bar.endMs), displayEndMs };
+  /** Keep the preview order fixed even if the change would sort a task into another row. */
+  private previewMove(drag: DragState): void {
+    const plan = this.movePlan(drag.paths, drag.mode, drag.dayDelta, drag.anchor);
+    drag.plan = plan;
+    const bars = new Map(this.bars);
+    for (const [path, bar] of plan.bars) bars.set(path, bar);
+    drag.rows = this.rows.map(row => {
+      if (row.kind === 'group' && row.bar && row.members) return { ...row, bar: groupBar(row.id, row.members, bars) };
+      if (row.kind !== 'task' || !plan.bars.has(row.id)) return row;
+      return { ...row, bar: bars.get(row.id), task: plan.tasks.get(row.id) };
+    });
+    this.grid.previewRows(drag.rows);
+    const text = plan.problem ?? plan.changes.map(change => change.description).join('\n');
+    this.previewEl.setText(text);
+    this.previewEl.toggle(Boolean(text));
   }
 
-  /** The row list to draw: the live one, or a copy with the dragged bar previewed. */
   private rowsForRender(): readonly Row[] {
-    const drag = this.drag;
-    if (!drag || drag.dayDelta === 0) return this.rows;
-    return this.rows.map(row => row.kind === 'task' && row.bar && drag.paths.has(row.id)
-      ? { ...row, bar: this.previewBar(row.bar, drag.mode, drag.dayDelta) }
-      : row);
+    return this.drag?.rows ?? this.rows;
   }
 
   private render(): void {

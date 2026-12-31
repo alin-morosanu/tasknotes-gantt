@@ -1,5 +1,5 @@
 import type { Bar, GanttTask, RelType, TaskPath } from '../types';
-import { addDays, daysBetween, formatTaskDate, parseTaskDate, startOfDay, startOfNextDay } from './dates';
+import { addDays, daysBetween, formatEditTime, formatTaskDate, parseTaskDate, startOfDay, startOfNextDay } from './dates';
 import { forwardBound, resolveEarlyStart, type Bound } from './constraints';
 import { topologicalOrder, type Adjacency } from './graph';
 import { minutesPerDay, workMinutesBetween, type WorkingCalendar } from './calendar';
@@ -65,7 +65,7 @@ function currentEnd(task: GanttTask, bar: Bar): number {
 function formatFor(task: GanttTask, field: 'scheduled' | 'due', ms: number): string {
   const dateOnly = isDateOnly(task, field);
   // An all-day value is anchored to its date; the time of day carries no meaning.
-  return formatTaskDate(dateOnly ? startOfDay(ms) : ms, dateOnly);
+  return dateOnly ? formatTaskDate(ms, true) : formatEditTime(ms, task[field]);
 }
 
 function describe(task: GanttTask, patch: TaskDatePatch): string {
@@ -105,7 +105,7 @@ export function planDrag(
   mode: DragMode,
   dayDelta: number
 ): ReversiblePatch | null {
-  if (dayDelta === 0) return null;
+  if (dayDelta === 0 || (mode !== 'move' && isMilestone(task))) return null;
 
   const startMs = currentStart(task, bar);
   const endMs = currentEnd(task, bar);
@@ -118,11 +118,11 @@ export function planDrag(
     // Dragging the start past the end would invert the task; clamp to a same-day span
     // instead, which is a shape the rest of the model already handles.
     const proposed = addDays(startMs, dayDelta);
-    const clamped = Math.min(proposed, startOfDay(endMs));
+    const clamped = Math.min(proposed, isDateOnly(task, 'scheduled') ? startOfDay(endMs) : bar.endMs);
     patch.scheduled = formatFor(task, 'scheduled', clamped);
   } else {
     const proposed = addDays(endMs, dayDelta);
-    const clamped = Math.max(proposed, startOfDay(startMs));
+    const clamped = Math.max(proposed, isDateOnly(task, 'due') ? startOfDay(startMs) : bar.startMs);
     patch.due = formatFor(task, 'due', clamped);
   }
 
@@ -225,10 +225,10 @@ export function planPush(
         ? placeWork(cal, anchor, minutes, 1, timedStart, timedEnd, inclusive)
         : { startMs: bar.startMs + elapsed, endMs: bar.endMs + elapsed };
       const patch: TaskDatePatch = { path: task.path };
-      if (task.scheduled || !hasTime) patch.scheduled = formatTaskDate(proposed.startMs, !timedStart);
+      if (task.scheduled || !hasTime) patch.scheduled = timedStart ? formatEditTime(proposed.startMs, task.scheduled) : formatTaskDate(proposed.startMs, true);
       if (task.due || !hasTime) {
         const finish = !timedEnd && inclusive && minutes ? proposed.endMs - 1 : proposed.endMs;
-        patch.due = formatTaskDate(finish, !timedEnd);
+        patch.due = timedEnd ? formatEditTime(finish, task.due) : formatTaskDate(finish, true);
       }
       change = reversible(task, patch);
       anchor = timedStart ? proposed.startMs + 60_000 : startOfNextDay(proposed.startMs);

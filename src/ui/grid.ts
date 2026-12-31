@@ -134,6 +134,11 @@ export class TaskGrid {
     this.render();
   }
 
+  previewRows(rows: readonly Row[]): void {
+    this.rows = rows;
+    this.render();
+  }
+
   setScrollTop(scrollTop: number): void {
     if (scrollTop === this.scrollTop) return;
     this.scrollTop = scrollTop;

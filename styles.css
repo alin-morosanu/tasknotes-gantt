@@ -397,6 +397,25 @@
   font-size: var(--font-ui-smaller);
 }
 
+.tng-move-preview {
+  position: absolute;
+  inset-inline: var(--size-4-2);
+  bottom: var(--size-4-4);
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--size-4-2));
+  max-height: 35%;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: pre-line;
+  color: var(--text-normal);
+  background: var(--background-primary-alt);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  box-shadow: var(--shadow-s);
+  padding: var(--size-4-2);
+  font-size: var(--font-ui-small);
+}
+
 .tng-selection-box {
   position: absolute;
   pointer-events: none;
