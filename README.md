@@ -20,8 +20,9 @@ the plan those fields already describe — and lets you change it by dragging.
   weekdays, split shifts and named holidays in Settings or use a
   [calendar note](docs/examples/Workshop.md). Choose separately whether automatic
   scheduling and manual edits skip time off.
-- **Editing.** Drag a bar to reschedule or its ends to resize. Drag a connector
-  dot or Shift-drag between bars to create any of the four dependency types.
+- **Editing.** Hover over a bar to see its resize handles. Drag a handle to
+  change the start or finish, or drag the centre to move the task. Drag a round
+  connector dot or Shift-drag between bars to create a dependency.
 - **Group moves.** Turn on **Select**, click tasks or draw a box around bars,
   then drag the selection or use ← / →. One Undo restores the whole group.
 - **Dependencies.** Select an arrow to see both tasks. Right-click to change its

@@ -6,7 +6,7 @@ import { hourRange } from '../render/bar-label';
 import { computeBars, projectBar, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
 import { minutesPerDay } from '../model/calendar';
-import { editReference, editStep, dragSteps, type EditStep } from '../model/minute-move';
+import { editReference, editStep, dragSteps, dragThreshold, type EditStep } from '../model/minute-move';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
   buildRows,
@@ -198,6 +198,7 @@ export class GanttController {
   private metrics: ChartMetrics;
   private hoveredId: string | null = null;
   private hoveredBar = -1;
+  private hoveredZone: HitZone | null = null;
   private selectedIds = new Set<string>();
   private selecting = false;
   private box: BoxGesture | null = null;
@@ -1316,6 +1317,12 @@ export class GanttController {
     return this.hoveredBar >= 0 ? this.hoveredBar : this.focusedRow;
   }
 
+  private get resizeControls() {
+    if (this.hoveredBar < 0 || !this.hoveredZone || this.selecting || this.link ||
+        this.drag?.mode === 'move' || this.inspector.selected || !this.canEdit) return;
+    return { index: this.hoveredBar, zone: this.hoveredZone };
+  }
+
   private dotAt(event: PointerEvent, hit: { row: Row; index: number } | null) {
     if (!hit?.row.bar || hit.row.kind !== 'task' || hit.index !== this.connectorRow) return null;
     const { x, y } = this.chartPoint(event);
@@ -1380,6 +1387,8 @@ export class GanttController {
 
     const mode: DragMode =
       hit.zone === 'start' ? 'resize-start' : hit.zone === 'end' ? 'resize-end' : 'move';
+    this.hoveredBar = hit.index;
+    this.hoveredZone = hit.zone;
     this.drag = {
       paths: new Set([hit.row.id]),
       mode,
@@ -1387,6 +1396,7 @@ export class GanttController {
       anchor: hit.row.id, step: this.stepFor(hit.row, mode), delta: 0,
       moved: false
     };
+    this.requestRender();
     event.preventDefault();
   };
 
@@ -1427,6 +1437,7 @@ export class GanttController {
     const hit = inside && !this.offscreenHit(event.clientX, event.clientY)
       ? this.hitTest(event.clientX, event.clientY) : null;
     this.hoveredBar = hit?.row.kind === 'task' ? hit.index : -1;
+    this.hoveredZone = null;
     const dot = this.dotAt(event, hit);
     link.targetPath = hit?.row.kind === 'task' && (hit.zone || dot) ? hit.row.id : null;
     link.targetEnd = dot ?? (hit?.zone === 'end' ? 'finish' : 'start');
@@ -1457,15 +1468,14 @@ export class GanttController {
     }
     if (this.drag) {
       const deltaPx = event.clientX - this.drag.startClientX;
-      // At quarter zoom a single day is only 1.6px wide.
-      if (!this.drag.moved && Math.abs(deltaPx) < Math.min(4, Math.max(2, this.scale.pxPerDay))) return;
       const { anchor, mode, step } = this.drag;
+      if (!this.drag.moved && Math.abs(deltaPx) < dragThreshold(this.scale.pxPerDay, step)) return;
       let delta = dragSteps(deltaPx, this.scale.pxPerDay, step);
       if (this.workingHoursOnly) {
         const task = this.tasks.find(t => t.path === anchor);
         const bar = this.bars.get(anchor);
         if (!task || !bar) return;
-        const reference = editReference(task, bar, mode);
+        const reference = editReference(task, bar, mode, this.workingHoursOnly);
         const elapsed = step === 'day' ? null : elapsedSteps(this.scale, reference, delta, step);
         if (elapsed === null) {
           this.revealForEdit(reference.ms);
@@ -1505,8 +1515,10 @@ export class GanttController {
     const hit = this.hitTest(event.clientX, event.clientY);
     const dot = this.dotAt(event, hit);
     const bar = hit?.row.kind === 'task' && (hit.zone || dot) ? hit.index : -1;
-    if (bar !== this.hoveredBar) {
+    const zone = bar >= 0 && !event.shiftKey ? hit?.zone ?? null : null;
+    if (bar !== this.hoveredBar || zone !== this.hoveredZone) {
       this.hoveredBar = bar;
+      this.hoveredZone = zone;
       this.requestRender();
     }
     const edges = hit?.zone || dot ? [] : this.connectionsAt(event);
@@ -1517,10 +1529,12 @@ export class GanttController {
       this.grid.setHovered(id);
       this.requestRender();
     }
-    this.scrollEl.style.cursor = dot ? 'crosshair' : edges.length && !this.selecting
+    const cursor = dot ? 'crosshair' : edges.length && !this.selecting
       ? 'pointer' : this.cursorFor(hit, event.shiftKey);
+    this.scrollEl.style.cursor = cursor;
     const time = timeAt(this.scale, this.timelineX(event.clientX));
     this.scrollEl.title = dot ? `Drag from the ${dot} to link another task`
+      : cursor === 'ew-resize' && hit ? `Drag to resize the ${hit.zone}\n${this.describeRow(hit.row)}\n${time}`
       : edges.length ? '' : hit ? this.describeRow(hit.row) + '\n' + time : time;
   };
 
@@ -1631,6 +1645,7 @@ export class GanttController {
     }, {
       ...this.geometry, tasks: new Map(this.tasks.map(task => [task.path, task])),
       bars: this.bars, adjacency: this.adjacency, excluded: this.excludedByCycle,
+      workingHoursOnly: this.workingHoursOnly,
       snapToWorkingDays: settings.snapToWorkingDays,
       workingDayScheduling: settings.workingDayScheduling,
       cascadeDependents: settings.cascadeDependents
@@ -1689,7 +1704,7 @@ export class GanttController {
 
   private clearRoutes(): void {
     this.routes = [];
-    this.hoveredBar = -1;
+    if (!this.drag) this.hoveredBar = -1;
     this.inspector.clear();
   }
 
@@ -2089,6 +2104,7 @@ export class GanttController {
       todayMs: now,
       hoveredId: this.hoveredId,
       connectorRow: this.connectorRow,
+      resize: this.resizeControls,
       selectedIds: this.selectedIds,
       inspectedEdges: this.inspector.active,
       showDependencies: this.host.settings.showDependencies,

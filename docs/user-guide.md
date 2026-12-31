@@ -252,11 +252,18 @@ Filters, hidden groups and collapse state all persist across reloads.
 
 ## Editing the plan
 
+Hover over an editable bar to see two vertical handles. The handle under the
+pointer grows and the cursor changes to a double arrow. On very short tasks
+the handles sit just outside the bar, leaving the centre free to drag.
+The round dots farther out create dependencies. Turn off **Select** to resize.
+
+![A task from 09:15 to 10:45 with its right resize handle highlighted and round dependency dots outside both ends.](images/resize-handles.png)
+
 | Gesture | Effect |
 | --- | --- |
-| Drag a bar | Move the task and preview any dependent changes |
-| Drag its left edge | Change `scheduled` only |
-| Drag its right edge | Change `due` only |
+| Drag the centre of a bar | Move the task and preview any dependent changes |
+| Drag the left handle | Change the start (`scheduled`) |
+| Drag the right handle | Change the finish (`due`) |
 | Drag a connector dot or Shift-drag between bars | Create a dependency |
 | Click a dependency arrow | Select the link or choose among overlapping links |
 | Double-click an arrow | Inspect dependencies and open either note |
@@ -265,16 +272,21 @@ Filters, hidden groups and collapse state all persist across reloads.
 | Ctrl/Cmd + scroll | Zoom the timescale |
 | Click an edge arrow | Scroll to a task that is off screen |
 
-At **Hour**, a timed task moves or resizes by the **Hourly increment**. The
+At **Hour**, resizing a bar or moving a timed task uses the **Hourly increment**. The
 default is 15 minutes. For example, drag 09:15–10:45 one step right to
 preview 09:30–11:00. Release to save, or press Esc to cancel. Rounding applies
 to the change, so a start at 09:07 moves to 09:22. Use **Undo** to restore the
 previous times and **Redo** to reapply the move.
 
-Other scales and the task menu use whole days. Dragging a date-only task
-also moves it by whole days at Hour. A timed group move can give an all-day
-member a clock time. The chart asks before adding times, even below the usual
-confirmation threshold. Declining keeps the entire group unchanged.
+Dragging the centre of a date-only task still moves it by whole days. At
+**Hour**, dragging its right handle one step left changes a midnight finish
+to 23:45 with the default increment. With **Working hours only**, the same
+gesture moves a 17:00 finish to 16:45. Other scales and the task menu use days.
+
+For an estimated bar, the chart may propose saving both times to keep the
+opposite end in place. The chart asks before adding clock times,
+including when a timed group move affects an all-day task. Declining leaves
+all notes unchanged. Undo restores the original dates and any missing fields.
 
 ### Moving several tasks together
 
@@ -598,7 +610,7 @@ The chart is fully operable without a pointer. Click it, or tab to it, then:
 | Enter | Inspect the selected dependency, open the task note or toggle the group |
 | Delete or Backspace | Remove the explicitly selected dependency with the chart focused |
 
-A step is one day, or the **Hourly increment** for timed tasks at Hour.
+A step is one day, or the **Hourly increment** at Hour for resizes and timed moves.
 On a touch screen, pinch to zoom the timescale.
 
 ## Settings reference

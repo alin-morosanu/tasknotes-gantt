@@ -9,6 +9,12 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Fixed
+
+- Resize either end of a task at **Hour**, including all-day and very short
+  tasks. Hover over a bar to see the resize handles. The chart asks before
+  adding a time or saving an estimated endpoint.
+
 ## [0.3.4] - 2026-12-31
 
 ### Added
