@@ -127,6 +127,7 @@ export function buildToolbar(containerEl: HTMLElement, host: ToolbarHost): HTMLE
   const zoomSelect = select(bar, ZOOM_LABELS, host.controller.zoom, 'Timescale', level => zoom.select(level));
   zoom.bind(level => { zoomSelect.value = level; });
   iconButton(bar, 'zoom-in', 'Zoom in', () => zoom.step('in'));
+  host.controller.mountHours(bar);
   iconButton(bar, 'calendar-clock', 'Scroll to today', () => host.controller.scrollToToday());
 
   bar.createDiv({ cls: 'tng-toolbar-divider' });

@@ -6,7 +6,7 @@ import { hourRange } from '../render/bar-label';
 import { computeBars, projectBar, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
 import { minutesPerDay } from '../model/calendar';
-import { editStep, dragSteps, type EditStep } from '../model/minute-move';
+import { editReference, editStep, dragSteps, type EditStep } from '../model/minute-move';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
   buildRows,
@@ -23,6 +23,7 @@ import {
   edgesAtPoint,
   hitsOffscreenMarker,
   hitZone,
+  insideBreak,
   offscreenMarkers,
   offscreenSide,
   prepareCanvas,
@@ -34,9 +35,11 @@ import {
 import { readPalette } from '../render/theme';
 import {
   createTimescale,
+  elapsedSteps,
   msOf,
   nonWorkingBands,
   timeAt,
+  workingScale,
   xOf,
   type Timescale,
   type ZoomLevel
@@ -220,6 +223,8 @@ export class GanttController {
    */
   private resizeObserver: ResizeObserver | null = null;
   private clock: MinuteClock;
+  private hoursButton?: HTMLButtonElement;
+  private compactAnchor?: { left: number; pivot: number; instant: number };
   private detachedRetries = 0;
 
   constructor(
@@ -290,8 +295,12 @@ export class GanttController {
     this.zoomControl = new TimelineZoom(this.scrollEl, () => this.scale, (zoom, width) => {
       this.clearRoutes();
       const changeProjection = (this.zoom === 'hour') !== (zoom === 'hour');
-      this.scale = createTimescale(this.scale.originMs, zoom, width, this.scale.calendar);
+      this.scale = zoom === 'hour' && this.workingHoursOnly
+        ? { ...this.scale, pxPerDay: width }
+        : createTimescale(this.scale.originMs, zoom, width, this.scale.calendar);
       this.host.settings.zoom = zoom;
+      this.compactAnchor = undefined;
+      this.syncHoursButton();
       if (changeProjection) {
         this.clock.sync();
         for (const task of this.tasks) {
@@ -549,6 +558,45 @@ export class GanttController {
     return this.scale.zoom;
   }
 
+  get workingHoursOnly(): boolean {
+    return !!this.scale.axis;
+  }
+
+  mountHours(parent: HTMLElement): void {
+    this.hoursButton?.remove();
+    this.hoursButton = parent.createEl('button', {
+      cls: 'tng-toolbar-button tng-working-hours', text: 'Working hours only', attr: { type: 'button' }
+    });
+    this.hoursButton.addEventListener('click', () => this.setWorkingHoursOnly(!this.workingHoursOnly));
+    this.syncHoursButton();
+  }
+
+  private syncHoursButton(): void {
+    const button = this.hoursButton;
+    if (!button) return;
+    button.toggle(this.zoom === 'hour');
+    button.toggleClass('is-active', this.workingHoursOnly);
+    button.setAttribute('aria-pressed', String(this.workingHoursOnly));
+    button.title = this.workingHoursOnly
+      ? 'Show the full day, including breaks and days off'
+      : 'Collapse breaks and days off on this chart';
+  }
+
+  /** A view preference only. Keep the instant beneath the pivot pixel in place. */
+  setWorkingHoursOnly(enabled: boolean, pivot = this.scrollEl.clientWidth / 2, at?: number): void {
+    if (this.disposed || this.zoom !== 'hour' || enabled === this.workingHoursOnly) return;
+    this.cancelGesture();
+    this.clearRoutes();
+    const saved = this.compactAnchor;
+    const restore = !enabled && saved && saved.left === this.scrollEl.scrollLeft && saved.pivot === pivot;
+    const instant = at ?? (restore ? saved.instant : msOf(this.scale, this.scrollEl.scrollLeft + pivot));
+    this.fitScaleToData(enabled);
+    this.scrollEl.scrollLeft = Math.max(0, xOf(this.scale, instant) - pivot);
+    this.compactAnchor = this.workingHoursOnly ? { left: this.scrollEl.scrollLeft, pivot, instant } : undefined;
+    this.syncSelection();
+    this.requestRender();
+  }
+
   get cycleReport(): string[][] {
     return this.cycles;
   }
@@ -758,7 +806,8 @@ export class GanttController {
     this.rebuildBaselines();
     this.runSchedule();
     this.rebuildRows();
-    this.updateSpacer();
+    if (this.workingHoursOnly) this.fitScaleToData();
+    else this.updateSpacer();
     this.requestRender();
   }
 
@@ -1067,12 +1116,30 @@ export class GanttController {
   }
 
   /** Choose an origin and width that put the whole plan on screen. */
-  private fitScaleToData(): void {
-    const bounds = boundsOf(this.bars.values(), 3);
+  private fitScaleToData(compact = this.workingHoursOnly): void {
+    const bounds = boundsOf(this.bars.values(), compact ? 10 : 3);
     const origin = bounds?.startMs ?? startOfDay(Date.now());
     const oldLeft = msOf(this.scale, this.scrollEl.scrollLeft);
     this.scale = createTimescale(this.includeToday ? Math.min(origin, startOfDay(Date.now())) : origin,
       this.scale.zoom, this.scale.pxPerDay, calendarFrom(this.host.settings));
+    if (compact) {
+      const end = bounds?.endMs ?? addDays(origin, 1);
+      const candidate = workingScale(this.scale, this.includeToday ? Math.max(end, addDays(Date.now(), 1)) : end);
+      let first = Infinity;
+      let last = -Infinity;
+      for (const bar of this.bars.values()) {
+        first = Math.min(first, bar.displayStartMs);
+        last = Math.max(last, bar.displayEndMs);
+      }
+      const until = last === first ? last + 1 : last;
+      if (candidate && first <= last && xOf(candidate, first) < xOf(candidate, until)) {
+        this.scale = candidate;
+      } else {
+        new Notice(candidate ? 'No working time in this task range. Showing the full day.'
+          : 'Working hours cannot be shown for this range. Showing the full day.');
+      }
+    }
+    this.syncHoursButton();
     this.updateSpacer();
     if (this.fitted) {
       this.scrollEl.scrollLeft = Math.max(0, xOf(this.scale, oldLeft));
@@ -1085,7 +1152,7 @@ export class GanttController {
   }
 
   private updateSpacer(): void {
-    const bounds = boundsOf(this.bars.values(), 3);
+    const bounds = boundsOf(this.bars.values(), this.workingHoursOnly ? 10 : 3);
     const end = bounds?.endMs ?? addDays(Date.now(), 1);
     const width = xOf(this.scale, this.includeToday ? Math.max(end, addDays(Date.now(), 1)) : end);
     this.spacerEl.style.width = `${Math.max(width, this.timelineEl.clientWidth)}px`;
@@ -1094,6 +1161,7 @@ export class GanttController {
 
   /** Scroll so that today is visible. */
   scrollToToday(): void {
+    if (this.workingHoursOnly) this.setWorkingHoursOnly(false);
     this.includeToday = true;
     this.fitScaleToData();
     const x = xOf(this.scale, Date.now());
@@ -1390,7 +1458,20 @@ export class GanttController {
       const deltaPx = event.clientX - this.drag.startClientX;
       // At quarter zoom a single day is only 1.6px wide.
       if (!this.drag.moved && Math.abs(deltaPx) < Math.min(4, Math.max(2, this.scale.pxPerDay))) return;
-      const delta = dragSteps(deltaPx, this.scale.pxPerDay, this.drag.step);
+      const { anchor, mode, step } = this.drag;
+      let delta = dragSteps(deltaPx, this.scale.pxPerDay, step);
+      if (this.workingHoursOnly) {
+        const task = this.tasks.find(t => t.path === anchor);
+        const bar = this.bars.get(anchor);
+        if (!task || !bar) return;
+        const reference = editReference(task, bar, mode);
+        const elapsed = step === 'day' ? null : elapsedSteps(this.scale, reference, delta, step);
+        if (elapsed === null) {
+          this.revealForEdit(reference.ms);
+          return;
+        }
+        delta = elapsed;
+      }
       if (delta !== this.drag.delta) {
         this.drag.delta = delta;
         this.drag.moved = this.drag.moved || delta !== 0;
@@ -1521,7 +1602,28 @@ export class GanttController {
   private moveByKey(paths: ReadonlySet<TaskPath>, mode: DragMode, direction: number): void {
     const focused = this.rows[this.focusedRow];
     const row = focused && paths.has(focused.id) ? focused : this.rows.find(r => paths.has(r.id));
-    if (row) void this.applyMove(this.movePlan(paths, mode, direction, row.id, this.stepFor(row, mode)), mode);
+    if (!row) return;
+    const plan = this.movePlan(paths, mode, direction, row.id, this.stepFor(row, mode));
+    if (this.revealHiddenMove(plan, paths)) return;
+    void this.applyMove(plan, mode);
+  }
+
+  private revealHiddenMove(plan: MovePlan, paths: ReadonlySet<TaskPath>): boolean {
+    if (!this.workingHoursOnly || !plan.changes.length) return false;
+    for (const id of paths) {
+      const current = this.bars.get(id);
+      const next = plan.bars.get(id);
+      if (current && (insideBreak(current, this.scale) || (next && insideBreak(next, this.scale)))) {
+        this.revealForEdit(current.displayStartMs);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private revealForEdit(ms: number): void {
+    this.setWorkingHoursOnly(false, this.scrollEl.clientWidth / 3, ms);
+    new Notice('Showing the full day for this edit. Repeat the move to change the task.');
   }
 
   private movePlan(
@@ -1790,6 +1892,10 @@ export class GanttController {
       this.toggleGroup(hit.row.id);
       return;
     }
+    if (!this.selecting && hit.row.bar && insideBreak(hit.row.bar, this.scale) &&
+        hitZone(hit.row.bar, this.scale, this.timelineX(event.clientX))) {
+      this.setWorkingHoursOnly(false, this.scrollEl.clientWidth / 3, hit.row.bar.displayStartMs);
+    }
     this.selectRow(hit.index);
   };
 
@@ -1842,6 +1948,7 @@ export class GanttController {
         : `${row.label} — ${fmt(bar.startMs)} to ${fmt(bar.endMs)}${kind}`;
 
     const extras: string[] = [];
+    if (insideBreak(bar, this.scale)) extras.push('Outside working hours. Click the marker to show the full day.');
     if (this.host.settings.showDependencies) {
       const incoming = this.adjacency.predecessors.get(row.id);
       const outgoing = this.adjacency.successors.get(row.id);
@@ -1918,6 +2025,7 @@ export class GanttController {
   /** Keep the preview order fixed even if the change would sort a task into another row. */
   private previewMove(drag: DragState): void {
     const plan = this.movePlan(drag.paths, drag.mode, drag.delta, drag.anchor, drag.step);
+    if (this.revealHiddenMove(plan, drag.paths)) return;
     drag.plan = plan;
     const bars = new Map(this.bars);
     for (const [path, bar] of plan.bars) bars.set(path, bar);
@@ -1964,6 +2072,8 @@ export class GanttController {
     const left = this.scrollEl.scrollLeft;
     const closures = nonWorkingBands(this.scale, left, left + width);
     const details = closures.filter(band => this.zoom === 'hour' || band.holiday).map(band => band.label);
+    const now = Date.now();
+    if (this.scale.axis?.closedAt(now)) details.unshift('Current time is in closed hours. Use Today to reveal it.');
     this.scrollEl.setAttribute('aria-description', details.join('. '));
     this.routes = renderChart(ctx, {
       closures,
@@ -1982,7 +2092,7 @@ export class GanttController {
       scrollLeft: this.scrollEl.scrollLeft,
       width,
       height,
-      todayMs: Date.now(),
+      todayMs: now,
       hoveredId: this.hoveredId,
       connectorRow: this.connectorRow,
       selectedIds: this.selectedIds,
@@ -2025,6 +2135,7 @@ export class GanttController {
   dispose(): void {
     this.disposed = true;
     this.zoomControl.dispose();
+    this.hoursButton?.remove();
     this.clock.dispose();
     this.timelineEl.removeEventListener('pointermove', this.onRulerHover);
     this.historyControls?.dispose();

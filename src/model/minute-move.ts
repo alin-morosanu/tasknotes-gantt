@@ -22,7 +22,7 @@ export function editStep(task: GanttTask, mode: DragMode, hourly: boolean, incre
   return timed || missing || (!task.scheduled && !task.due) ? increment : 'day';
 }
 
-function reference(task: GanttTask, bar: Bar, mode: DragMode) {
+export function editReference(task: GanttTask, bar: Bar, mode: DragMode) {
   // A task with only a deadline moves by that deadline. Its estimate still owns the start.
   const finish = mode === 'resize-end' ||
     (mode === 'move' && !!task.due && (!task.scheduled || isMilestone(task)));
@@ -53,7 +53,7 @@ export function minutePlanner(
   anchor: GanttTask, origin: Bar, mode: DragMode, steps: number, step: MinuteStep,
   calendar: WorkingCalendar, snapping: boolean
 ) {
-  const ref = reference(anchor, origin, mode);
+  const ref = editReference(anchor, origin, mode);
   const delta = step * steps;
   const proposal = ref.ms + delta * MINUTE_MS;
   const target = snapping ? snap(calendar, proposal, delta, ref.finish, step) : proposal;
@@ -61,7 +61,7 @@ export function minutePlanner(
 
   return (task: GanttTask, bar: Bar) => {
     if (isMilestone(task) && mode !== 'move') return null;
-    const { ms, finish } = reference(task, bar, mode);
+    const { ms, finish } = editReference(task, bar, mode);
     let next = target;
     if (task.path !== anchor.path) {
       if (!snapping) next = ms + offset * MINUTE_MS;

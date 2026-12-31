@@ -98,6 +98,7 @@ export class GanttEmbed extends MarkdownRenderChild {
       hiddenGroups: []
     };
 
+    const compact = this.controller?.workingHoursOnly;
     // Rebuilt rather than reused: the block body may have changed the grouping, the
     // filter or whether editing is allowed, and those are read at construction.
     this.controller?.dispose();
@@ -106,7 +107,7 @@ export class GanttEmbed extends MarkdownRenderChild {
 
     if (this.plugin.calendarProblem) buildBanner(this.containerEl, this.plugin.calendarProblem, 'warn');
     const editable = config.editable && this.plugin.writer.blockedReason() === null;
-    const controls = editable ? this.containerEl.createDiv({ cls: 'tng-toolbar' }) : null;
+    const controls = this.containerEl.createDiv({ cls: 'tng-toolbar' });
     const chartEl = this.containerEl.createDiv({ cls: 'tng-embed-chart' });
     chartEl.style.height = `${config.height}px`;
 
@@ -122,8 +123,10 @@ export class GanttEmbed extends MarkdownRenderChild {
       },
       chartEl
     );
-    if (controls) this.controller.mountHistory(controls);
+    if (editable) this.controller.mountHistory(controls);
+    this.controller.mountHours(controls);
     this.controller.setTasks(tasks);
+    if (compact) this.controller.setWorkingHoursOnly(true);
 
     if (this.controller.taskCount === 0) {
       this.containerEl

@@ -3,9 +3,9 @@ import type { DailyLoad } from '../model/capacity';
 import { showDailyTime, timeCell, timeHeading } from '../render/daily-time';
 import type { Row } from '../render/layout';
 import { hourRange } from '../render/bar-label';
-import { anchorsFor, barRect, routeBetweenRows, type ChartMetrics } from '../render/canvas';
+import { anchorsFor, barRect, insideBreak, routeBetweenRows, type ChartMetrics } from '../render/canvas';
 import {
-  barBreaks, calendarDividers, majorTicks, minorTicks, msOf, nonWorkingBands, rulerLabel, xOf, MAX_TICKS, type Timescale
+  barBreaks, calendarDividers, majorTicks, minorTicks, nonWorkingBands, rulerLabel, xOf, MAX_TICKS, type Timescale
 } from '../render/timescale';
 import type { Palette } from '../render/theme';
 
@@ -44,8 +44,9 @@ export function graphicSizeProblem(
   scale: Timescale, range: { startX: number; endX: number }, format: 'svg' | 'png'
 ): string | null {
   if (scale.zoom !== 'hour') return null;
-  const hours = (msOf(scale, range.endX) - msOf(scale, range.startX)) / 3_600_000;
-  if (hours >= MAX_TICKS || (format === 'png' && range.endX - range.startX + 260 > 16_000)) {
+  const hours = (range.endX - range.startX) * 24 / scale.pxPerDay;
+  if (hours >= MAX_TICKS || (scale.axis && minorTicks(scale, range.startX, range.endX).length === MAX_TICKS) ||
+      (format === 'png' && range.endX - range.startX + 260 > 16_000)) {
     return 'The hourly chart is too wide to export. Filter to fewer dates or zoom out to Day.';
   }
   return null;
@@ -111,6 +112,14 @@ export function exportSvg(options: SvgOptions): string {
   const closures = nonWorkingBands(scale, startX, endX);
   for (const band of closures) {
     const color = band.holiday ? palette.accent : palette.text;
+    if (band.width === 0) {
+      const y = metrics.headerHeight - 1;
+      parts.push(`<rect x="${band.x - 2}" y="${metrics.headerHeight}" width="4" ` +
+        `height="${bodyEnd - metrics.headerHeight}" fill="${color}" opacity="0.14">` +
+        `<title>${escapeXml(band.label)}</title></rect>`,
+        `<path d="M${band.x - 4} ${y} l4 -8 M${band.x} ${y} l4 -8" stroke="${color}" stroke-width="1.5"/>`);
+      continue;
+    }
     parts.push(
       `<rect x="${band.x}" y="${metrics.headerHeight}" width="${band.width}" ` +
         `height="${bodyEnd - metrics.headerHeight}" fill="${color}" opacity="${band.holiday ? 0.14 : 0.075}">` +
@@ -170,7 +179,8 @@ export function exportSvg(options: SvgOptions): string {
   if (todayX >= startX && todayX <= endX) {
     parts.push(
       `<line x1="${todayX}" y1="0" x2="${todayX}" y2="${bodyEnd}" ` +
-        `stroke="${palette.today}" stroke-width="1.5"/>`
+        `stroke="${palette.today}" stroke-width="1.5"` +
+        (scale.axis?.closedAt(todayMs) ? ' stroke-dasharray="4 3"><title>Current time in closed hours</title></line>' : '/>')
     );
   }
   parts.push('</g>');
@@ -247,11 +257,12 @@ export function exportSvg(options: SvgOptions): string {
     if (baseline) {
       const start = Math.max(startX, xOf(scale, baseline.startMs));
       const end = Math.min(endX, xOf(scale, baseline.endMs));
-      if (end > start) parts.push(`<rect x="${start + shift}" y="${barY + metrics.barHeight - 1}" ` +
+      if (end >= start) parts.push(`<rect x="${start + shift}" y="${barY + metrics.barHeight - 1}" ` +
         `width="${Math.max(2, end - start)}" height="3" fill="${palette.textMuted}" opacity="0.55"/>`);
     }
     if (scale.zoom === 'hour' && row.task) {
-      parts.push(`<g><title>${escapeXml(row.label + ' — ' + hourRange(row.task, bar))}</title>`);
+      const hidden = insideBreak(bar, scale) ? ' (outside working hours)' : '';
+      parts.push(`<g><title>${escapeXml(row.label + ' — ' + hourRange(row.task, bar) + hidden)}</title>`);
     }
     const colour =
       row.kind === 'group'
@@ -278,7 +289,9 @@ export function exportSvg(options: SvgOptions): string {
         `${inferred ? 'stroke-dasharray="3 3"' : ''}/>`
     );
     if (scale.zoom === 'hour' && row.kind === 'task') {
-      for (const gap of barBreaks(closures, rect.x, rect.width)) {
+      const breaks = insideBreak(bar, scale) ? [{ x: rect.x + 2, width: 4 }]
+        : barBreaks(closures, rect.x, rect.width);
+      for (const gap of breaks) {
         parts.push(`<rect x="${gap.x + shift}" y="${barY + 2}" width="${gap.width}" ` +
           `height="${metrics.barHeight - 4}" fill="${palette.background}" opacity="0.45"/>`);
       }

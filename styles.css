@@ -83,6 +83,16 @@
   background-color: var(--background-modifier-hover);
 }
 
+.tng-toolbar-button.tng-working-hours {
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-medium);
+}
+
+.tng-toolbar-button.tng-working-hours[aria-pressed="true"] {
+  background: var(--interactive-accent);
+  color: var(--text-on-accent);
+}
+
 .tng-toolbar-select {
   font-size: var(--font-ui-smaller);
   padding: var(--size-2-1) var(--size-2-2);

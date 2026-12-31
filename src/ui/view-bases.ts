@@ -76,7 +76,9 @@ export class GanttBasesView extends BasesView {
       },
       this.chartEl
     );
-    this.controller.mountHistory(this.bannersEl);
+    const controls = this.bannersEl.createDiv({ cls: 'tng-toolbar' });
+    this.controller.mountHistory(controls);
+    this.controller.mountHours(controls);
   }
 
   onunload(): void {

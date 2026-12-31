@@ -1,4 +1,5 @@
 import { DEFAULT_CALENDAR, isWorkday, workWindows, type WorkingCalendar } from '../model/calendar';
+import { WorkingAxis } from './working-axis';
 import { DAY_MS, HOUR_MS, MINUTE_MS, addDays, formatTaskDate, startOfDay, startOfNextDay } from '../model/dates';
 
 /**
@@ -27,6 +28,7 @@ export interface Timescale {
   pxPerDay: number;
   zoom: ZoomLevel;
   calendar: WorkingCalendar;
+  axis?: WorkingAxis;
 }
 
 export function createTimescale(
@@ -41,11 +43,37 @@ export function createTimescale(
 }
 
 export function xOf(scale: Timescale, ms: number): number {
-  return ((ms - scale.originMs) / DAY_MS) * scale.pxPerDay;
+  const elapsed = scale.axis ? scale.axis.elapsed(ms) : ms - scale.originMs;
+  return (elapsed / DAY_MS) * scale.pxPerDay;
 }
 
-export function msOf(scale: Timescale, x: number): number {
-  return scale.originMs + (x / scale.pxPerDay) * DAY_MS;
+function elapsedAt(scale: Timescale, x: number): number {
+  return (x / scale.pxPerDay) * DAY_MS;
+}
+
+export function msOf(scale: Timescale, x: number, edge: 'start' | 'end' = 'start'): number {
+  const elapsed = elapsedAt(scale, x);
+  return scale.axis ? scale.axis.instant(elapsed, edge) : scale.originMs + elapsed;
+}
+
+export function workingScale(scale: Timescale, end: number): Timescale | null {
+  if (scale.zoom !== 'hour') return null;
+  const axis = WorkingAxis.build(scale.calendar, scale.originMs, end);
+  return axis ? { ...scale, axis } : null;
+}
+
+/** Translate open-time pixels back to elapsed increments for the shared planner.
+ * A null result means an edit would guess a hidden time or change the step size. */
+export function elapsedSteps(
+  scale: Timescale, reference: { ms: number; finish: boolean }, steps: number, minutes: number
+): number | null {
+  if (!scale.axis || !steps) return steps;
+  const edge = reference.finish ? 'end' : 'start';
+  const x = xOf(scale, reference.ms);
+  if (msOf(scale, x, edge) !== reference.ms) return null;
+  const target = msOf(scale, x + steps * scale.pxPerDay * minutes / 1440, edge);
+  const count = (target - reference.ms) / (MINUTE_MS * minutes);
+  return Number.isSafeInteger(count) ? count : null;
 }
 
 /** Total width needed to draw a time range at this scale. */
@@ -204,7 +232,16 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
 
   let windows: ReturnType<typeof workWindows> = [];
   let refreshAt = -Infinity;
+  let lastLabel = -Infinity;
   while (cursor <= toMs && ticks.length < MAX_TICKS) {
+    const gap = scale.axis?.closedAt(cursor);
+    if (gap) {
+      // Jump across even a long holiday in one step. If work resumes at
+      // 08:30, the first whole-hour tick belongs at 09:00.
+      const hour = startOfHour(gap.endMs);
+      cursor = hour < gap.endMs ? hour + HOUR_MS : hour;
+      continue;
+    }
     const d = new Date(cursor);
     const next = step(cursor);
     if (scale.zoom === 'hour' && cursor >= refreshAt) {
@@ -220,7 +257,11 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
         : scale.zoom === 'hour' && !windows
           .some(window => window.startMs < next && cursor < window.endMs)
     };
-    if (scale.zoom === 'hour') tick.midnight = cursor === startOfDay(cursor);
+    if (scale.zoom === 'hour') {
+      tick.midnight = cursor === startOfDay(cursor);
+      if (tick.label && tick.x - lastLabel < 39) tick.label = '';
+      if (tick.label) lastLabel = tick.x;
+    }
     if (scale.zoom === 'day') {
       tick.day = { weekday: WEEKDAYS[d.getDay()] ?? '', width: xOf(scale, next) - tick.x };
     }
@@ -242,10 +283,15 @@ export function majorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
   if (scale.zoom === 'hour') {
     let day = startOfDay(fromMs);
     while (day <= toMs && ticks.length < MAX_TICKS) {
+      const next = startOfNextDay(day);
+      if (scale.axis && xOf(scale, next) === xOf(scale, day)) {
+        day = Math.max(next, startOfDay(scale.axis.closedAt(day)?.endMs ?? next));
+        continue;
+      }
       const reason = dayOff(scale.calendar, day);
       const label = dayLabel(day) + (reason ? ' · ' + reason : '');
       ticks.push({ ms: day, x: xOf(scale, day), label, major: true, closed: !!reason });
-      day = startOfNextDay(day);
+      day = next;
     }
     return ticks;
   }
@@ -289,6 +335,17 @@ function clock(ms: number): string {
  * iteration by days visited even when every day is open. */
 export function nonWorkingBands(scale: Timescale, fromX: number, toX: number): ClosedBand[] {
   const { calendar, zoom } = scale;
+  if (scale.axis) {
+    const from = elapsedAt(scale, fromX - 4);
+    const to = elapsedAt(scale, toX + 4);
+    const local = (ms: number) => dayLabel(ms) + ' ' + clock(ms);
+    return scale.axis.between(from, to).map(({ startMs, endMs, holidays }) => {
+      const end = startOfDay(startMs) === startOfDay(endMs) ? clock(endMs) : local(endMs);
+      const names = holidays.length ? ' · ' + holidays.join(', ') : '';
+      return { startMs, endMs, x: xOf(scale, startMs), width: 0, holiday: holidays.length > 0,
+        label: 'Closed ' + local(startMs) + '–' + end + names };
+    });
+  }
   const bands: ClosedBand[] = [];
   const from = msOf(scale, fromX);
   const to = msOf(scale, toX);
@@ -326,6 +383,10 @@ export function nonWorkingBands(scale: Timescale, fromX: number, toX: number): C
 /** Detail for either the header or a task underneath it. */
 export function timeAt(scale: Timescale, x: number): string {
   const ms = msOf(scale, x);
+  if (scale.axis) {
+    const marker = nonWorkingBands(scale, x - 2, x + 2).find(gap => Math.abs(gap.x - x) <= 6);
+    if (marker) return marker.label + '. Show the full day to see closed hours.';
+  }
   const closed = nonWorkingBands(scale, x, x + 1).find(band => band.startMs <= ms && ms < band.endMs);
   const detail = closed?.label ?? dayLabel(ms);
   return scale.zoom === 'hour' ? detail + ' · ' + clock(ms) : detail;
@@ -336,6 +397,10 @@ export function timeAt(scale: Timescale, x: number): string {
 export function barBreaks(bands: readonly ClosedBand[], x: number, width: number) {
   const result: { x: number; width: number }[] = [];
   for (const band of bands) {
+    if (!band.width && band.x > x && band.x < x + width) {
+      result.push({ x: band.x - 1, width: 2 });
+      continue;
+    }
     const left = Math.max(x, band.x);
     const right = Math.min(x + width, band.x + band.width);
     if (right > left && right - left < width - 0.01) result.push({ x: left, width: right - left });

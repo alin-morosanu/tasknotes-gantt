@@ -142,18 +142,29 @@ export function prepareCanvas(
   return ctx;
 }
 
+/** Work wholly inside a break gets a centred marker. It is still selectable
+ * and its arrows touch the marker, even though its open duration is zero. */
+export function insideBreak(bar: Bar, scale: Timescale): boolean {
+  const gap = scale.axis?.closedAt(bar.displayStartMs);
+  return !!gap && bar.displayEndMs <= gap.endMs;
+}
+
+function barHorizontal(bar: Bar, scale: Timescale) {
+  const x = xOf(scale, bar.displayStartMs);
+  if (bar.kind !== 'milestone' && insideBreak(bar, scale)) return { x: x - 4, width: 8 };
+  const rawWidth = xOf(scale, bar.displayEndMs) - x;
+  // Preserve sub-minute geometry at Hour. Enlarge the hit area separately.
+  return { x, width: scale.zoom === 'hour' && rawWidth > 0 ? rawWidth : Math.max(rawWidth, 2) };
+}
+
 function barRectFor(
   bar: Bar,
   scale: Timescale,
   y: number,
   metrics: ChartMetrics
 ): { x: number; width: number; y: number; height: number } {
-  const x = xOf(scale, bar.displayStartMs);
-  const rawWidth = xOf(scale, bar.displayEndMs) - x;
   return {
-    x,
-    // Preserve sub-minute geometry at Hour. Enlarge the hit area separately.
-    width: scale.zoom === 'hour' && rawWidth > 0 ? rawWidth : Math.max(rawWidth, 2),
+    ...barHorizontal(bar, scale),
     y: y + (metrics.rowHeight - metrics.barHeight) / 2,
     height: metrics.barHeight
   };
@@ -177,9 +188,8 @@ export function hitZone(
   scale: Timescale,
   x: number
 ): HitZone | null {
-  const left = xOf(scale, bar.displayStartMs);
-  const right = xOf(scale, bar.displayEndMs);
-  const width = Math.max(right - left, 2);
+  const { x: left, width } = barHorizontal(bar, scale);
+  const right = left + width;
   // Milestones are a diamond centred on their instant, so they get a fixed target.
   if (bar.kind === 'milestone') {
     return Math.abs(x - left) <= MILESTONE_HIT_RADIUS ? 'body' : null;
@@ -248,9 +258,20 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
 
   ctx.translate(-scrollLeft, 0);
   for (const band of input.closures) {
-    if (!band.holiday) continue;
-    ctx.fillStyle = palette.accent;
-    ctx.fillRect(band.x, metrics.headerHeight - 2, band.width, 2);
+    if (band.width === 0) {
+      const y = metrics.headerHeight - 1;
+      ctx.strokeStyle = band.holiday ? palette.accent : palette.textMuted;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      for (const left of [band.x - 4, band.x]) {
+        ctx.moveTo(left, y);
+        ctx.lineTo(left + 4, y - 8);
+      }
+      ctx.stroke();
+    } else if (band.holiday) {
+      ctx.fillStyle = palette.accent;
+      ctx.fillRect(band.x, metrics.headerHeight - 2, band.width, 2);
+    }
   }
   ctx.font = '600 11px sans-serif';
   ctx.textBaseline = 'middle';
@@ -337,8 +358,8 @@ function drawGrid(ctx: CanvasRenderingContext2D, input: RenderInput, contentHeig
 
   for (const band of input.closures) {
     ctx.fillStyle = band.holiday ? palette.accent : palette.text;
-    ctx.globalAlpha = band.holiday ? 0.14 : 0.075;
-    ctx.fillRect(band.x, 0, band.width, contentHeight);
+    ctx.globalAlpha = !band.width || band.holiday ? 0.14 : 0.075;
+    ctx.fillRect(band.width ? band.x : band.x - 2, 0, band.width || 4, contentHeight);
   }
   ctx.globalAlpha = 1;
 
@@ -365,6 +386,7 @@ function drawToday(
   if (x < 0 || x > input.width) return;
   ctx.save();
   ctx.strokeStyle = palette.today;
+  if (scale.axis?.closedAt(todayMs)) ctx.setLineDash([4, 3]);
   ctx.lineWidth = 1.5;
   ctx.beginPath();
   ctx.moveTo(Math.round(x) + 0.5, 0);
@@ -475,7 +497,9 @@ function drawBar(
   if (scale.zoom === 'hour') {
     ctx.fillStyle = palette.background;
     ctx.globalAlpha = 0.45;
-    for (const gap of barBreaks(input.closures, rect.x, rect.width)) {
+    const breaks = insideBreak(bar, scale) ? [{ x: rect.x + 2, width: 4 }]
+      : barBreaks(input.closures, rect.x, rect.width);
+    for (const gap of breaks) {
       ctx.fillRect(gap.x, rect.y + 2, gap.width, rect.height - 4);
     }
     ctx.globalAlpha = 1;
