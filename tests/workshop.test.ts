@@ -115,6 +115,40 @@ describe('workshop calendar across scheduling and workload', () => {
     expect(barDurationDays(result.bar, calendar)).toBe(1);
   });
 
+  it.each(['scheduled', 'due'] as const)('keeps the estimate for a timed %s with one inferred edge', field => {
+    const date = parseTaskDate('2026-12-28T12:00')!;
+    const task = work('A', thu, null, { scheduled: null, [field]: date, timeEstimate: 120 });
+    const tasks = [task];
+    for (const limits of [{ startMs: at(thu + 'T12:00') }, { deadlineMs: at(sat) }]) {
+      const result = autoschedule({ tasks, catalog: CATALOG, settings: workshop, now: at(thu), ...limits });
+      const [op] = buildScheduleProposal(tasks, result, buildIdMap(tasks), workshop);
+      if (op?.op !== 'set_dates') throw new Error('Expected proposed dates');
+      expect(op).not.toHaveProperty(field === 'scheduled' ? 'due' : 'scheduled');
+      const read = barAfterPatch(task, { path: task.path, ...op }, geometry, at(thu));
+      expect(result.spans.get(task.path)).toEqual({ startMs: read.startMs, endMs: read.endMs });
+      expect(workMinutesBetween(calendar, read.startMs, read.endMs)).toBe(120);
+      expect(read.startMs).toBe('startMs' in limits ? at(thu + 'T12:00') : at(sat + 'T16:00'));
+      expect(read.endMs).toBe('startMs' in limits ? at(thu + 'T15:00') : at(sat + 'T18:00'));
+      expect(buildScheduleProposal([{ ...task, [field]: parseTaskDate(op[field]) }],
+        result, buildIdMap(tasks), workshop)).toEqual([]);
+    }
+  });
+
+  it('retains explicit offsets and clock precision in a working-time proposal', () => {
+    const task = work('A', '2026-12-30T10:00+01:00', '2026-12-30T11:00+01:00', { timeEstimate: 60 });
+    const tasks = [task];
+    const result = autoschedule({
+      tasks, catalog: CATALOG, settings: workshop, now: at(thu), startMs: at(thu + 'T09:15:28.123')
+    });
+    const [op] = buildScheduleProposal(tasks, result, buildIdMap(tasks), workshop);
+    if (op?.op !== 'set_dates') throw new Error('Expected proposed dates');
+    expect(op.scheduled).toMatch(/:28\.123\+01:00$/);
+    expect(op.due).toMatch(/:28\.123\+01:00$/);
+    const read = barAfterPatch(task, { path: task.path, ...op }, geometry, at(thu));
+    expect(read.startMs).toBe(at(thu + 'T09:15:28.123'));
+    expect(result.spans.get(task.path)).toEqual({ startMs: read.startMs, endMs: read.endMs });
+  });
+
   it.each([true, false])('round trips forward and backward schedule proposals (inclusive %s)', inclusive => {
     const settings = { ...workshop, dueDateInclusive: inclusive };
     const a = work('A', '2026-12-28', inclusive ? '2026-12-28' : '2026-12-29');

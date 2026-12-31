@@ -4,7 +4,7 @@ import { forwardBound, resolveEarlyStart, type Bound } from './constraints';
 import { topologicalOrder, type Adjacency } from './graph';
 import { minutesPerDay, workMinutesBetween, type WorkingCalendar } from './calendar';
 import { computeBar, isMilestone } from './geometry';
-import { placeWork, withinBounds } from './placement';
+import { datesForPlacement, placeWork, timedEdge, withinBounds } from './placement';
 
 /**
  * Turns a drag gesture into the frontmatter changes it implies.
@@ -223,19 +223,11 @@ export function planPush(
   for (let attempt = 0; attempt < 4; attempt++) {
     let change: ReversiblePatch | null;
     if (scheduled || precise) {
-      const timedStart = task.scheduled ? !task.scheduled.dateOnly : hasTime;
-      const timedEnd = task.due ? !task.due.dateOnly : hasTime;
       const proposed = scheduled
-        ? placeWork(cal, anchor, minutes, 1, timedStart, timedEnd, inclusive)
+        ? placeWork(cal, anchor, minutes, 1, task, inclusive)
         : { startMs: bar.startMs + elapsed, endMs: bar.endMs + elapsed };
-      const patch: TaskDatePatch = { path: task.path };
-      if (task.scheduled || !hasTime) patch.scheduled = timedStart ? formatEditTime(proposed.startMs, task.scheduled) : formatTaskDate(proposed.startMs, true);
-      if (task.due || !hasTime) {
-        const finish = !timedEnd && inclusive && minutes ? proposed.endMs - 1 : proposed.endMs;
-        patch.due = timedEnd ? formatEditTime(finish, task.due) : formatTaskDate(finish, true);
-      }
-      change = reversible(task, patch);
-      anchor = timedStart ? proposed.startMs + 60_000 : startOfNextDay(proposed.startMs);
+      change = reversible(task, { path: task.path, ...datesForPlacement(task, proposed, inclusive) });
+      anchor = timedEdge(task, 'scheduled') ? proposed.startMs + 60_000 : startOfNextDay(proposed.startMs);
     } else {
       change = planDrag(task, bar, 'move', days++);
     }

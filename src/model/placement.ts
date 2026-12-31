@@ -1,6 +1,7 @@
 import { addWorkMinutes, endOfWorkday, snapBackward, snapForward, startOfWorkday,
   subWorkMinutes, type WorkingCalendar, type WorkWindow } from './calendar';
-import { startOfDay, startOfNextDay } from './dates';
+import type { GanttTask } from '../types';
+import { formatEditTime, formatTaskDate, startOfDay, startOfNextDay } from './dates';
 import type { Bound } from './constraints';
 
 /** Round in the direction of the constraint. A date-only start cannot mean after lunch. */
@@ -27,11 +28,36 @@ export function withinBounds(span: WorkWindow, bounds: readonly Bound[], directi
     direction * ((bound.field === 'start' ? span.startMs : span.endMs) - bound.ms) >= 0);
 }
 
+/** An inferred edge on a timed task has the precision of the other edge.
+ * It must stay inferred so an estimate never expands to a full day on readback. */
+export function timedEdge(task: GanttTask, field: 'scheduled' | 'due'): boolean {
+  return (task[field] ?? task[field === 'scheduled' ? 'due' : 'scheduled'])?.dateOnly === false;
+}
+
+/** Shared by chart pushes and generated working-time proposals. */
+export function datesForPlacement(
+  task: GanttTask, span: WorkWindow, inclusive: boolean
+): { scheduled?: string; due?: string } {
+  const fields: { scheduled?: string; due?: string } = {};
+  const timedStart = timedEdge(task, 'scheduled');
+  const timedEnd = timedEdge(task, 'due');
+  if (task.scheduled || !timedStart) {
+    fields.scheduled = timedStart ? formatEditTime(span.startMs, task.scheduled) : formatTaskDate(span.startMs, true);
+  }
+  if (task.due || !timedEnd) {
+    const end = inclusive && span.endMs > span.startMs ? span.endMs - 1 : span.endMs;
+    fields.due = timedEnd ? formatEditTime(span.endMs, task.due) : formatTaskDate(end, true);
+  }
+  return fields;
+}
+
 /** Return the span as it will be read back from the actual fields, including all-day rounding. */
 export function placeWork(
   cal: WorkingCalendar, anchor: number, minutes: number, direction: 1 | -1,
-  timedStart: boolean, timedEnd: boolean, inclusive: boolean
+  task: GanttTask, inclusive: boolean
 ): WorkWindow {
+  const timedStart = timedEdge(task, 'scheduled');
+  const timedEnd = timedEdge(task, 'due');
   let startMs: number;
   let endMs: number;
   if (direction > 0) {
