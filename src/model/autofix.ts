@@ -36,7 +36,8 @@ export function planConflictFixes(context: AutofixContext): ReversiblePatch[] {
     const task = tasks.get(path);
     const bar = bars.get(path);
     const span = spans.get(path);
-    if (!task || !bar || !span) continue;
+    // Archived tasks stay fixed. An inferred bar cannot restore an unparseable date on Undo.
+    if (!task || !bar || !span || task.archived || task.invalidDates) continue;
 
     const bounds: Bound[] = [];
     for (const edge of adjacency.predecessors.get(path) ?? []) {

@@ -290,25 +290,8 @@ export class GanttStandaloneView extends ItemView {
       );
     }
 
-    const violations = controller.scheduleResult?.violations ?? [];
-    if (violations.length > 0) {
-      const first = violations.slice(0, 3).map((v) => v.message).join('; ');
-      buildBanner(
-        host,
-        `${violations.length} task${violations.length === 1 ? '' : 's'} scheduled before a dependency allows: ${first}${
-          violations.length > 3 ? ', …' : ''
-        }`,
-        'warn',
-        this.plugin.writer.blockedReason() === null
-          ? {
-              label: 'Reschedule them',
-              tooltip:
-                'Push each task forward to the earliest date its dependencies allow. Nothing moves earlier, and you can undo it.',
-              onClick: () => void controller.fixConflicts()
-            }
-          : undefined
-      );
-    }
+    const warning = controller.dependencyWarning(true);
+    if (warning) buildBanner(host, warning.message, 'warn', warning.action);
 
     const cycles = controller.cycleReport;
     if (cycles.length > 0) {

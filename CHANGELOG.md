@@ -9,6 +9,14 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.6] - 2026-12-31
+
+### Fixed
+
+- Dependency warnings count each open task once. **Reschedule** shows how many
+  tasks would move, leaves completed and archived tasks alone, and appears
+  only when the chart can make a change.
+
 ## [0.3.5] - 2026-12-31
 
 ### Added
@@ -210,7 +218,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.5...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.6...HEAD
+[0.3.6]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.5...0.3.6
 [0.3.5]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.4...0.3.5
 [0.3.4]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.3...0.3.4
 [0.3.3]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.2...0.3.3

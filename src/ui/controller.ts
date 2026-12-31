@@ -52,9 +52,10 @@ import { MinuteClock } from './minute-clock';
 import { DependencyInspector } from './dependencies';
 import { selectablePaths, selectionRect, tasksInBox, type Point } from './selection';
 import { Menu, Notice } from 'obsidian';
-import { relTypeFor, type DragMode } from '../model/reschedule';
+import { relTypeFor, type DragMode, type ReversiblePatch } from '../model/reschedule';
 import { planMove, type MovePlan } from '../model/move';
-import { computeSchedule, criticalEdges, violationsByTask } from '../model/schedule';
+import { computeSchedule, criticalEdges } from '../model/schedule';
+import { conflictBanner, openConflicts, type OpenConflicts } from './conflicts';
 import { planConflictFixes, planCycleBreaks, type CycleBreak } from '../model/autofix';
 import {
   computeCapacity,
@@ -181,7 +182,7 @@ export class GanttController {
   private unfiltered: GanttTask[] = [];
   private schedule: FullScheduleResult | null = null;
   private criticalEdgeSet: ReadonlySet<Edge> = new Set();
-  private violationCounts: ReadonlyMap<TaskPath, number> = new Map();
+  private conflicts: OpenConflicts = new Map();
   private loads: Map<string, DailyLoad> = new Map();
   private includedTasks: GanttTask[] = [];
   private dailyLoad: DailyLoad | null = null;
@@ -867,26 +868,20 @@ export class GanttController {
    * for no measurable gain.
    */
   private runSchedule(): void {
+    const tasks = new Map(this.tasks.map(t => [t.path, t]));
     const result = computeSchedule({
       bars: this.bars,
       edges: this.edges,
       calendar: calendarFrom(this.host.settings),
       workingDayScheduling: this.host.settings.workingDayScheduling,
-      labelFor: (path) => this.tasks.find((t) => t.path === path)?.title ?? path
+      labelFor: path => tasks.get(path)?.title ?? path
     });
     this.schedule = result;
     this.criticalEdgeSet = criticalEdges(this.edges, result.critical);
 
-    const byTask = violationsByTask(result.violations);
-    const counts = new Map<TaskPath, number>();
-    for (const [path, list] of byTask) {
-      counts.set(path, list.reduce((max, v) => Math.max(max, v.overlapMinutes), 0));
-    }
-    this.violationCounts = counts;
-  }
-
-  get scheduleResult(): FullScheduleResult | null {
-    return this.schedule;
+    this.conflicts = this.host.settings.showViolations
+      ? openConflicts(result.violations, tasks)
+      : new Map();
   }
 
   get capacityResult(): CapacityResult | null {
@@ -903,36 +898,34 @@ export class GanttController {
     return this.tasks.find((t) => t.path === path)?.title ?? path;
   }
 
-  /**
-   * Push every task that starts before a dependency allows.
-   *
-   * Offered rather than applied automatically. It moves real dates in real notes, so
-   * it goes through the ordinary write gates: safe mode blocks it, anything above the
-   * confirmation threshold lists every edit first, and one undo reverses the lot.
-   */
-  async fixConflicts(): Promise<void> {
-    const writer = this.host.writer;
-    if (!writer) return;
-
-    const patches = planConflictFixes({
-      tasks: new Map(this.tasks.map((t) => [t.path, t])),
-      bars: this.bars,
-      adjacency: this.adjacency,
-      ...this.geometry,
-      workingDayScheduling: this.host.settings.workingDayScheduling,
-      excluded: this.excludedByCycle
+  dependencyWarning(allowRepair = false) {
+    const conflicts = this.conflicts;
+    if (!allowRepair || !this.canEdit) return conflictBanner(conflicts);
+    return conflictBanner(conflicts, {
+      plan: () => planConflictFixes({
+        tasks: new Map(this.tasks.map(t => [t.path, t])),
+        bars: this.bars,
+        adjacency: this.adjacency,
+        ...this.geometry,
+        workingDayScheduling: this.host.settings.workingDayScheduling,
+        excluded: this.excludedByCycle
+      }),
+      apply: changes => {
+        // Ignore clicks from a banner replaced by a refresh or filter change.
+        if (conflicts === this.conflicts) void this.fixConflicts(changes);
+      }
     });
+  }
 
-    if (patches.length === 0) {
-      new Notice('TaskNotes Gantt Planner: nothing to reschedule.');
-      return;
-    }
-
+  /** Apply exactly the previewed changes in one undoable operation. */
+  private async fixConflicts(patches: readonly ReversiblePatch[]): Promise<void> {
+    const writer = this.host.writer;
+    if (!writer || this.disposed || !this.canEdit || writer.history.isBusy) return;
     const result = await writer.apply(patches, {
       label: `Reschedule ${patches.length} task${patches.length === 1 ? '' : 's'} to respect dependencies`
     });
-    if (result.written > 0) {
-      new Notice(`TaskNotes Gantt Planner: rescheduled ${result.written} tasks.`);
+    if (result.written > 0 && !this.disposed) {
+      new Notice(`TaskNotes Gantt Planner: rescheduled ${result.written} task${result.written === 1 ? '' : 's'}.`);
       this.host.onChanged?.();
     }
   }
@@ -1991,8 +1984,7 @@ export class GanttController {
       );
     }
 
-    const violations = this.schedule?.violations.filter((v) => v.edge.to === row.id) ?? [];
-    for (const violation of violations) extras.push(violation.message);
+    for (const violation of this.conflicts.get(row.id) ?? []) extras.push(violation.message);
 
     return extras.length > 0 ? `${base}\n${extras.join('\n')}` : base;
   }
@@ -2113,7 +2105,7 @@ export class GanttController {
         ? (this.schedule?.critical ?? new Set())
         : new Set(),
       criticalEdges: this.host.settings.showCriticalPath ? this.criticalEdgeSet : new Set(),
-      violations: this.host.settings.showViolations ? this.violationCounts : new Map(),
+      violations: this.conflicts,
       loads: this.loads,
       baselines: this.host.settings.showBaseline ? this.baselines : new Map(),
       linkLine: this.link

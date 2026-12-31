@@ -161,7 +161,7 @@ describe('planLevellingRun', () => {
     // X and Y contradict each other already and have nothing to do with the overload.
     // Fixing them here would mean a click labelled "level resources" rewrote dates
     // for a reason the user did not ask about — and the chart has a separate
-    // "Reschedule them" for exactly that.
+    // "Reschedule" action for that.
     const tasks = [
       task('A', '2026-04-13', '2026-04-13'),
       task('B', '2026-04-13', '2026-04-13'),

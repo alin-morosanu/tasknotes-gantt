@@ -213,7 +213,7 @@ export class GanttSettingTab extends PluginSettingTab {
       );
     });
 
-    row('Flag dependency conflicts', 'Mark tasks scheduled before something they depend on has finished.', (setting) => {
+    row('Flag dependency conflicts', 'Mark open tasks whose dates conflict with their dependencies and show a warning above the chart.', (setting) => {
       setting.addToggle((toggle) =>
         toggle.setValue(s.showViolations).onChange(async (value) => {
           s.showViolations = value;

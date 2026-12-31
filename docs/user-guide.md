@@ -391,19 +391,18 @@ an August deadline it has nothing to do with would make float meaningless. A tas
 no dependencies at all is never called critical — being alone in a network of one is
 not information.
 
-**Conflicts.** A task scheduled before something it depends on has finished gets a red
-marker and appears in a banner. This is checked against the dates in your notes,
-separately from the critical path calculation, so it reports what you wrote rather than
-what the maths would prefer.
+**Conflicts.** A red marker flags an open task whose dates conflict with a dependency.
+The banner counts that task once, even if several links conflict. Hover over the bar
+to see all the conflicts. Completed and archived tasks still constrain later work.
+Rescheduling leaves their dates alone and the chart skips warnings on those tasks.
 
-The banner offers **Reschedule them**. Each task is pushed forward to the earliest date
-its dependencies allow, and the change propagates — so fixing 23 conflicts may move
-more than 23 tasks, because moving one pushes what follows it. Nothing is ever moved
-*earlier*: the complaint is that a task starts too early, and pulling something back to
-meet it would rewrite a date nobody questioned.
+In the standalone chart, **Reschedule** shows how many tasks would move later,
+including any tasks further down the chain. For example, fixing one conflict can
+move three tasks. The button appears only when editing is available and at least
+one task can move. Review fixed milestones and invalid dates manually.
 
-It goes through the ordinary write gates — safe mode blocks it, the dialog lists every
-edit, and one undo reverses the lot.
+Changes above your confirmation threshold are listed before you approve them.
+One **Undo** reverses the whole operation.
 
 **Circular dependencies** are detected, excluded from scheduling, and named in a banner.
 Nothing else surfaces these, and they are silent deadlocks: two tasks each blocked by
@@ -464,9 +463,8 @@ Three things it will not do:
 - **It never leaves a dependency broken.** Pushing a task past its successors is what a
   naive levelling pass does; after each round this one pushes whatever it displaced by
   the least amount that restores the constraint.
-- **It never fixes a conflict it did not cause.** A task that already contradicted its
-  dependencies stays where it is — that is what **Reschedule them** is for, and a click
-  labelled "level resources" should not quietly rewrite dates about something else.
+- **It leaves existing conflicts alone.** Use **Reschedule** on the dependency
+  warning to resolve them separately.
 
 It goes through the same gates as every other write: safe mode blocks it, anything over
 the confirmation threshold lists every change first, and one undo reverses the lot.
@@ -655,7 +653,7 @@ These options appear at the top of the tab.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Highlight the critical path | off | Outline the critical chain, add a Float column |
-| Flag dependency conflicts | on | Mark tasks scheduled too early |
+| Flag dependency conflicts | on | Show markers and a banner for open tasks with conflicting dates |
 | Cascade dependents | off | Dragging a bar also pushes what depends on it |
 
 ### Appearance

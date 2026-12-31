@@ -120,6 +120,18 @@ describe('problems', () => {
     expect(snapshot.problems.conflicts[0]?.overlapDays).toBeGreaterThan(0);
   });
 
+  it('counts links and tasks separately in a brief that includes completed work', () => {
+    const a = dated('BEL-0001', '2026-04-13', '2026-04-13');
+    const b = dated('BEL-0002', '2026-04-13', '2026-04-13');
+    const c = blocked('BEL-0003', '2026-04-13', '2026-04-13', a.path);
+    c.completed = true;
+    c.status = 'done';
+    c.dependencies.push({ uid: b.path, path: b.path, reltype: 'FINISHTOSTART' });
+    const snapshot = snapshotOf([a, b, c]);
+    expect(snapshot.problems.conflicts).toHaveLength(2);
+    expect(renderBrief(snapshot)).toContain('2 dependency conflicts across 1 task.');
+  });
+
   it('reports a cycle and excludes its members from scheduling', () => {
     const aPath = 'TaskNotes/Tasks/BEL-0003.md';
     const bPath = 'TaskNotes/Tasks/BEL-0004.md';

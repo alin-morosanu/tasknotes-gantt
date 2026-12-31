@@ -84,9 +84,10 @@ function renderProblems(snapshot: AgentSnapshot, push: (line?: string) => void):
   }
 
   if (conflicts.length > 0) {
+    const affected = new Set(conflicts.map(c => c.task)).size;
     push(
-      `**${conflicts.length} task${conflicts.length === 1 ? '' : 's'} scheduled before a ` +
-        'dependency allows.** Each starts earlier than the thing blocking it finishes.'
+      `**${conflicts.length} dependency conflict${conflicts.length === 1 ? '' : 's'} ` +
+        `across ${affected} task${affected === 1 ? '' : 's'}.**`
     );
     push();
     push('| Task | Must follow | Type | Too early by |');

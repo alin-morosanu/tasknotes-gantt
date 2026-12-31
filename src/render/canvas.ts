@@ -1,4 +1,5 @@
 import type { Bar, Edge, StatusDef } from '../types';
+import type { Violation } from '../model/constraints';
 import type { MovePlan } from '../model/move';
 import { parseTaskDate, startOfNextDay } from '../model/dates';
 import type { Row } from './layout';
@@ -65,8 +66,8 @@ export interface RenderInput {
   critical: ReadonlySet<string>;
   /** Edges with both ends critical, drawn more prominently. */
   criticalEdges: ReadonlySet<Edge>;
-  /** Tasks whose plan contradicts a dependency, and by how many working minutes. */
-  violations: ReadonlyMap<string, number>;
+  /** Dependency conflicts grouped by open task. */
+  violations: ReadonlyMap<string, readonly Violation[]>;
   /** Daily load per capacity row, keyed by row id. */
   loads: ReadonlyMap<string, DailyLoad>;
   /** Baselined extents per task, drawn as a ghost bar beneath the live one. */
