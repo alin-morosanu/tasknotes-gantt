@@ -55,7 +55,8 @@ export class GanttBasesView extends BasesView {
         onOpenTask: (path) => void this.openTask(path),
         writer: this.plugin.writer,
         dependencyTasks: () => this.plugin.readTasks(),
-        onChanged: () => this.onDataUpdated()
+        onChanged: () => this.onDataUpdated(),
+        onZoom: zoom => this.config?.set('zoom', zoom)
       },
       this.chartEl
     );
@@ -95,7 +96,7 @@ export class GanttBasesView extends BasesView {
     this.viewSettings.groupBy = this.option('ganttGroupBy',
       typeof legacyGroup === 'string' ? legacyGroup as GanttSettings['groupBy'] : defaults.groupBy);
     this.viewSettings.sortKey = this.option('sortKey', defaults.sortKey);
-    this.viewSettings.zoom = this.option('zoom', defaults.zoom);
+    if (!controller.zoomControl.pending) this.viewSettings.zoom = this.option('zoom', defaults.zoom);
     this.viewSettings.showDependencies = this.option('showDependencies', defaults.showDependencies);
     this.viewSettings.showArrowheads = this.option('showArrowheads', defaults.showArrowheads);
     this.viewSettings.rowHeight = defaults.rowHeight;

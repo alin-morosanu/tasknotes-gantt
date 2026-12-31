@@ -91,6 +91,7 @@ export class GanttEmbed extends MarkdownRenderChild {
     this.settings = {
       ...this.plugin.settings,
       ...config.settings,
+      zoom: this.controller?.zoom ?? config.settings.zoom ?? this.plugin.settings.zoom,
       filter: resolved.filter,
       hiddenGroups: []
     };

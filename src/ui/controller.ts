@@ -30,15 +30,13 @@ import {
 import { readPalette } from '../render/theme';
 import {
   createTimescale,
-  msOf,
   xOf,
-  zoomIn,
-  zoomOut,
   type Timescale,
   type ZoomLevel
 } from '../render/timescale';
 import { addDays, DAY_MS, startOfDay } from '../model/dates';
 import { TaskGrid } from './grid';
+import { TimelineZoom } from './zoom';
 import { DependencyInspector } from './dependencies';
 import { selectablePaths, selectionRect, tasksInBox, type Point } from './selection';
 import { Menu, Notice } from 'obsidian';
@@ -113,6 +111,8 @@ export interface ControllerHost {
   onChanged?: () => void;
   /** Called when a group is switched on or off, so the view can persist it. */
   onHiddenGroupsChanged?: (ids: string[]) => void;
+  /** A view can persist its final zoom without changing the source of an embed. */
+  onZoom?: (zoom: ZoomLevel) => void;
 }
 
 /** An in-progress bar drag. */
@@ -181,6 +181,7 @@ export class GanttController {
   private variances: Map<TaskPath, Variance> = new Map();
 
   private scale: Timescale;
+  readonly zoomControl: TimelineZoom;
   private metrics: ChartMetrics;
   private hoveredId: string | null = null;
   private hoveredBar = -1;
@@ -272,6 +273,14 @@ export class GanttController {
     this.scrollEl = this.timelineEl.createDiv({ cls: 'tng-scroll' });
     this.scrollEl.style.top = `${this.metrics.headerHeight}px`;
     this.spacerEl = this.scrollEl.createDiv({ cls: 'tng-spacer' });
+    this.zoomControl = new TimelineZoom(this.scrollEl, () => this.scale, (zoom, width) => {
+      this.clearRoutes();
+      this.scale = createTimescale(this.scale.originMs, zoom, width);
+      this.host.settings.zoom = zoom;
+      this.updateDailyTime();
+      this.updateSpacer();
+      this.requestRender();
+    }, host.onZoom);
     this.boxEl = this.timelineEl.createDiv({ cls: 'tng-selection-box' });
     this.boxEl.hide();
     this.selectionStatus = this.timelineEl.createDiv({ cls: 'tng-a11y', attr: { role: 'status' } });
@@ -305,12 +314,11 @@ export class GanttController {
     this.scrollEl.addEventListener('touchstart', this.onTouchStart, { passive: true });
     this.scrollEl.addEventListener('touchmove', this.onTouchMove, { passive: false });
     this.scrollEl.addEventListener('touchend', this.onTouchEnd, { passive: true });
+    this.scrollEl.addEventListener('touchcancel', this.onTouchEnd, { passive: true });
   }
 
   /** Index of the row the keyboard is on, or -1. */
   private focusedRow = -1;
-  private pinchStartDistance = 0;
-  private pinchStartPxPerDay = 0;
 
   mountHistory(parent: HTMLElement): void {
     if (!this.host.writer) return;
@@ -494,28 +502,20 @@ export class GanttController {
     this.cancelGesture();
     const [a, b] = [event.touches[0], event.touches[1]];
     if (!a || !b) return;
-    this.pinchStartDistance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-    this.pinchStartPxPerDay = this.scale.pxPerDay;
+    this.zoomControl.beginPinch(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), (a.clientX + b.clientX) / 2);
   };
 
   /** Pinch to zoom the timescale, which is the only natural gesture for it on touch. */
   private onTouchMove = (event: TouchEvent): void => {
-    if (event.touches.length !== 2 || this.pinchStartDistance === 0) return;
+    if (event.touches.length !== 2) return;
     const [a, b] = [event.touches[0], event.touches[1]];
     if (!a || !b) return;
     event.preventDefault();
-    const distance = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-    const ratio = distance / this.pinchStartDistance;
-    const pxPerDay = Math.min(120, Math.max(0.5, this.pinchStartPxPerDay * ratio));
-    this.clearRoutes();
-    this.scale = { ...this.scale, pxPerDay };
-    this.updateDailyTime();
-    this.updateSpacer();
-    this.requestRender();
+    this.zoomControl.movePinch(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), (a.clientX + b.clientX) / 2);
   };
 
   private onTouchEnd = (): void => {
-    this.pinchStartDistance = 0;
+    this.zoomControl.finish();
   };
 
   get zoom(): ZoomLevel {
@@ -710,13 +710,13 @@ export class GanttController {
    * Re-read settings that affect layout without refetching data.
    *
    * The zoom is reconciled here too. Anything that changes `settings.zoom` without
-   * going through `setZoom` would otherwise leave the toolbar and the ruler showing
+   * going through the zoom control would otherwise leave the toolbar and the ruler showing
    * different timescales.
    */
   refresh(): void {
     this.metrics = { ...this.metrics, rowHeight: this.host.settings.rowHeight };
     if (this.host.settings.zoom !== this.scale.zoom) {
-      this.scale = createTimescale(this.scale.originMs, this.host.settings.zoom);
+      this.zoomControl.select(this.host.settings.zoom, false);
     }
     this.tasks = withProgress(
       this.tasks,
@@ -1047,27 +1047,6 @@ export class GanttController {
     this.spacerEl.style.height = `${this.rows.length * this.metrics.rowHeight}px`;
   }
 
-  setZoom(zoom: ZoomLevel): void {
-    this.clearRoutes();
-    // Keep the instant at the viewport's left edge fixed, so zooming does not throw
-    // the user to an unrelated part of the timeline.
-    const anchorMs = msOf(this.scale, this.scrollEl.scrollLeft);
-    this.scale = createTimescale(this.scale.originMs, zoom);
-    this.host.settings.zoom = zoom;
-    this.updateDailyTime();
-    this.updateSpacer();
-    this.scrollEl.scrollLeft = Math.max(0, xOf(this.scale, anchorMs));
-    this.requestRender();
-  }
-
-  zoomIn(): void {
-    this.setZoom(zoomIn(this.scale.zoom));
-  }
-
-  zoomOut(): void {
-    this.setZoom(zoomOut(this.scale.zoom));
-  }
-
   /** Scroll so that today is visible. */
   scrollToToday(): void {
     const x = xOf(this.scale, Date.now());
@@ -1102,8 +1081,7 @@ export class GanttController {
   private forwardWheel(event: WheelEvent): void {
     if (event.ctrlKey || event.metaKey) {
       event.preventDefault();
-      if (event.deltaY < 0) this.zoomIn();
-      else this.zoomOut();
+      this.zoomControl.wheel(event.deltaY);
       return;
     }
     event.preventDefault();
@@ -1752,8 +1730,7 @@ export class GanttController {
     // Only hijack the wheel when a modifier is held, so ordinary scrolling still works.
     if (!event.ctrlKey && !event.metaKey) return;
     event.preventDefault();
-    if (event.deltaY < 0) this.zoomIn();
-    else this.zoomOut();
+    this.zoomControl.wheel(event.deltaY, event.clientX);
   };
 
   private describeRow(row: Row): string {
@@ -1978,6 +1955,7 @@ export class GanttController {
 
   dispose(): void {
     this.disposed = true;
+    this.zoomControl.dispose();
     this.historyControls?.dispose();
     this.taskMenu?.hide();
     this.cancelGesture();
@@ -1999,6 +1977,7 @@ export class GanttController {
     this.scrollEl.removeEventListener('touchstart', this.onTouchStart);
     this.scrollEl.removeEventListener('touchmove', this.onTouchMove);
     this.scrollEl.removeEventListener('touchend', this.onTouchEnd);
+    this.scrollEl.removeEventListener('touchcancel', this.onTouchEnd);
     this.grid.dispose();
     this.rootEl.remove();
   }

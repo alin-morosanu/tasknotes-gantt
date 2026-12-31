@@ -68,6 +68,7 @@ export class GanttStandaloneView extends ItemView {
         onOpenTask: (path) => void this.openTask(path),
         writer: this.plugin.writer,
         onChanged: () => void this.reload(),
+        onZoom: () => void this.plugin.saveSettings(),
         onHiddenGroupsChanged: (ids) => void this.applySettings({ hiddenGroups: ids })
       },
       this.chartEl
