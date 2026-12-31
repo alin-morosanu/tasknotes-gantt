@@ -27,6 +27,11 @@ the release whose tag matches `manifest.json` exactly.
 - Shading follows the active calendar, including working Saturdays and weekday
   holidays. Work estimates, capacity and dependency checks account for breaks.
 - Undo removes newly added date fields and restores blank template properties.
+- Date edits, Undo and Redo check for newer changes before writing. A conflicting
+  date stops the group so you can review the affected note.
+- Invalid dates such as 31 February stay untouched when scheduling tasks.
+- Moving a task across a holiday preserves its working duration. Scheduling a
+  dependent uses the same milestone time that the chart reads from the note.
 
 ## [0.3.3] - 2026-12-30
 

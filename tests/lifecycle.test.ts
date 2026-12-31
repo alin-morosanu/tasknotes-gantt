@@ -5,6 +5,7 @@ import { TaskNotesEvents } from '../src/bridge/events';
 import { GanttWriter } from '../src/bridge/writer';
 import { GanttSettingTab } from '../src/settings/settings-tab';
 import { DEFAULT_SETTINGS } from '../src/settings/defaults';
+import { DEFAULT_CALENDAR } from '../src/model/calendar';
 import type TaskNotesGanttPlugin from '../src/main';
 import { MinuteClock } from '../src/ui/minute-clock';
 
@@ -21,6 +22,7 @@ function setup() {
   const app = { plugins: { plugins: { tasknotes: { api } } }, vault: { adapter } } as unknown as App;
   const bridge = new TaskNotesBridge(app, '0.1.2');
   const writer = new GanttWriter({ bridge, isSafeMode: () => false, confirmThreshold: () => 10,
+    dateOptions: () => ({ calendar: DEFAULT_CALENDAR, dueDateInclusive: true }),
     confirm: async () => true });
   return { bridge, writer, api, adapter, register, app };
 }

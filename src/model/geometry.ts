@@ -58,6 +58,13 @@ export function resolveEnd(
   return inclusive ? endOfWorkday(cal, date.ms) : startOfWorkday(cal, date.ms);
 }
 
+/** Compare the actual endpoints, including a date-only deadline's configured meaning. */
+export function invertedDates(
+  scheduled: TaskDate | null, due: TaskDate | null, cal: WorkingCalendar, inclusive: boolean
+): boolean {
+  return !!scheduled && !!due && resolveEnd(due, cal, inclusive) < resolveStart(scheduled, cal);
+}
+
 /**
  * Is this task a milestone — a point in time rather than a span?
  *

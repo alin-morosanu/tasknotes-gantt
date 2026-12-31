@@ -1,5 +1,8 @@
 import { it, expect, describe } from 'vitest';
 import { work, geometry, at } from './fixtures/workshop';
+import { normalizeTask } from '../src/data/normalize';
+import { CATALOG } from './fixtures/tasks';
+import { DEFAULT_CALENDAR, workMinutesBetween } from '../src/model/calendar';
 import { computeBars, barDurationDays } from '../src/model/geometry';
 import { planMove, type MoveContext } from '../src/model/move';
 import { dragSteps, editStep, type MinuteStep } from '../src/model/minute-move';
@@ -48,6 +51,73 @@ describe('hourly edits', () => {
     const ctx = context(tasks, [], { hourly: true, snapToWorkingDays: snap });
     return planMove({ paths: new Set(tasks.map(t => t.path)), anchor: tasks[0]!.path, mode, delta, step }, ctx);
   }
+
+  it('rejects inverted source dates even when only a secondary task is inverted', () => {
+    const inverted = work('B', thu + 'T16:00', thu + 'T10:00');
+    for (const tasks of [[inverted], [timed, inverted]]) {
+      const plan = hourly(tasks, 1);
+      expect(plan.problem).toMatch(/B.*before/i);
+      expect(plan.changes).toEqual([]);
+    }
+  });
+
+  it('does not overwrite a mapped template value when resizing an inferred finish', () => {
+    const catalog = { ...CATALOG, fieldMapping: { ...CATALOG.fieldMapping, due: 'deadline' } };
+    const task = normalizeTask({ path: 'A', frontmatter: {
+      scheduled: thu + 'T10:00', deadline: '{{deadline}}', timeEstimate: 60
+    } }, { catalog, resolveLink: () => null });
+    const plan = hourly([task], 1, 'resize-end');
+    expect(plan.problem).toMatch(/due/i);
+    expect(plan.changes).toEqual([]);
+    expect(hourly([task], 1).changes[0]?.patch).toEqual({ path: 'A', scheduled: thu + 'T10:15' });
+  });
+
+  it('advances a date-only start to the next representable day for a precise cascade', () => {
+    const first = work('A', thu + 'T07:00', thu + 'T08:00');
+    const second = work('B', thu, thu + 'T09:00');
+    const ctx = context([first, second], [
+      { from: 'A', to: 'B', uid: 'A', reltype: 'FINISHTOSTART', gapMinutes: 0 }
+    ], { hourly: true, workingDayScheduling: false, snapToWorkingDays: false });
+    const plan = planMove({ paths: new Set(['A']), anchor: 'A', mode: 'move', delta: 1, step: 15 }, ctx);
+    expect(plan.changes[1]?.patch).toEqual({ path: 'B', scheduled: holiday, due: holiday + 'T09:00' });
+    expect(plan.bars.get('B')!.startMs).toBeGreaterThanOrEqual(plan.bars.get('A')!.endMs);
+  });
+
+  it('derives the stored deadline from an inferred start when a cascade crosses Friday close', () => {
+    const first = work('A', '2027-01-08T15:00', '2027-01-08T16:00');
+    const second = work('B', thu, '2027-01-08T17:00', { scheduled: null, timeEstimate: 60 });
+    const ctx = context([first, second], [
+      { from: 'A', to: 'B', uid: 'A', reltype: 'FINISHTOSTART', gapMinutes: 0 }
+    ], { calendar: DEFAULT_CALENDAR, hourly: true, workingDayScheduling: false, snapToWorkingDays: false });
+    const plan = planMove({ paths: new Set(['A']), anchor: 'A', mode: 'move', delta: 1, step: 15 }, ctx);
+    expect(plan.changes[1]?.patch).toEqual({ path: 'B', due: '2027-01-11T09:15' });
+    expect(plan.bars.get('B')!.startMs).toBe(plan.bars.get('A')!.endMs);
+  });
+
+  it.each([thu, thu + 'T09:00'])('rounds an exclusive due date only once for a start at %s', start => {
+    const task = work('A', start, sat);
+    const plan = move([task], 1, 'move', { dueDateInclusive: false });
+    expect(plan.changes[0]?.patch.due).toBe(mon);
+    expect(plan.bars.get('A')?.endMs).toBe(at(mon + 'T08:00'));
+  });
+
+  it.each([[-1, thu], [1, sat]] as const)('keeps the target day and working minutes from a holiday (%i)', (delta, day) => {
+    const task = work('A', holiday + 'T09:00', sat);
+    const plan = move([task], delta);
+    const bar = plan.bars.get('A')!;
+    expect(workMinutesBetween(geometry.calendar, bar.startMs, bar.endMs)).toBe(540);
+    expect(plan.changes[0]?.patch).toEqual({ path: 'A', scheduled: day + 'T08:00', due: day });
+  });
+
+  it.each([
+    [DEFAULT_CALENDAR, '2027-01-08T09:00', '2027-01-09T11:00', '2027-01-11T09:00', '2027-01-11T17:00'],
+    [geometry.calendar, thu + 'T09:10', holiday + 'T16:15', sat + 'T09:10', sat + 'T18:00']
+  ] as const)('keeps open minutes when snapping across a closure', (calendar, start, end, nextStart, nextEnd) => {
+    const plan = move([work('A', start, end)], 1, 'move', { calendar });
+    expect(plan.changes[0]?.patch).toEqual({ path: 'A', scheduled: nextStart, due: nextEnd });
+    const bar = plan.bars.get('A')!;
+    expect(workMinutesBetween(calendar, bar.startMs, bar.endMs)).toBe(workMinutesBetween(calendar, at(start), at(end)));
+  });
 
   it.each([15, 30, 60] as const)('rounds the pointer delta at %i minutes and uses the keyboard plan', step => {
     const pixels = step * 0.8;

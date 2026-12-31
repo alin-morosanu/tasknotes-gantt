@@ -1,8 +1,8 @@
 import type { TaskDate } from '../types';
 
-const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 const DATE_TIME =
-  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?(Z|[+-]\d{2}:?\d{2})?$/;
+  /^\d{4}-\d{2}-\d{2}[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d{1,3})?)?(Z|[+-]\d{2}:?\d{2})?$/;
 
 export const MINUTE_MS = 60_000;
 export const HOUR_MS = 3_600_000;
@@ -33,34 +33,29 @@ export function parseTaskDate(value: unknown): TaskDate | null {
   const raw = value.trim();
   if (raw === '') return null;
 
-  const dateOnly = DATE_ONLY.exec(raw);
-  if (dateOnly) {
-    const [, y, m, d] = dateOnly;
-    const ms = new Date(Number(y), Number(m) - 1, Number(d)).getTime();
-    return Number.isNaN(ms) ? null : { ms, dateOnly: true, raw };
-  }
+  const dateOnly = DATE_ONLY.test(raw);
+  const time = dateOnly ? null : DATE_TIME.exec(raw);
+  if (!dateOnly && !time) return null;
 
-  const dateTime = DATE_TIME.exec(raw);
-  if (dateTime) {
-    const [, y, mo, d, h, mi, s, frac, zone] = dateTime;
-    if (zone) {
-      const ms = Date.parse(raw);
-      return Number.isNaN(ms) ? null : { ms, dateOnly: false, raw };
-    }
-    // No zone means the author meant local time.
-    const ms = new Date(
-      Number(y),
-      Number(mo) - 1,
-      Number(d),
-      Number(h),
-      Number(mi),
-      Number(s ?? 0),
-      Number((frac ?? '0').padEnd(3, '0'))
-    ).getTime();
-    return Number.isNaN(ms) ? null : { ms, dateOnly: false, raw };
-  }
+  // JavaScript rolls February 31 into March. Validate the authored calendar
+  // date before applying any zone offset that could legitimately change the day.
+  const day = raw.slice(0, 10);
+  const utc = new Date(day + 'T00:00:00Z');
+  if (utc.getUTCDate() !== Number(day.slice(8))) return null;
 
-  return null;
+  // The explicit T keeps date-only values local, including skipped midnights.
+  const ms = Date.parse(dateOnly ? day + 'T00:00' : raw.replace(' ', 'T'));
+  if (!Number.isFinite(ms)) return null;
+  const local = new Date(ms);
+  if (dateOnly && local.getDate() !== utc.getUTCDate()) return null;
+  if (time) {
+    const [, hour, minute, zone] = time;
+    // Reject nonexistent local times, including half-hour DST transitions.
+    // An explicit offset defines its own instant. ISO 24:00 names the next midnight.
+    if (!zone && hour !== '24' && (local.getDate() !== utc.getUTCDate() ||
+        local.getHours() !== Number(hour) || local.getMinutes() !== Number(minute))) return null;
+  }
+  return { ms, dateOnly, raw };
 }
 
 /** Format epoch milliseconds back to the shape TaskNotes expects. */

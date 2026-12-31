@@ -3,6 +3,8 @@ import manifest from '../../manifest.json';
 import type { RawDependency, RelType, TaskPath } from '../types';
 import { sameDependency, sameDependencyList, type DependencyLink } from '../model/dependencies';
 import type { TaskDatePatch, ReversiblePatch } from '../model/reschedule';
+import { parseTaskDate } from '../model/dates';
+import { invertedDates, type GeometryOptions } from '../model/geometry';
 import type { TaskNotesBridge } from './tasknotes';
 import type { MutationContext, TaskNotesRuntimeApi } from './tasknotes-api';
 import { cancelled, UnverifiedWrite, WriteHistory, type Edit, type WriteResult } from './history';
@@ -10,6 +12,15 @@ import { cancelled, UnverifiedWrite, WriteHistory, type Edit, type WriteResult }
 export const WRITE_SOURCE = manifest.id;
 const ECHO_WINDOW_MS = 2500;
 const CONCURRENCY = 4;
+
+function dateFields(patch: TaskDatePatch): Record<string, unknown> {
+  const fields: Record<string, unknown> = {};
+  // TaskNotes distinguishes omission (keep), undefined (remove) and explicit blanks.
+  for (const key of ['scheduled', 'due'] as const) {
+    if (patch[key] !== undefined) fields[key] = patch[key] ?? patch.blankDates?.[key];
+  }
+  return fields;
+}
 
 export interface WriteOptions {
   label: string;
@@ -24,6 +35,7 @@ export interface WriterHost {
   bridge: TaskNotesBridge;
   isSafeMode: () => boolean;
   calendarProblem?: () => string | null;
+  dateOptions: () => Pick<GeometryOptions, 'calendar' | 'dueDateInclusive'>;
   confirmThreshold: () => number;
   confirm: (label: string, descriptions: string[]) => Promise<boolean>;
 }
@@ -85,11 +97,32 @@ export class GanttWriter {
     }
     const edits = patches
       .filter(({ patch }) => patch.scheduled !== undefined || patch.due !== undefined)
-      .map(({ patch, inverse }) => ({
-        path: patch.path,
-        run: () => this.writeDate(patch, options.reason ?? options.label),
-        revert: () => this.writeDate(inverse, `undo ${options.label}`)
-      }));
+      .map(({ patch, inverse }): Edit => {
+        const path = patch.path;
+        const before = dateFields(inverse);
+        const after = dateFields(patch);
+        const preflight = async (undo: boolean) => {
+          const current = await this.host.bridge.readDates(path);
+          const expected = undo ? after : before;
+          for (const key of ['scheduled', 'due'] as const) {
+            if ((key in after) !== (key in before) || (key in after && current[key] !== expected[key])) {
+              throw new Error(`The ${key} value in ${path} changed. Check the task note and refresh the chart.`);
+            }
+          }
+          const result = { ...current, ...(undo ? before : after) };
+          const { calendar, dueDateInclusive } = this.host.dateOptions();
+          if (invertedDates(parseTaskDate(result.scheduled), parseTaskDate(result.due), calendar, dueDateInclusive)) {
+            throw new Error(`${path} would finish before it starts. Check the dates and refresh the chart.`);
+          }
+        };
+        const write = async (undo: boolean) => {
+          // A later note may change while earlier members of a large batch are written.
+          if (patches.length > 1) await preflight(undo);
+          const reason = undo ? `undo ${options.label}` : options.reason ?? options.label;
+          await this.mutate(path, reason, (tasks, ctx) => tasks.update(path, undo ? before : after, ctx));
+        };
+        return { path, preflight, run: () => write(false), revert: () => write(true) };
+      });
     return this.history.apply(options.label, edits, CONCURRENCY);
   }
 
@@ -121,16 +154,6 @@ export class GanttWriter {
       this.inFlight.delete(correlationId);
       this.recent.set(correlationId, Date.now() + ECHO_WINDOW_MS);
     }
-  }
-
-  private writeDate(patch: TaskDatePatch, reason: string): Promise<void> {
-    const fields: Record<string, unknown> = {};
-    // TaskNotes tasks.update distinguishes omission (keep), an own key with
-    // undefined (remove), and null or '' (restore an explicit blank).
-    for (const key of ['scheduled', 'due'] as const) {
-      if (patch[key] !== undefined) fields[key] = patch[key] ?? patch.blankDates?.[key];
-    }
-    return this.mutate(patch.path, reason, (tasks, ctx) => tasks.update(patch.path, fields, ctx));
   }
 
   /** Follow only the proposed predecessor's upstream chain, including notes outside the chart. */

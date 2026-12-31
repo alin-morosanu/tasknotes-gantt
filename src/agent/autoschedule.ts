@@ -16,7 +16,7 @@ import {
 import { datesForPlacement, placeWork, withinBounds } from '../model/placement';
 import { backwardBound, forwardBound, resolveEarlyStart, resolveLateFinish } from '../model/constraints';
 import { buildAdjacency, buildEdges, detectCycles, topologicalOrder } from '../model/graph';
-import { computeBars, isMilestone } from '../model/geometry';
+import { computeBars, invertedDates, isMilestone } from '../model/geometry';
 import { computeSchedule } from '../model/schedule';
 import { computeCapacity, planLevelling } from '../model/capacity';
 import type { Operation } from './proposal';
@@ -148,9 +148,10 @@ function prepare(input: AutoscheduleInput): Prepared {
     const bar = bars.get(path);
     if (task === undefined || bar === undefined) continue;
     const fixedPoint = settings.workingDayScheduling && isMilestone(task) && (task.scheduled || task.due);
-    if (!task.completed && !fixedPoint) continue;
+    const unsafe = task.invalidDates || invertedDates(task.scheduled, task.due, cal, settings.dueDateInclusive);
+    if (!task.completed && !fixedPoint && !unsafe) continue;
     fixed.set(path, { startMs: bar.startMs, endMs: bar.endMs });
-    skipped.push({ path, reason: task.completed ? 'already done' : 'fixed milestone' });
+    skipped.push({ path, reason: task.completed ? 'already done' : unsafe ? 'check task dates' : 'fixed milestone' });
   }
 
   // Duration is the working length of the task's CURRENT bar — exactly what
@@ -231,8 +232,8 @@ function forwardPass(
       continue;
     }
     const startMs = dayStart(p.cal, earliest);
-    const endMs = minutes === 0 ? startMs : dayEnd(p.cal, addWorkMinutes(p.cal, startMs, minutes));
-    spans.set(path, { startMs, endMs });
+    const endMs = minutes === 0 ? endOfWorkday(p.cal, startMs) : dayEnd(p.cal, addWorkMinutes(p.cal, startMs, minutes));
+    spans.set(path, { startMs: minutes === 0 ? endMs : startMs, endMs });
   }
 
   return spans;
@@ -483,9 +484,9 @@ export function buildScheduleProposal(
       }
       continue;
     }
-    const scheduled = formatTaskDate(span.startMs, true);
     const point = span.endMs === span.startMs;
-    const dueMs = point ? span.endMs : settings.dueDateInclusive ? span.endMs - 1 : startOfNextDay(span.endMs - 1);
+    const scheduled = formatTaskDate(point ? span.endMs - 1 : span.startMs, true);
+    const dueMs = point || settings.dueDateInclusive ? span.endMs - 1 : startOfNextDay(span.endMs - 1);
     const due = formatTaskDate(dueMs, true);
 
     if (task.scheduled?.raw === scheduled && task.due?.raw === due) continue;

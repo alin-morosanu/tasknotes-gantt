@@ -218,9 +218,12 @@ export function normalizeTask(record: RawTaskRecord, ctx: NormalizeContext): Gan
 
   const sortOrderValue = fm[map.sortOrder];
   let blankDates: GanttTask['blankDates'];
+  let invalidDates: GanttTask['invalidDates'];
+  const dates = { scheduled: parseTaskDate(fm[map.scheduled]), due: parseTaskDate(fm[map.due]) };
   for (const key of ['scheduled', 'due'] as const) {
     const value = fm[map[key]];
     if (value === null || value === '') (blankDates ??= {})[key] = value;
+    else if (value !== undefined && !dates[key]) (invalidDates ??= {})[key] = true;
   }
 
   return {
@@ -233,9 +236,9 @@ export function normalizeTask(record: RawTaskRecord, ctx: NormalizeContext): Gan
     completed: statusDef?.isCompleted ?? false,
     // TaskNotes models the archive as a TAG, not a boolean property.
     archived: tags.includes(map.archiveTag),
-    scheduled: parseTaskDate(fm[map.scheduled]),
-    due: parseTaskDate(fm[map.due]),
+    ...dates,
     ...(blankDates && { blankDates }),
+    ...(invalidDates && { invalidDates }),
     completedDate: parseTaskDate(fm[map.completedDate]),
     timeEstimate: toNumber(fm[map.timeEstimate]),
     trackedMinutes: sumTimeEntries(fm[map.timeEntries]),

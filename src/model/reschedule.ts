@@ -115,8 +115,14 @@ export function planDrag(
   const patch: TaskDatePatch = { path: task.path };
 
   if (mode === 'move') {
-    patch.scheduled = formatFor(task, 'scheduled', addDays(startMs, dayDelta));
-    patch.due = formatFor(task, 'due', addDays(endMs, dayDelta));
+    // A timed task with one date gets its other edge from the estimate.
+    // Materializing it at day precision could put the finish before the start.
+    if (task.scheduled || !timedEdge(task, 'scheduled')) {
+      patch.scheduled = formatFor(task, 'scheduled', addDays(startMs, dayDelta));
+    }
+    if (task.due || !timedEdge(task, 'due')) {
+      patch.due = formatFor(task, 'due', addDays(endMs, dayDelta));
+    }
   } else if (mode === 'resize-start') {
     // Dragging the start past the end would invert the task; clamp to a same-day span
     // instead, which is a shape the rest of the model already handles.
@@ -201,15 +207,26 @@ export function barAfterPatch(
 export function planPush(
   task: GanttTask, bar: Bar, bounds: readonly Bound[], options: PlacementOptions
 ): { change: ReversiblePatch; bar: Bar } | null {
-  if (withinBounds(bar, bounds) || task.completed ||
+  if (withinBounds(bar, bounds) || task.completed || bar.kind === 'invalid' ||
       (isMilestone(task) && (task.scheduled || task.due))) return null;
   const cal = options.calendar;
   const inclusive = options.dueDateInclusive ?? true;
   const hasTime = task.scheduled?.dateOnly === false || task.due?.dateOnly === false;
-  const precise = options.precise && hasTime;
-  const scheduled = options.workingDayScheduling;
-  const minutes = isMilestone(task) ? 0 : workMinutesBetween(cal, bar.startMs, bar.endMs) ||
-    task.timeEstimate || minutesPerDay(cal);
+  // Minute offsets vanish when serialized to an all-day field. Advance the
+  // whole range by calendar days if a violated constraint targets that edge.
+  const dayBound = bounds.some(bound => bound.field === 'start'
+    ? task.scheduled?.dateOnly && bar.startMs < bound.ms
+    : task.due?.dateOnly && bar.endMs < bound.ms);
+  const precise = options.precise && hasTime && !dayBound;
+  // Moving the stored deadline into a weekend may leave its inferred start
+  // unmoved. Compute the opposite edge using the same estimate as computeBar.
+  const inferredBound = bounds.some(bound => bound.field === 'start'
+    ? !task.scheduled && bar.startMs < bound.ms
+    : !task.due && bar.endMs < bound.ms);
+  const scheduled = options.workingDayScheduling || (precise && inferredBound);
+  const minutes = isMilestone(task) ? 0 : inferredBound
+    ? task.timeEstimate ?? options.defaultDurationMinutes ?? 480
+    : workMinutesBetween(cal, bar.startMs, bar.endMs) || task.timeEstimate || minutesPerDay(cal);
   let anchor = Math.max(bar.startMs, resolveEarlyStart(bounds, minutes, cal) ?? bar.startMs);
   let days = 0;
   let elapsed = 0;
@@ -233,7 +250,7 @@ export function planPush(
     }
     if (!change) continue;
     const next = barAfterPatch(task, change.patch, options, bar.startMs);
-    if (next.startMs >= bar.startMs && next.endMs >= bar.endMs && withinBounds(next, bounds)) {
+    if (next.kind !== 'invalid' && next.startMs >= bar.startMs && next.endMs >= bar.endMs && withinBounds(next, bounds)) {
       return { change, bar: next };
     }
     elapsed += Math.max(60_000, ...bounds.map(b => b.ms - (b.field === 'start' ? next.startMs : next.endMs)));
@@ -294,7 +311,13 @@ export function planCascade(
       if (pred) bounds.push(forwardBound(edge, pred.startMs, pred.endMs, cal));
     }
     const next = planPush(task, bar, bounds, context);
-    if (!next) continue;
+    if (!next) {
+      if (context.precise && !withinBounds(bar, bounds) && !task.completed &&
+          !(isMilestone(task) && (task.scheduled || task.due))) {
+        throw new Error(`Could not move ${task.title} to satisfy its dependencies. Check the task dates.`);
+      }
+      continue;
+    }
     spans.set(path, next.bar);
     patches.push(next.change);
     moved.add(path);

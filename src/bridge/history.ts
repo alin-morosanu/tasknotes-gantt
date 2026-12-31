@@ -9,6 +9,8 @@ export interface WriteResult {
 
 export interface Edit {
   path: TaskPath;
+  /** Validate the entire pending batch before the first mutation, including replays. */
+  preflight?: (undo: boolean) => Promise<void>;
   run: () => Promise<void>;
   /** An uncertain first write may turn out to have changed nothing. */
   revert: () => Promise<void | 'unchanged'>;
@@ -104,11 +106,15 @@ export class WriteHistory {
     let firstFailure: string | undefined;
     const failed: WriteResult['failed'] = [];
     let next = 0;
-    const worker = async () => {
+    const worker = async (checking: boolean) => {
       while (next < steps.length) {
         const step = steps[next++];
         if (!step) break;
         try {
+          if (checking) {
+            await step.preflight?.(undo);
+            continue;
+          }
           if (undo) {
             const result = await step.revert();
             applied.delete(step);
@@ -136,7 +142,18 @@ export class WriteHistory {
 
     try {
       this.setBusy(true);
-      await Promise.all(Array.from({ length: Math.min(concurrency, steps.length) }, worker));
+      const run = (checking: boolean) => {
+        next = 0;
+        return Promise.all(Array.from({ length: Math.min(concurrency, steps.length) }, () => worker(checking)));
+      };
+      if (steps.some(edit => edit.preflight)) {
+        await run(true);
+        if (failed.length) {
+          new Notice(`TaskNotes Gantt Planner: nothing changed. ${firstFailure}`, 8000);
+          return { written, failed, cancelled: false };
+        }
+      }
+      await run(false);
       if (unchanged.size) entry.edits = edits.filter(edit => !unchanged.has(edit));
       // Give the pending action its place in history if Undo confirmed it, or
       // before putting another edit on top. Failed reads leave it pending.

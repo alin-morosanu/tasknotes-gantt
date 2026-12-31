@@ -23,6 +23,7 @@ import {
   edgesAtPoint,
   hitsOffscreenMarker,
   hitZone,
+  hiddenEditTime,
   insideBreak,
   offscreenMarkers,
   offscreenSide,
@@ -1604,21 +1605,14 @@ export class GanttController {
     const row = focused && paths.has(focused.id) ? focused : this.rows.find(r => paths.has(r.id));
     if (!row) return;
     const plan = this.movePlan(paths, mode, direction, row.id, this.stepFor(row, mode));
-    if (this.revealHiddenMove(plan, paths)) return;
     void this.applyMove(plan, mode);
   }
 
-  private revealHiddenMove(plan: MovePlan, paths: ReadonlySet<TaskPath>): boolean {
-    if (!this.workingHoursOnly || !plan.changes.length) return false;
-    for (const id of paths) {
-      const current = this.bars.get(id);
-      const next = plan.bars.get(id);
-      if (current && (insideBreak(current, this.scale) || (next && insideBreak(next, this.scale)))) {
-        this.revealForEdit(current.displayStartMs);
-        return true;
-      }
-    }
-    return false;
+  private revealHiddenMove(plan: MovePlan): boolean {
+    const hidden = hiddenEditTime(plan, this.bars, this.scale);
+    if (hidden === null) return false;
+    this.revealForEdit(hidden);
+    return true;
   }
 
   private revealForEdit(ms: number): void {
@@ -1656,7 +1650,7 @@ export class GanttController {
       return;
     }
     const first = plan.changes[0];
-    if (!first) return;
+    if (!first || this.revealHiddenMove(plan)) return;
     const target = plan.primaryCount > 1 ? `${plan.primaryCount} tasks` : plan.tasks.get(first.patch.path)?.title;
     const label = mode === 'move' ? `Reschedule ${target}` : `Resize ${target}`;
     const extra = plan.changes.length - plan.primaryCount;
@@ -2025,7 +2019,7 @@ export class GanttController {
   /** Keep the preview order fixed even if the change would sort a task into another row. */
   private previewMove(drag: DragState): void {
     const plan = this.movePlan(drag.paths, drag.mode, drag.delta, drag.anchor, drag.step);
-    if (this.revealHiddenMove(plan, drag.paths)) return;
+    if (this.revealHiddenMove(plan)) return;
     drag.plan = plan;
     const bars = new Map(this.bars);
     for (const [path, bar] of plan.bars) bars.set(path, bar);

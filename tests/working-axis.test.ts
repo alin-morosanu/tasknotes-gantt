@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { at, calendar, geometry, work } from './fixtures/workshop';
 import { computeBar } from '../src/model/geometry';
+import { reversible } from '../src/model/reschedule';
 import { exportSvg } from '../src/export/svg';
-import { anchorsFor, barRect, DEFAULT_METRICS as metrics, hitZone, insideBreak } from '../src/render/canvas';
+import { anchorsFor, barRect, DEFAULT_METRICS as metrics, hiddenEditTime, hitZone, insideBreak } from '../src/render/canvas';
 import { readPalette } from '../src/render/theme';
 import { tasksInBox } from '../src/ui/selection';
 import { addDays, MINUTE_MS } from '../src/model/dates';
@@ -17,6 +18,30 @@ const compact = workingScale(full, end)!;
 const onThursday = (time: string) => at('2026-12-31T' + time);
 
 describe('working-hour coordinates', () => {
+  it('reveals a changed timed edge inside lunch, including a partially visible dependent', () => {
+    const task = work('B', '2026-12-31T12:00', '2026-12-31T13:00');
+    const bars = new Map([['B', computeBar(task, geometry)]]);
+    const check = (due: string) => {
+      const next = work('B', task.scheduled!.raw, due);
+      const changes = [reversible(task, { path: 'B', due })!];
+      const plan = { changes, primaryCount: 0, tasks: new Map([['B', next]]), bars: new Map([['B', computeBar(next, geometry)]]) };
+      return hiddenEditTime(plan, bars, compact);
+    };
+    expect(check('2026-12-31T13:15')).toBe(onThursday('13:15'));
+    expect(check('2026-12-31T14:00')).toBe(onThursday('14:00'));
+    expect(check('2026-12-31T14:15')).toBeNull();
+  });
+
+  it('reveals an all-day finish moved to a closed day at the same pixel', () => {
+    const task = work('A', '2026-12-30', '2026-12-31');
+    const next = work('A', '2026-12-30', '2027-01-01');
+    const bars = new Map([['A', computeBar(task, geometry)]]);
+    const plan = { changes: [reversible(task, { path: 'A', due: next.due!.raw })!],
+      primaryCount: 1, tasks: new Map([['A', next]]), bars: new Map([['A', computeBar(next, geometry)]]) };
+    expect(hiddenEditTime(plan, bars, compact)).not.toBeNull();
+    expect(hiddenEditTime(plan, bars, full)).toBeNull();
+  });
+
   it('maps a two-hour estimate to exactly two hours, with explicit boundary preferences', () => {
     expect(widthOf(compact, onThursday('12:00'), onThursday('15:00'))).toBe(96);
     const x = xOf(compact, onThursday('13:30'));

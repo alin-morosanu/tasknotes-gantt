@@ -1,5 +1,6 @@
 import type { Bar, Edge, StatusDef } from '../types';
-import { startOfNextDay } from '../model/dates';
+import type { MovePlan } from '../model/move';
+import { parseTaskDate, startOfNextDay } from '../model/dates';
 import type { Row } from './layout';
 import { visibleRows, type Viewport } from './layout';
 import {
@@ -9,6 +10,7 @@ import {
   rulerLabel,
   barBreaks,
   type ClosedBand,
+  msOf,
   xOf,
   type Timescale
 } from './timescale';
@@ -147,6 +149,35 @@ export function prepareCanvas(
 export function insideBreak(bar: Bar, scale: Timescale): boolean {
   const gap = scale.axis?.closedAt(bar.displayStartMs);
   return !!gap && bar.displayEndMs <= gap.endMs;
+}
+
+/** A visible bar can still have a handle hidden in a compressed interval.
+ * Check both sides of each changed field, including automatically pushed tasks. */
+export function hiddenEditTime(
+  plan: MovePlan, bars: ReadonlyMap<string, Bar>, scale: Timescale
+): number | null {
+  if (!scale.axis) return null;
+  for (const { patch, inverse } of plan.changes) {
+    const current = bars.get(patch.path);
+    const next = plan.bars.get(patch.path);
+    if (current && insideBreak(current, scale)) return current.displayStartMs;
+    if (next && insideBreak(next, scale)) return next.displayStartMs;
+    for (const key of ['scheduled', 'due'] as const) {
+      if (patch[key] === inverse[key]) continue;
+      const edge = key === 'scheduled' ? 'start' : 'end';
+      if (current && next) {
+        const field = key === 'scheduled' ? 'displayStartMs' : 'displayEndMs';
+        if (current[field] !== next[field] && xOf(scale, current[field]) === xOf(scale, next[field])) {
+          return next[field];
+        }
+      }
+      for (const value of [inverse[key], patch[key]]) {
+        const date = parseTaskDate(value);
+        if (date && !date.dateOnly && msOf(scale, xOf(scale, date.ms), edge) !== date.ms) return date.ms;
+      }
+    }
+  }
+  return null;
 }
 
 function barHorizontal(bar: Bar, scale: Timescale) {

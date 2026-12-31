@@ -58,6 +58,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       bridge: this.bridge,
       isSafeMode: () => this.settings.safeMode,
       calendarProblem: () => this.calendarProblem,
+      dateOptions: () => ({ calendar: calendarFrom(this.settings), dueDateInclusive: this.settings.dueDateInclusive }),
       confirmThreshold: () => this.settings.confirmThreshold,
       confirm: (label, descriptions) => confirmChanges(this.app, label, descriptions)
     });

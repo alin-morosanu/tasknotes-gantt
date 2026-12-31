@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GanttWriter, type WriterHost } from '../src/bridge/writer';
 import { reversible, type ReversiblePatch } from '../src/model/reschedule';
 import { normalizeTask } from '../src/data/normalize';
+import { DEFAULT_CALENDAR } from '../src/model/calendar';
 import { CATALOG } from './fixtures/tasks';
 import { clearNotices, notices } from './stubs/obsidian';
 import type { RawDependency } from '../src/types';
@@ -17,6 +18,7 @@ function patch(path: string, scheduled = '2026-04-15'): ReversiblePatch {
 
 interface Harness {
   writer: GanttWriter;
+  dates: Map<string, Record<string, unknown>>;
   stored: Map<string, RawDependency[]>;
   links: string[];
   updates: { path: string; fields: Record<string, unknown>; correlationId?: string }[];
@@ -39,6 +41,8 @@ function harness(over: { writable?: boolean } = {}): Harness {
   let afterWrite = false;
 
   const links: string[] = [];
+  const dates: Harness['dates'] = new Map();
+  const current = (path: string) => dates.get(path) ?? { scheduled: '2026-04-14' };
   const stored = new Map<string, RawDependency[]>();
   const api = {
     tasks: {
@@ -46,6 +50,7 @@ function harness(over: { writable?: boolean } = {}): Harness {
         if (path === failPath) throw new Error('write failed');
         afterWrite = true;
         if (Array.isArray(fields.blockedBy)) stored.set(path, fields.blockedBy as RawDependency[]);
+        else dates.set(path, { ...current(path), ...fields });
         const entry: Harness['updates'][number] = { path, fields };
         if (ctx?.correlationId !== undefined) entry.correlationId = ctx.correlationId;
         updates.push(entry);
@@ -68,6 +73,7 @@ function harness(over: { writable?: boolean } = {}): Harness {
   const host: WriterHost = {
     bridge: {
       api,
+      readDates: async (path: string) => current(path),
       readDependencies: async (path: string) => {
         if (afterWrite && failures > 0) {
           failures--;
@@ -83,6 +89,7 @@ function harness(over: { writable?: boolean } = {}): Harness {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
     } as any,
     isSafeMode: () => safeMode,
+    dateOptions: () => ({ calendar: DEFAULT_CALENDAR, dueDateInclusive: true }),
     confirmThreshold: () => threshold,
     confirm: async (label, descriptions) => {
       confirmCalls.push({ label, descriptions });
@@ -93,6 +100,7 @@ function harness(over: { writable?: boolean } = {}): Harness {
   return {
     writer: new GanttWriter(host),
     stored,
+    dates,
     updates,
     links,
     confirmCalls,
@@ -150,9 +158,60 @@ describe('write gating', () => {
 });
 
 describe('confirmation', () => {
+  it('rechecks all notes after confirmation before writing any member of a group', async () => {
+    const h = harness();
+    const conversion = { patch: { path: 'b.md', due: '2026-04-15T11:15' },
+      inverse: { path: 'b.md', due: null }, description: 'Set finish' };
+    const pending = h.writer.apply([patch('a.md'), conversion], { label: 'Plan', confirmTimes: true });
+    expect(h.confirmCalls).toHaveLength(1);
+    h.dates.set('b.md', { due: '2026-04-16' });
+    const result = await pending;
+    expect(result.written).toBe(0);
+    expect(result.failed[0]?.path).toBe('b.md');
+    expect(h.updates).toHaveLength(0);
+    expect(h.writer.canUndo).toBe(false);
+  });
+
+  it('refuses a resize if an intervening edit to the other edge would invert the range', async () => {
+    const h = harness();
+    const before = '2026-04-14T09:00';
+    const after = '2026-04-14T10:30';
+    const change = patch('a.md', after);
+    change.inverse.scheduled = before;
+    const valid = { scheduled: before, due: '2026-04-14T11:00' };
+    const conflict = { scheduled: before, due: '2026-04-14T10:15' };
+    h.dates.set('a.md', valid);
+    const pending = h.writer.apply([change], { label: 'Resize', confirmTimes: true });
+    h.dates.set('a.md', conflict);
+    expect((await pending).written).toBe(0);
+    h.dates.set('a.md', valid);
+    expect((await h.writer.apply([change], { label: 'Resize' })).written).toBe(1);
+    expect((await h.writer.undo()).written).toBe(1);
+    h.dates.set('a.md', conflict);
+    expect((await h.writer.redo()).written).toBe(0);
+    expect(h.dates.get('a.md')).toEqual(conflict);
+  });
+
+  it('protects other edits before Undo and Redo while permitting unrelated field changes', async () => {
+    const h = harness();
+    h.dates.set('a.md', { scheduled: '2026-04-14', due: '2026-04-24' });
+    await h.writer.apply([patch('a.md'), patch('b.md')], { label: 'Plan' });
+    h.dates.set('a.md', { scheduled: '2026-04-16' });
+    expect((await h.writer.undo()).written).toBe(0);
+    expect(h.writer.canUndo).toBe(true);
+    h.dates.set('a.md', { scheduled: '2026-04-15', due: '2026-04-25' });
+    expect((await h.writer.undo()).written).toBe(2);
+    expect(h.dates.get('a.md')?.due).toBe('2026-04-25');
+    h.dates.set('b.md', { scheduled: '2026-04-18' });
+    expect((await h.writer.redo()).written).toBe(0);
+    expect(h.writer.canRedo).toBe(true);
+    expect(h.updates).toHaveLength(4);
+  });
+
   it('removes newly authored times on undo without clearing an untouched field', async () => {
     const h = harness();
     const change = patch('a.md', '2027-01-05T10:30');
+    h.dates.set('a.md', {});
     change.inverse.scheduled = null;
     await h.writer.apply([change], { label: 'Set start', confirmTimes: true });
     await h.writer.undo();
@@ -167,6 +226,7 @@ describe('confirmation', () => {
   it.each([null, ''])('restores a mapped blank date (%j) and removes only the previously absent date', async blank => {
     const h = harness();
     const catalog = { ...CATALOG, fieldMapping: { ...CATALOG.fieldMapping, scheduled: 'start', due: 'finish' } };
+    h.dates.set('template.md', { due: blank });
     const task = normalizeTask({ path: 'template.md', frontmatter: { finish: blank } },
       { catalog, resolveLink: () => null });
     const change = reversible(task, {

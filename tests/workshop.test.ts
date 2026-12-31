@@ -13,6 +13,9 @@ import { parseTaskDate, parseDurationMinutes } from '../src/model/dates';
 import { buildSnapshot } from '../src/agent/snapshot';
 import { renderBrief } from '../src/agent/brief';
 import { autoschedule, buildScheduleProposal } from '../src/agent/autoschedule';
+import { normalizeTask } from '../src/data/normalize';
+import { parseProposal } from '../src/agent/proposal';
+import { simulate } from '../src/agent/simulate';
 import { buildIdMap } from '../src/agent/ids';
 import { CATALOG } from './fixtures/tasks';
 import type { Edge, GanttTask } from '../src/types';
@@ -37,6 +40,82 @@ function context(tasks: GanttTask[], edges = [fs], inclusive = true) {
 }
 
 describe('workshop calendar across scheduling and workload', () => {
+  function roundTrip(
+    tasks: GanttTask[], settings = workshop, limits: { startMs?: number; deadlineMs?: number } = { startMs: at(thu) }
+  ) {
+    const now = at('2026-12-30');
+    const ids = buildIdMap(tasks);
+    const proposal = autoschedule({ tasks, settings, catalog: CATALOG, now, ...limits });
+    const operations = buildScheduleProposal(tasks, proposal, ids, settings);
+    const parsed = parseProposal({ version: 1, operations }, ids, CATALOG);
+    expect(parsed.errors).toEqual([]);
+    const result = simulate(tasks, parsed.resolved, settings, CATALOG, now);
+    expect(result.errors).toEqual([]);
+    return { bars: computeBars(result.tasks, { ...geometry, dueDateInclusive: settings.dueDateInclusive }), spans: proposal.spans };
+  }
+
+  it('accepts a generated timed start and same-day inclusive deadline', () => {
+    const { bars } = roundTrip([work('A', '2026-12-30T10:00', '2026-12-30')]);
+    expect(bars.get('A')).toMatchObject({ startMs: at(thu + 'T10:00'), endMs: at(thu + 'T18:00') });
+  });
+
+  it('preserves a mixed span when scheduling backward from a deadline', () => {
+    const task = work('A', thu, thu + 'T09:15');
+    const { bars, spans } = roundTrip([task], workshop, { deadlineMs: at(mon) });
+    expect(bars.get('A')).toMatchObject({ startMs: at(mon + 'T08:00'), endMs: at(mon + 'T09:15') });
+    expect(bars.get('A')).toMatchObject(spans.get('A')!);
+  });
+
+  it.each([true, false])('uses the saved milestone instant for successors (working time %s)', workingDayScheduling => {
+    const point = work('A', thu, null, { scheduled: null, timeEstimate: 0 });
+    const dependent = work('B', thu + 'T12:00', thu + 'T13:00', {
+      dependencies: [{ path: 'A', uid: 'A', reltype: fs.reltype }], timeEstimate: 60
+    });
+    const { bars, spans } = roundTrip([point, dependent], { ...workshop, workingDayScheduling });
+    expect(bars.get('A')!.endMs).toBe(at(thu + 'T18:00'));
+    expect(spans.get('A')!.endMs).toBe(bars.get('A')!.endMs);
+    expect(bars.get('B')!.startMs).toBeGreaterThanOrEqual(bars.get('A')!.endMs);
+  });
+
+  it('skips unsafe dates and refuses irreversible set_dates and shift proposals', () => {
+    const templated = normalizeTask({ path: 'A', frontmatter: {
+      scheduled: '2026-12-30', due: '{{deadline}}', timeEstimate: 60
+    } }, { catalog: CATALOG, resolveLink: () => null });
+    const impossible = normalizeTask({ path: 'C', frontmatter: { scheduled: thu, due: '2027-02-31' } },
+      { catalog: CATALOG, resolveLink: () => null });
+    const tasks = [templated, work('B', thu + 'T11:00', thu + 'T10:00'), impossible];
+    const ids = buildIdMap(tasks);
+    for (const workingDayScheduling of [false, true]) {
+      const settings = { ...workshop, workingDayScheduling };
+      const schedule = autoschedule({ tasks, settings, catalog: CATALOG, now: at(thu) });
+      expect(buildScheduleProposal(tasks, schedule, ids, settings)).toEqual([]);
+      expect(schedule.skipped).toHaveLength(tasks.length);
+      for (const task of tasks) {
+        const id = task.path;
+        for (const op of [{ op: 'set_dates', id, due: mon }, { op: 'shift', id, days: 1 }] as const) {
+          const result = simulate(tasks, [{ index: 0, path: id, op }], settings, CATALOG);
+          expect(result.errors).toHaveLength(1);
+          expect(result.touched.size).toBe(0);
+        }
+      }
+    }
+  });
+
+  it('keeps the inferred finish when shifting a timed task with exclusive deadlines', () => {
+    const task = work('A', '2026-12-30T10:00', null, { timeEstimate: 60 });
+    const op = { op: 'shift', id: 'A', days: 1 } as const;
+    const result = simulate([task], [{ index: 0, path: 'A', op }], { ...workshop, dueDateInclusive: false }, CATALOG);
+    expect(result.errors).toEqual([]);
+    expect(result.tasks[0]?.scheduled?.raw).toBe(thu + 'T10:00');
+    expect(result.tasks[0]?.due).toBeNull();
+  });
+
+  it('validates both dates even when they belong to a milestone', () => {
+    const task = work('A', thu, thu, { timeEstimate: 0 });
+    const op = { op: 'set_dates', id: 'A', scheduled: mon, due: sat } as const;
+    expect(simulate([task], [{ index: 0, path: 'A', op }], workshop, CATALOG).errors).toHaveLength(1);
+  });
+
   it('uses only open minutes for an inferred end, duration and baseline variance', () => {
     const task = work('A', thu + 'T12:00', null, { timeEstimate: 120 });
     const bar = computeBar(task, geometry);

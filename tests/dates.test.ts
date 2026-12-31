@@ -35,6 +35,16 @@ describe('parseTaskDate', () => {
     expect(parsed?.dateOnly).toBe(false);
   });
 
+  it('rejects skipped wall times without rejecting a valid explicit offset or local date', () => {
+    for (const raw of ['2027-03-28T01:30', '2027-10-03T02:10', '2027-03-14T02:30']) {
+      const local = new Date(raw);
+      const rolled = formatTaskDate(local.getTime(), false) !== raw;
+      expect(parseTaskDate(raw) === null).toBe(rolled);
+      expect(parseTaskDate(raw + 'Z')?.ms).toBe(Date.parse(raw + 'Z'));
+      expect(parseTaskDate(raw.slice(0, 10))?.dateOnly).toBe(true);
+    }
+  });
+
   it('treats the vault’s blank values as absent, not as errors', () => {
     expect(parseTaskDate('')).toBeNull();
     expect(parseTaskDate('   ')).toBeNull();
@@ -44,9 +54,20 @@ describe('parseTaskDate', () => {
 
   it('rejects values that are not dates', () => {
     expect(parseTaskDate('not a date')).toBeNull();
-    expect(parseTaskDate('2026-13-45')).not.toBeNull(); // rolls over, but stays a date
+    expect(parseTaskDate('2026-13-45')).toBeNull();
     expect(parseTaskDate({})).toBeNull();
     expect(parseTaskDate(true)).toBeNull();
+  });
+
+  it.each(['2027-02-31', '2027-02-29T09:00', '2027-04-31T10:00Z', '2027-02-31T10:00+05:30',
+    '2027-01-00', '2027-00-01', '2027-01-10T12:61'])('rejects rollover of %s', value => {
+    expect(parseTaskDate(value)).toBeNull();
+  });
+
+  it('checks a leap day in its authored zone', () => {
+    const value = '2028-02-29T00:15:01.025+13:00';
+    expect(parseTaskDate(value)?.ms).toBe(Date.parse(value));
+    expect(parseTaskDate('2028-02-29')?.dateOnly).toBe(true);
   });
 
   it('round-trips through formatTaskDate', () => {

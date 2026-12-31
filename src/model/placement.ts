@@ -3,6 +3,7 @@ import { addWorkMinutes, endOfWorkday, snapBackward, snapForward, startOfWorkday
 import type { GanttTask } from '../types';
 import { formatEditTime, formatTaskDate, startOfDay, startOfNextDay } from './dates';
 import type { Bound } from './constraints';
+import { isMilestone } from './geometry';
 
 /** Round in the direction of the constraint. A date-only start cannot mean after lunch. */
 export function firstOpening(cal: WorkingCalendar, ms: number): number {
@@ -41,6 +42,11 @@ export function datesForPlacement(
   const fields: { scheduled?: string; due?: string } = {};
   const timedStart = timedEdge(task, 'scheduled');
   const timedEnd = timedEdge(task, 'due');
+  if (isMilestone(task) && !timedStart && !timedEnd) {
+    // An all-day milestone always names the day that just closed, even at 24:00.
+    const date = formatTaskDate(span.endMs - 1, true);
+    return { scheduled: date, due: date };
+  }
   if (task.scheduled || !timedStart) {
     fields.scheduled = timedStart ? formatEditTime(span.startMs, task.scheduled) : formatTaskDate(span.startMs, true);
   }
@@ -58,6 +64,12 @@ export function placeWork(
 ): WorkWindow {
   const timedStart = timedEdge(task, 'scheduled');
   const timedEnd = timedEdge(task, 'due');
+  if (isMilestone(task) && !timedStart && !timedEnd) {
+    // Use the same point as computeBar before scheduling any successor.
+    const previous = lastClosing(cal, anchor);
+    const point = direction < 0 || previous === anchor ? previous : endOfWorkday(cal, snapForward(cal, anchor));
+    return { startMs: point, endMs: point };
+  }
   let startMs: number;
   let endMs: number;
   if (direction > 0) {
@@ -65,12 +77,18 @@ export function placeWork(
     endMs = addWorkMinutes(cal, startMs, minutes);
     if (!timedEnd && minutes > 0) {
       endMs = inclusive ? endOfWorkday(cal, endMs - 1) : startOfWorkday(cal, dueDay(cal, endMs, false));
+      // The all-day edge is fixed by its stored date. Absorb the rounding
+      // at the precise edge so a partial day keeps its original duration.
+      if (timedStart) startMs = subWorkMinutes(cal, endMs, minutes);
     }
   } else {
     endMs = timedEnd ? snapBackward(cal, anchor)
       : inclusive ? lastClosing(cal, anchor) : startOfWorkday(cal, snapBackward(cal, anchor + 1));
     startMs = subWorkMinutes(cal, endMs, minutes);
-    if (!timedStart && minutes > 0) startMs = startOfWorkday(cal, startMs);
+    if (!timedStart && minutes > 0) {
+      startMs = startOfWorkday(cal, startMs);
+      if (timedEnd) endMs = addWorkMinutes(cal, startMs, minutes);
+    }
   }
   return { startMs, endMs };
 }
