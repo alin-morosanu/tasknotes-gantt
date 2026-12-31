@@ -177,6 +177,7 @@ export interface PlacementOptions {
   dueDateInclusive?: boolean;
   defaultDurationMinutes?: number;
   precise?: boolean;
+  hourly?: boolean;
 }
 
 /** Reproject the exact stored fields, including inferred dates and inclusive due days. */
@@ -188,7 +189,7 @@ export function barAfterPatch(
     scheduled: patch.scheduled === undefined ? task.scheduled : parseTaskDate(patch.scheduled),
     due: patch.due === undefined ? task.due : parseTaskDate(patch.due)
   }, {
-    calendar: options.calendar, dueDateInclusive: options.dueDateInclusive ?? true,
+    calendar: options.calendar, hourly: options.hourly, dueDateInclusive: options.dueDateInclusive ?? true,
     defaultDurationMinutes: options.defaultDurationMinutes ?? 480, todayMs
   });
 }

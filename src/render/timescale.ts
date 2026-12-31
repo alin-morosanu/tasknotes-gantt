@@ -106,7 +106,7 @@ function startOfQuarter(ms: number): number {
  * Guard against a pathological viewport (a huge range at a tiny scale) producing
  * millions of ticks and locking the UI thread.
  */
-const MAX_TICKS = 2000;
+export const MAX_TICKS = 2000;
 
 /** A week may straddle two months. Use the real boundary at every zoom level. */
 export function calendarDividers(scale: Timescale, fromX: number, toX: number) {

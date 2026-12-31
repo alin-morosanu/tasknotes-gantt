@@ -148,8 +148,8 @@ function barRectFor(
   const rawWidth = xOf(scale, bar.displayEndMs) - x;
   return {
     x,
-    // A sub-pixel bar is invisible; give every real span a minimum grabbable width.
-    width: Math.max(rawWidth, 2),
+    // Preserve sub-minute geometry at Hour. Enlarge the hit area separately.
+    width: scale.zoom === 'hour' && rawWidth > 0 ? rawWidth : Math.max(rawWidth, 2),
     y: y + (metrics.rowHeight - metrics.barHeight) / 2,
     height: metrics.barHeight
   };
@@ -180,7 +180,8 @@ export function hitZone(
   if (bar.kind === 'milestone') {
     return Math.abs(x - left) <= MILESTONE_HIT_RADIUS ? 'body' : null;
   }
-  if (x < left - 2 || x > left + width + 2) return null;
+  const padding = scale.zoom === 'hour' ? Math.max(2, (14 - width) / 2) : 2;
+  if (x < left - padding || x > left + width + padding) return null;
   if (width < HANDLE_PX * 3) return 'body';
   if (x <= left + HANDLE_PX) return 'start';
   if (x >= left + width - HANDLE_PX) return 'end';

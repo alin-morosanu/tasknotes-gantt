@@ -14,6 +14,8 @@ import {
 
 export interface GeometryOptions {
   calendar: WorkingCalendar;
+  /** Show inferred working-time endpoints at Hour. Never changes either task field. */
+  hourly?: boolean;
   /**
    * Whether an all-day `due` means "by the end of that day" (true) or "by the start
    * of it" (false). Inclusive is the common reading and the default; getting this
@@ -130,6 +132,31 @@ function milestoneBar(path: string, ms: number, dateOnly: boolean, kind: Bar['ki
  * differently so a guess never reads as a plan.
  */
 export function computeBar(task: GanttTask, options: GeometryOptions): Bar {
+  const bar = resolveBar(task, options);
+  return options.hourly ? projectBar(task, bar, true, options.dueDateInclusive) : bar;
+}
+
+export function usesExactTime(task: GanttTask): boolean {
+  return task.scheduled?.dateOnly === false || task.due?.dateOnly === false ||
+    ((!task.scheduled || !task.due) && (task.timeEstimate ?? 0) > 0);
+}
+
+/** Zoom only changes the painted extent. Dates, including estimates anchored at
+ * the time the data was read, stay put during an entire gesture. */
+export function projectBar(task: GanttTask, bar: Bar, hourly: boolean, inclusive: boolean): Bar {
+  if (bar.kind === 'milestone' || bar.kind === 'invalid' || isMilestone(task)) return bar;
+  if (hourly && usesExactTime(task) && isInferred(bar)) {
+    return { ...bar, displayStartMs: bar.startMs, displayEndMs: bar.endMs };
+  }
+  if (hourly && task.due?.dateOnly && !inclusive && task.due.ms > bar.displayStartMs) {
+    return { ...bar, displayEndMs: task.due.ms };
+  }
+  if (hourly) return bar;
+  return { ...bar, ...displayExtent(bar.startMs, bar.endMs,
+    task.scheduled?.dateOnly === false, task.due?.dateOnly === false) };
+}
+
+function resolveBar(task: GanttTask, options: GeometryOptions): Bar {
   const cal = normalizeCalendar(options.calendar);
   const { dueDateInclusive: inclusive, defaultDurationMinutes } = options;
   const duration = task.timeEstimate ?? defaultDurationMinutes;

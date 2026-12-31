@@ -12,7 +12,7 @@ import {
   saveTextExport,
   svgToPng
 } from '../export';
-import { exportSvg } from '../export/svg';
+import { exportSvg, graphicSizeProblem } from '../export/svg';
 import { exportCsv } from '../export/csv';
 import { exportMermaid, mermaidCodeBlock } from '../export/mermaid';
 import { minutesPerDay } from '../model/calendar';
@@ -142,11 +142,20 @@ export class GanttStandaloneView extends ItemView {
     const path = exportPath(choice.folder, 'Gantt export', choice.format);
     const settings = this.plugin.settings;
 
+    if (choice.format === 'png' || choice.format === 'svg') {
+      const problem = graphicSizeProblem(snapshot.scale, snapshot.bounds, choice.format);
+      if (problem) {
+        new Notice(problem);
+        return;
+      }
+    }
+
     const buildSvg = (): string =>
       exportSvg({
         rows: snapshot.rows,
         dailyLoad: snapshot.dailyLoad,
         bars: snapshot.bars,
+        baselines: snapshot.baselines,
         edges: snapshot.edges,
         scale: snapshot.scale,
         metrics: snapshot.metrics,

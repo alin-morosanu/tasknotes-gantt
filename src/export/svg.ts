@@ -2,8 +2,9 @@ import type { Bar, Edge, StatusDef, TaskPath } from '../types';
 import type { DailyLoad } from '../model/capacity';
 import { showDailyTime, timeCell, timeHeading } from '../render/daily-time';
 import type { Row } from '../render/layout';
-import { anchorsFor, routeBetweenRows, type ChartMetrics } from '../render/canvas';
-import { calendarDividers, majorTicks, minorTicks, weekendBands, xOf, type Timescale } from '../render/timescale';
+import { hourRange } from '../render/bar-label';
+import { anchorsFor, barRect, routeBetweenRows, type ChartMetrics } from '../render/canvas';
+import { calendarDividers, majorTicks, minorTicks, msOf, weekendBands, xOf, MAX_TICKS, type Timescale } from '../render/timescale';
 import type { Palette } from '../render/theme';
 
 /**
@@ -17,6 +18,7 @@ import type { Palette } from '../render/theme';
 export interface SvgOptions {
   rows: readonly Row[];
   dailyLoad?: DailyLoad | null;
+  baselines?: ReadonlyMap<TaskPath, { startMs: number; endMs: number }>;
   bars: ReadonlyMap<TaskPath, Bar>;
   edges: readonly Edge[];
   scale: Timescale;
@@ -33,6 +35,18 @@ export interface SvgOptions {
   title?: string;
   /** Match the chart: heads are drawn only when the view is showing them. */
   showArrowheads?: boolean;
+}
+
+/** Stop before building a partial ruler or downsampling a PNG beyond readable text. */
+export function graphicSizeProblem(
+  scale: Timescale, range: { startX: number; endX: number }, format: 'svg' | 'png'
+): string | null {
+  if (scale.zoom !== 'hour') return null;
+  const hours = (msOf(scale, range.endX) - msOf(scale, range.startX)) / 3_600_000;
+  if (hours >= MAX_TICKS || (format === 'png' && range.endX - range.startX + 260 > 16_000)) {
+    return 'The hourly chart is too wide to export. Filter to fewer dates or zoom out to Day.';
+  }
+  return null;
 }
 
 /** Escape text for inclusion in XML content or an attribute. */
@@ -166,19 +180,12 @@ export function exportSvg(options: SvgOptions): string {
     const toBar = bars.get(edge.to);
     if (!fromBar || !toBar) continue;
 
-    const rectOf = (bar: Bar, index: number) => ({
-      x: xOf(scale, bar.displayStartMs),
-      width: Math.max(xOf(scale, bar.displayEndMs) - xOf(scale, bar.displayStartMs), 2),
-      y: index * metrics.rowHeight + (metrics.rowHeight - metrics.barHeight) / 2,
-      height: metrics.barHeight
-    });
-
     const { from, to } = anchorsFor(
       edge,
       fromBar,
       toBar,
-      rectOf(fromBar, fromIdx),
-      rectOf(toBar, toIdx),
+      barRect(fromBar, fromIdx, scale, metrics),
+      barRect(toBar, toIdx, scale, metrics),
       metrics
     );
     const points = routeBetweenRows(from, to, fromIdx, toIdx, drawable, scale, metrics);
@@ -224,9 +231,20 @@ export function exportSvg(options: SvgOptions): string {
 
     const bar = row.bar;
     if (!bar) return;
-    const barX = xOf(scale, bar.displayStartMs) + shift;
-    const barW = Math.max(xOf(scale, bar.displayEndMs) - xOf(scale, bar.displayStartMs), 2);
-    const barY = y + (metrics.rowHeight - metrics.barHeight) / 2;
+    const rect = barRect(bar, i, scale, metrics);
+    const barX = rect.x + shift;
+    const barW = rect.width;
+    const barY = rect.y + metrics.headerHeight;
+    const baseline = options.baselines?.get(row.id);
+    if (baseline) {
+      const start = Math.max(startX, xOf(scale, baseline.startMs));
+      const end = Math.min(endX, xOf(scale, baseline.endMs));
+      if (end > start) parts.push(`<rect x="${start + shift}" y="${barY + metrics.barHeight - 1}" ` +
+        `width="${Math.max(2, end - start)}" height="3" fill="${palette.textMuted}" opacity="0.55"/>`);
+    }
+    if (scale.zoom === 'hour' && row.task) {
+      parts.push(`<g><title>${escapeXml(row.label + ' — ' + hourRange(row.task, bar))}</title>`);
+    }
     const colour =
       row.kind === 'group'
         ? palette.textMuted
@@ -241,6 +259,7 @@ export function exportSvg(options: SvgOptions): string {
         `<path d="M${barX} ${cy - r} L${barX + r} ${cy} L${barX} ${cy + r} L${barX - r} ${cy} Z" ` +
           `fill="${colour}"/>`
       );
+      if (scale.zoom === 'hour' && row.task) parts.push('</g>');
       return;
     }
 
@@ -256,6 +275,7 @@ export function exportSvg(options: SvgOptions): string {
           `rx="4" fill="none" stroke="${palette.critical}" stroke-width="2"/>`
       );
     }
+    if (scale.zoom === 'hour' && row.task) parts.push('</g>');
   });
 
   if (daily) {

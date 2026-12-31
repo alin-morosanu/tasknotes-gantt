@@ -2,7 +2,8 @@ import type { App } from 'obsidian';
 import type { Bar, Edge, GanttTask, RelType, ScheduleNode, TaskNotesCatalog, TaskPath } from '../types';
 import { dependencyLink, sameEdge, type DependencyLink } from '../model/dependencies';
 import { buildAdjacency, buildEdges, detectCycles, linkPreviewGraph, wouldCreateCycle } from '../model/graph';
-import { computeBars, type GeometryOptions } from '../model/geometry';
+import { hourRange } from '../render/bar-label';
+import { computeBars, projectBar, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
 import { minutesPerDay } from '../model/calendar';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
@@ -64,7 +65,7 @@ import {
 import {
   computeVariance,
   readBaseline,
-  type Baseline,
+  baselineExtent,
   type BaselineFields,
   type Variance
 } from '../model/baseline';
@@ -178,7 +179,7 @@ export class GanttController {
   private footer: DailyFooter;
   private historyControls?: ReturnType<typeof buildHistoryControls>;
   private capacity: CapacityResult | null = null;
-  private baselines: Map<TaskPath, Baseline> = new Map();
+  private baselines: Map<TaskPath, ReturnType<typeof baselineExtent>> = new Map();
   private variances: Map<TaskPath, Variance> = new Map();
 
   private scale: Timescale;
@@ -236,6 +237,7 @@ export class GanttController {
         headerHeight: this.metrics.headerHeight,
         statuses: () => host.catalog().statuses,
         calendar: () => calendarFrom(host.settings),
+        hourly: () => this.zoom === 'hour',
         onToggleGroup: (id) => this.toggleGroup(id),
         onToggleGroupVisible: (id) => this.toggleGroupVisible(id),
         onSelect: (index) => this.selectRow(index),
@@ -279,9 +281,18 @@ export class GanttController {
     this.spacerEl = this.scrollEl.createDiv({ cls: 'tng-spacer' });
     this.zoomControl = new TimelineZoom(this.scrollEl, () => this.scale, (zoom, width) => {
       this.clearRoutes();
+      const changeProjection = (this.zoom === 'hour') !== (zoom === 'hour');
       this.scale = createTimescale(this.scale.originMs, zoom, width);
       this.host.settings.zoom = zoom;
-      this.updateDailyTime();
+      if (changeProjection) {
+        for (const task of this.tasks) {
+          const bar = this.bars.get(task.path);
+          if (bar) this.bars.set(task.path, projectBar(task, bar, zoom === 'hour', this.host.settings.dueDateInclusive));
+        }
+        this.rebuildRows();
+      } else {
+        this.updateDailyTime();
+      }
       this.updateSpacer();
       this.requestRender();
     }, host.onZoom);
@@ -539,6 +550,7 @@ export class GanttController {
   private get geometry(): GeometryOptions {
     return {
       calendar: calendarFrom(this.host.settings),
+      hourly: this.zoom === 'hour',
       dueDateInclusive: this.host.settings.dueDateInclusive,
       defaultDurationMinutes: this.host.settings.defaultDurationMinutes,
       todayMs: Date.now()
@@ -575,6 +587,7 @@ export class GanttController {
   exportSnapshot(): {
     rows: readonly Row[];
     dailyLoad: DailyLoad | null;
+    baselines: ReadonlyMap<TaskPath, ReturnType<typeof baselineExtent>>;
     bars: ReadonlyMap<TaskPath, Bar>;
     edges: readonly Edge[];
     scale: Timescale;
@@ -585,10 +598,11 @@ export class GanttController {
     scheduleFor: (path: TaskPath) => ScheduleNode | null;
     varianceFor: (path: TaskPath) => Variance | null;
   } {
-    const span = boundsOf(this.bars.values(), 2);
+    const span = boundsOf(this.bars.values(), this.zoom === 'hour' ? 0 : 2);
     return {
       rows: this.rows,
       dailyLoad: this.dailyLoad,
+      baselines: this.host.settings.showBaseline ? this.baselines : new Map(),
       bars: this.bars,
       edges: this.edges,
       scale: this.scale,
@@ -617,7 +631,7 @@ export class GanttController {
     for (const task of this.tasks) {
       const baseline = readBaseline(task, fields);
       if (!baseline) continue;
-      this.baselines.set(task.path, baseline);
+      this.baselines.set(task.path, baselineExtent(baseline, this.host.settings.dueDateInclusive));
       const bar = this.bars.get(task.path);
       if (bar) {
         this.variances.set(
@@ -1788,8 +1802,8 @@ export class GanttController {
           : bar.kind === 'invalid'
             ? ` (${bar.problem ?? 'invalid dates'})`
             : ' (inferred)';
-    const base =
-      bar.kind === 'milestone'
+    const base = this.zoom === 'hour' && row.task
+      ? `${row.label} — ${hourRange(row.task, bar)}${kind}` : bar.kind === 'milestone'
         ? `${row.label} — ${fmt(bar.startMs)}${kind}`
         : `${row.label} — ${fmt(bar.startMs)} to ${fmt(bar.endMs)}${kind}`;
 
