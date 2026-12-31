@@ -265,7 +265,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
       ctx.beginPath();
       for (const left of [band.x - 4, band.x]) {
         ctx.moveTo(left, y);
-        ctx.lineTo(left + 4, y - 8);
+        ctx.lineTo(left + 3, y - 6);
       }
       ctx.stroke();
     } else if (band.holiday) {

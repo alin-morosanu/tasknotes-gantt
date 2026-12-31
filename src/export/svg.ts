@@ -114,10 +114,15 @@ export function exportSvg(options: SvgOptions): string {
     const color = band.holiday ? palette.accent : palette.text;
     if (band.width === 0) {
       const y = metrics.headerHeight - 1;
-      parts.push(`<rect x="${band.x - 2}" y="${metrics.headerHeight}" width="4" ` +
+      const left = Math.max(startX, band.x - 2);
+      const right = Math.min(endX, band.x + 2);
+      parts.push(`<rect x="${left}" y="${metrics.headerHeight}" width="${right - left}" ` +
         `height="${bodyEnd - metrics.headerHeight}" fill="${color}" opacity="0.14">` +
-        `<title>${escapeXml(band.label)}</title></rect>`,
-        `<path d="M${band.x - 4} ${y} l4 -8 M${band.x} ${y} l4 -8" stroke="${color}" stroke-width="1.5"/>`);
+        `<title>${escapeXml(band.label)}</title></rect>`);
+      // The canvas clips at the task list. SVG has both columns on one surface.
+      if (band.x >= startX + 5 && band.x <= endX - 5) {
+        parts.push(`<path d="M${band.x - 4} ${y} l3 -6 M${band.x} ${y} l3 -6" stroke="${color}" stroke-width="1.5"/>`);
+      }
       continue;
     }
     parts.push(
@@ -150,7 +155,7 @@ export function exportSvg(options: SvgOptions): string {
       }
     } else {
       parts.push(
-        `<text x="${tick.x + 3}" y="${metrics.headerHeight - 6}" fill="${palette.textMuted}">` +
+        `<text x="${tick.x + 4}" y="${metrics.headerHeight - 6}" fill="${palette.textMuted}">` +
           `${escapeXml(tick.label)}</text>`
       );
     }
@@ -178,7 +183,7 @@ export function exportSvg(options: SvgOptions): string {
   const todayX = xOf(scale, todayMs);
   if (todayX >= startX && todayX <= endX) {
     parts.push(
-      `<line x1="${todayX}" y1="0" x2="${todayX}" y2="${bodyEnd}" ` +
+      `<line x1="${todayX}" y1="${metrics.headerHeight}" x2="${todayX}" y2="${bodyEnd}" ` +
         `stroke="${palette.today}" stroke-width="1.5"` +
         (scale.axis?.closedAt(todayMs) ? ' stroke-dasharray="4 3"><title>Current time in closed hours</title></line>' : '/>')
     );

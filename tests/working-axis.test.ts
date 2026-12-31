@@ -116,6 +116,8 @@ describe('working-hour coordinates', () => {
     expect(svg).toContain('outside working hours');
     expect(svg).toContain('New Year');
     expect(svg).toContain('Current time in closed hours');
+    expect(svg).not.toContain('<rect x="-2"');
+    expect(svg).not.toContain('<path d="M-4 ');
     expect(svg).toContain('width="96" height="3"');
     expect(svg).toContain('d="M244 ');
   });

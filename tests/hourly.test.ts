@@ -92,10 +92,11 @@ describe('hourly projection', () => {
   it('keeps SVG and raster source aligned with the hit areas and labels', () => {
     const svg = exportSvg({
       rows, bars, edges: [edge], statuses: [], critical: new Set(), metrics, scale,
-      palette: readPalette({} as HTMLElement), labelWidth: 200, startX: 0, endX: 1152, todayMs: 0,
+      palette: readPalette({} as HTMLElement), labelWidth: 200, startX: 0, endX: 1152, todayMs: at(day + 'T09:15'),
       baselines: new Map([[first.path, { startMs: at(day + 'T09:00'), endMs: at(day + 'T10:00') }]])
     });
     expect(svg).toContain('Review &amp; test — 2027-01-05 09:15 to 2027-01-05 10:45 (estimated)');
+    expect(svg).toContain(`<line x1="444" y1="${metrics.headerHeight}" x2="444"`);
     expect(svg).toMatch(/<rect x="644" y="\d+" width="72"/);
     expect(svg).toMatch(/<rect x="716" y="\d+" width="12"/);
     expect(svg).toMatch(/<rect x="632" y="\d+" width="48" height="3"/);
