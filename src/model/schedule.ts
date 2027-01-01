@@ -189,7 +189,9 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
       if (inCycle.has(edge.to) || succStart === undefined || succFinish === undefined) continue;
       bounds.push((mixed.has(path) ? latestBound : backwardBound)(edge, succStart, succFinish, calendarFor(edge.to)));
     }
-    let endMs = resolveLateFinish(bounds, minutes, cal) ?? componentEnd.get(path) ?? projectEndMs;
+    // A link from this task's start says nothing about its finish, so the plan's end must.
+    const planEnd = componentEnd.get(path) ?? projectEndMs;
+    let endMs = Math.min(resolveLateFinish(bounds, minutes, cal) ?? planEnd, planEnd);
     if (minutes && (input.workingDayScheduling || mixed.has(path))) endMs = snapBackward(cal, endMs);
     let startMs = addWorkMinutes(cal, endMs, -minutes);
     if (minutes && mixed.has(path) && !withinBounds({ startMs, endMs }, bounds, -1)) {
@@ -200,9 +202,8 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
     return { startMs, endMs };
   };
 
-  // Backward pass, in reverse topological order. A task with no successors is capped
-  // at the end of ITS OWN component, so float measures slack against the plan the task
-  // actually belongs to.
+  // Backward pass, in reverse topological order. No task may finish after the end of ITS
+  // OWN component, so float measures slack against the plan the task actually belongs to.
   for (let i = order.length - 1; i >= 0; i -= 1) {
     const path = order[i];
     if (path === undefined) continue;

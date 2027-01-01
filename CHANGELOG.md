@@ -14,8 +14,8 @@ the release whose tag matches `manifest.json` exactly.
 - Give each project its own working hours and holidays, with exceptions for
   single tasks. Turn on **Project and task calendars** in settings. Shading,
   dependencies, critical path, float, scheduling and workload then follow the
-  calendar of each task. If you leave it off, the chart shows the same dates,
-  float and workload as before.
+  calendar of each task. If you leave it off, the chart shows the same dates
+  and workload as before.
 - See which calendar a task follows, and why, in its tooltip, its menu and the
   CSV export. If the calendar is missing or unclear, the chart explains how to
   fix it and automatic changes leave the task alone.
@@ -39,6 +39,10 @@ the release whose tag matches `manifest.json` exactly.
   calendar. Dates you have already saved stay as they are.
 - **Level them** no longer moves work into time when nobody is working, or past
   a link to a task that has to stay where it is.
+- **Float** and the critical path are right for start-to-start and start-to-finish
+  links, and for links with a lead. A task that set the end of its plan could show
+  days of float and be left off the critical path. **Level them** uses float to
+  choose what to move, so it may pick a different task in these plans.
 
 ## [0.3.6] - 2026-12-31
 

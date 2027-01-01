@@ -390,6 +390,71 @@ describe('independent plans', () => {
   });
 });
 
+describe('links that leave a finish free', () => {
+  // `long` runs Monday to Friday and sets the end. The link only holds its start.
+  const bars: [string, Bar][] = [['long', bar('long', '2026-04-13', '2026-04-17')], ['short', bar('short', '2026-04-13', '2026-04-13')]];
+
+  it.each(['STARTTOSTART', 'STARTTOFINISH'] as const)('gives no float past the end of the plan for %s', type => {
+    const { nodes, critical } = schedule(bars, [edge('long', 'short', type)]);
+    expect(nodes.get('long')).toMatchObject({ totalFloat: 0, freeFloat: 0, critical: true });
+    expect(nodes.get('long')!.lf).toBe(nodes.get('long')!.ef);
+    expect(nodes.get('short')!.totalFloat).toBeGreaterThan(0);
+    expect([...critical]).toEqual(['long']);
+  });
+
+  it('still lets a shorter task slip until the link or the end stops it', () => {
+    // Two days of work beside a five-day plan. Three days are left before Friday's close.
+    const early: [string, Bar][] = [['first', bar('first', '2026-04-13', '2026-04-14')], ['rest', bar('rest', '2026-04-13', '2026-04-17')]];
+    expect(schedule([...early, ['tail', bar('tail', '2026-04-13', '2026-04-13')]],
+      [edge('first', 'tail', 'STARTTOSTART'), edge('rest', 'tail', 'STARTTOSTART')]).nodes.get('first')!.totalFloat).toBe(3 * 480);
+    // A successor with no room of its own still holds the start.
+    expect(schedule(early, [edge('first', 'rest', 'STARTTOSTART')]).nodes.get('first')!.totalFloat).toBe(0);
+  });
+
+  it('measures against its own plan, not a later one elsewhere', () => {
+    const { nodes } = schedule([...bars, ['x', bar('x', '2026-08-03', '2026-08-03')], ['y', bar('y', '2026-08-04', '2026-08-04')]],
+      [edge('long', 'short', 'STARTTOSTART'), edge('x', 'y')]);
+    expect(nodes.get('long')).toMatchObject({ totalFloat: 0, critical: true });
+  });
+});
+
+it('gives each task exactly the float it can use, whatever its links', () => {
+  let seed = 11;
+  const random = (below: number) => (seed = (seed * 48271) % 2147483647) % below;
+  const monday = at('2026-04-13T09:00');
+  for (let round = 0; round < 300; round++) {
+    // Starts and lengths in working minutes from Monday at 09:00. Each task links to the one before it.
+    const tasks = Array.from({ length: 2 + random(5) }, (_, i) => ({ path: `t${i}`, start: random(10) * 480, length: (1 + random(4)) * 240 }));
+    const edges = tasks.flatMap(({ path }, i) => tasks.slice(0, i).filter((_, j) => j === i - 1 || random(4) === 0)
+      .map(from => edge(from.path, path, REL_TYPES[random(4)], [0, 0, 60, 480, -60, -480][random(6)])));
+    const { nodes } = schedule(tasks.map(({ path, start, length }) => {
+      const startMs = addWorkMinutes(cal, monday, start);
+      return [path, { ...bar(path, '2026-04-13', '2026-04-13'), startMs, endMs: addWorkMinutes(cal, startMs, length) }];
+    }), edges);
+
+    /** Push the plan forward by hand, with one task held back. */
+    const replay = (held?: string, by = 0) => {
+      const starts = new Map<string, number>();
+      const end = (path: string) => starts.get(path)! + tasks.find(task => task.path === path)!.length;
+      for (const { path, start, length } of tasks) {
+        const bounds = edges.filter(link => link.to === path).map(({ from, reltype, gapMinutes }) =>
+          (reltype.startsWith('FINISH') ? end(from) : starts.get(from)!) + gapMinutes - (reltype.endsWith('FINISH') ? length : 0));
+        starts.set(path, (bounds.length ? Math.max(...bounds) : start) + (path === held ? by : 0));
+      }
+      return { starts, end: Math.max(...tasks.map(task => end(task.path))) };
+    };
+    const planned = replay();
+    for (const { path } of tasks) {
+      const { totalFloat, freeFloat, critical } = nodes.get(path)!;
+      expect(replay(path, totalFloat).end).toBe(planned.end);
+      expect(replay(path, totalFloat + 1).end).toBeGreaterThan(planned.end);
+      expect(critical).toBe(totalFloat === 0);
+      const moves = (by: number) => { const { starts, end } = replay(path, by); return end > planned.end || tasks.some(task => task.path !== path && starts.get(task.path) !== planned.starts.get(task.path)); };
+      expect([moves(freeFloat), moves(freeFloat + 1)]).toEqual([false, true]);
+    }
+  }
+});
+
 /** A task as its path, calendar, and planned start and end. 2027-01-04 is a Monday. */
 type Planned = [string, { calendar: WorkingCalendar }, string, string];
 
@@ -502,10 +567,11 @@ describe('links between a day job and evenings', () => {
   });
 
   it('keeps a latest start before closing rather than at the next opening', () => {
-    // Starting on Tuesday at 09:00 would push Code off Monday evening.
+    // Starting on Tuesday at 09:00 would push Code off Monday evening. Test leaves Design room to finish.
     const result = across([
-      ['Design', studio, '2027-01-04T09:00', '2027-01-04T17:00'], ['Code', evenings, '2027-01-04T18:00', '2027-01-04T19:00']
-    ], [edge('Design', 'Code', 'STARTTOSTART')]);
+      ['Design', studio, '2027-01-04T09:00', '2027-01-04T17:00'], ['Code', evenings, '2027-01-04T18:00', '2027-01-04T19:00'],
+      ['Test', evenings, '2027-01-04T19:00', '2027-01-06T21:00']
+    ], [edge('Design', 'Code', 'STARTTOSTART'), edge('Code', 'Test')]);
     expect(result.late('Design')).toEqual(['2027-01-04T16:59', '2027-01-05T16:59']);
     expect(result.float('Design')).toEqual([479, 479]);
   });
@@ -619,6 +685,8 @@ it('replays every link in mixed plans and leaves no minute to spare', () => {
       .map(([from]) => edge(from, to, REL_TYPES[random(4)], gaps[random(gaps.length)])));
     const { nodes } = across(tasks, edges, round % 2 === 0);
     const calendars = new Map(tasks.map(([path, team]) => [path, team.calendar]));
+    const planEnd = Math.max(...[...nodes.values()].map(node => node.ef));
+    expect([...nodes.values()].some(node => node.critical)).toBe(true);
     const holds = (link: Edge, ps: number, pf: number, ss: number, sf: number) => {
       const bound = forwardBound(link, ps, pf, calendars.get(link.to)!);
       return (bound.field === 'start' ? ss : sf) >= bound.ms;
@@ -634,6 +702,7 @@ it('replays every link in mixed plans and leaves no minute to spare', () => {
         expect(holds(link, pred.ls, pred.lf, node.ls, node.lf)).toBe(true);
       }
       expect(workMinutesBetween(own, node.ls, node.lf)).toBe(length);
+      expect(node.lf).toBeLessThanOrEqual(planEnd);
       expect(node.freeFloat).toBeGreaterThanOrEqual(0);
       expect(node.totalFloat).toBeGreaterThanOrEqual(node.freeFloat);
       if (before.length) {
@@ -644,7 +713,7 @@ it('replays every link in mixed plans and leaves no minute to spare', () => {
       if (after.length) {
         const start = snapForward(own, node.ls + MIN);
         const finish = addWorkMinutes(own, start, length);
-        expect(after.every(({ link, node: s }) => holds(link, start, finish, s.ls, s.lf))).toBe(false);
+        expect(finish <= planEnd && after.every(({ link, node: s }) => holds(link, start, finish, s.ls, s.lf))).toBe(false);
       }
     }
   }
