@@ -11,11 +11,12 @@ import { barDurationDays, computeBars } from '../src/model/geometry';
 import { calendarDetail, calendarLabel } from '../src/render/calendar-label';
 import { DEFAULT_METRICS } from '../src/render/canvas';
 import { Closures } from '../src/render/closures';
+import { handoff } from '../src/render/handoff';
 import { buildRows, DEFAULT_LAYOUT, isShown, type Row } from '../src/render/layout';
 import { createTimescale, xOf } from '../src/render/timescale';
 import type { Palette } from '../src/render/theme';
 import { DEFAULT_SETTINGS } from '../src/settings/defaults';
-import type { GanttTask } from '../src/types';
+import type { Edge, GanttTask, ScheduleNode } from '../src/types';
 import { CATALOG } from './fixtures/tasks';
 import { evenings, shop, studio } from './fixtures/teams';
 import { at, geometry, work } from './fixtures/workshop';
@@ -124,7 +125,7 @@ describe('exports of different calendars', () => {
 
   it('counts CSV durations like the grid and names the calendar', () => {
     const csv = exportCsv(rows, bars, {
-      calendar: geometry.calendar, scheduleFor: () => null, varianceFor: () => null, minutesPerDay: 540
+      calendar: geometry.calendar, scheduleFor: () => null, varianceFor: () => null
     }).split('\n').map(line => line.split(','));
     const column = (name: string) => csv[0]!.indexOf(name);
     const cells = (title: string) => csv.filter(line => line[0] === title);
@@ -142,7 +143,7 @@ describe('exports of different calendars', () => {
   it('keeps the CSV columns unchanged while assignments are off', () => {
     const plain = chart(unassigned(tasks));
     const header = exportCsv(plain.rows, plain.bars, {
-      calendar: geometry.calendar, scheduleFor: () => null, varianceFor: () => null, minutesPerDay: 540
+      calendar: geometry.calendar, scheduleFor: () => null, varianceFor: () => null
     }).split('\n')[0];
     expect(header).toMatch(/,Blocked by$/);
   });
@@ -174,6 +175,45 @@ describe('explaining a task’s calendar', () => {
   });
 });
 
+describe('explaining a handoff', () => {
+  const design = work('Design', '2027-01-04', '2027-01-04', { calendar: studio });
+  const explain = (to: GanttTask, link: Partial<Edge> = {}, from = design) => {
+    const bars = computeBars([from, to], geometry);
+    return handoff({ from: from.path, to: to.path, uid: from.path, reltype: 'FINISHTOSTART', gapMinutes: 0, ...link },
+      { task: from, bar: bars.get(from.path)!, label: from.title }, { task: to, bar: bars.get(to.path)!, label: to.title }, geometry);
+  };
+  const timed = work('Code', '2027-01-04T18:00', '2027-01-04T19:00', { calendar: evenings });
+
+  it('names the hours that count and the first time the next task can use', () => {
+    expect(explain(timed)).toBe('Design finishes Mon 4 Jan 2027 17:00. Code can start from Mon 4 Jan 2027 18:00 on Evenings.');
+    expect(explain(timed, { gapMinutes: 120 })).toBe(
+      'Design finishes Mon 4 Jan 2027 17:00. The lag counts working hours on Evenings. Code can start from Mon 4 Jan 2027 20:00.');
+    expect(explain(timed, { gapMinutes: 1440 })).toContain('Code can start from Mon 18 Jan 2027 18:00.');
+    expect(explain(timed, { gapMinutes: -60, reltype: 'STARTTOSTART' })).toBe(
+      'Design starts Mon 4 Jan 2027 09:00. The lead counts working hours on Evenings. Code can start from Thu 31 Dec 2026 20:00.');
+  });
+
+  it('waits for a whole day when the next task has no time', () => {
+    const allDay = work('Code', '2027-01-04', '2027-01-04', { calendar: evenings });
+    expect(explain(allDay, { gapMinutes: 120 })).toContain('Code can start from Tue 5 Jan 2027 18:00.');
+  });
+
+  it('gives a finish that is not before the other task’s', () => {
+    expect(explain(timed, { reltype: 'FINISHTOFINISH' })).toContain('Code can finish from Mon 4 Jan 2027 18:01 on Evenings.');
+  });
+
+  it('keeps a milestone at the handoff itself', () => {
+    const agreed = work('Agreed', '2027-01-05', '2027-01-05', { calendar: evenings, timeEstimate: 0 });
+    expect(explain(agreed)).toContain('Agreed can start from Mon 4 Jan 2027 17:00 on Evenings.');
+  });
+
+  it('asks for a calendar instead of guessing, and stays quiet while assignments are off', () => {
+    expect(explain({ ...timed, calendar: unsettled })).toBe('Code needs a calendar before this handoff can be worked out.');
+    expect(explain(timed, {}, { ...design, calendar: unsettled })).toBe('Design needs a calendar before this handoff can be worked out.');
+    expect(explain(unassigned([timed])[0]!)).toBeNull();
+  });
+});
+
 describe('headless readers of a bar', () => {
   const settings = { ...DEFAULT_SETTINGS };
   const now = at('2027-01-04');
@@ -184,6 +224,35 @@ describe('headless readers of a bar', () => {
       tasks, settings, catalog: CATALOG, now, vaultPath: '/v', scopeDescription: 'all', totalInVault: 1
     }).tasks;
     expect(entry).toMatchObject({ durationMinutes: 360, durationDays: 2 });
+  });
+
+  it('reports float and conflicts in the waiting task’s working days', () => {
+    const after = (path: string) => [{ uid: path, path, reltype: 'FINISHTOSTART' as const }];
+    const tasks = [
+      work('Design', '2027-01-04', '2027-01-04', { calendar: studio }),
+      work('Code', '2027-01-04T18:00', '2027-01-04T21:00', { calendar: evenings, dependencies: after('Design') }),
+      work('Build', '2027-01-05', '2027-01-07', { calendar: shop, dependencies: after('Design') }),
+      work('Ship', '2027-01-07', '2027-01-07', { calendar: studio, dependencies: [...after('Code'), ...after('Build')] })
+    ];
+    const snapshot = buildSnapshot({ tasks, settings, catalog: CATALOG, now, vaultPath: '/v', scopeDescription: 'all', totalInVault: 4 });
+    const float = Object.fromEntries(snapshot.tasks.map(entry => [entry.title, [entry.floatDays, entry.critical]]));
+    expect(float).toEqual({ Design: [0, true], Code: [3, false], Build: [0, true], Ship: [0, true] });
+    expect(snapshot.problems.conflicts.map(entry => entry.overlapDays)).toEqual([1]);
+
+    // Tuesday and Wednesday evening are two of Code's days and less than one of Build's.
+    const early = [tasks[2]!, work('Code', '2027-01-05T18:00', '2027-01-05T21:00', { calendar: evenings, dependencies: after('Build') })];
+    expect(buildSnapshot({ tasks: early, settings, catalog: CATALOG, now, vaultPath: '/v', scopeDescription: 'all', totalInVault: 2 })
+      .problems.conflicts.map(entry => entry.overlapDays)).toEqual([2]);
+
+    const bars = computeBars(tasks, geometry);
+    const rows = buildRows(tasks, bars, { ...DEFAULT_LAYOUT, groupBy: 'none' }, byTitle).rows;
+    const csv = exportCsv(rows, bars, {
+      calendar: geometry.calendar, varianceFor: () => null,
+      scheduleFor: () => ({ totalFloat: 540, critical: false }) as ScheduleNode
+    }).split('\n').map(line => line.split(','));
+    const column = csv[0]!.indexOf('Total float (working days)');
+    expect(csv.slice(1).map(line => [line[0], line[column]])).toEqual(
+      [['Build', '1.13'], ['Code', '3.00'], ['Design', '1.13'], ['Ship', '1.13']]);
   });
 
   it('checks an all-day start against the hours the task keeps', () => {

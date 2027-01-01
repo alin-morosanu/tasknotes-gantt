@@ -193,12 +193,15 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
   });
 
   const { edges, dangling } = buildEdges(tasks);
+  const byPath = new Map(tasks.map((t) => [t.path, t]));
+  const calendarFor = (path: TaskPath) => calendarOf(byPath.get(path), cal);
   const schedule = computeSchedule({
     bars,
     edges,
     calendar: cal,
+    calendarFor,
     workingDayScheduling: settings.workingDayScheduling,
-    labelFor: (path) => tasks.find((t) => t.path === path)?.title ?? path
+    labelFor: (path) => byPath.get(path)?.title ?? path
   });
 
   const capacity = computeCapacity(tasks, bars, {
@@ -212,7 +215,7 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
   const excluded = new Set<TaskPath>();
   for (const cycle of schedule.cycles) for (const m of cycle.members) excluded.add(m);
 
-  const snapshotTasks = buildTaskList(tasks, bars, schedule, ids, cal, perDay, settings, catalog);
+  const snapshotTasks = buildTaskList(tasks, bars, schedule, ids, cal, settings, catalog);
   const timeline = timelineOf(bars);
 
   return {
@@ -253,7 +256,7 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
         task: ref(v.edge.to),
         blockedBy: ref(v.edge.from),
         type: v.edge.reltype,
-        overlapDays: round(v.overlapMinutes / perDay),
+        overlapDays: round(v.overlapMinutes / minutesPerDay(normalizeCalendar(calendarFor(v.edge.to)))),
         message: v.message
       })),
       cycles: schedule.cycles.map((c) => c.members.map(ref))
@@ -305,7 +308,6 @@ function buildTaskList(
   schedule: ReturnType<typeof computeSchedule>,
   ids: IdMap,
   cal: WorkingCalendar,
-  perDay: number,
   settings: GanttSettings,
   catalog: TaskNotesCatalog
 ): SnapshotTask[] {
@@ -356,7 +358,7 @@ function buildTaskList(
           if (dep.path === null || !known.has(dep.path)) entry.unresolved = true;
           return entry;
         }),
-        floatDays: node ? Number((node.totalFloat / perDay).toFixed(2)) : null,
+        floatDays: node ? Number((node.totalFloat / minutesPerDay(own)).toFixed(2)) : null,
         critical: node?.critical ?? false
       };
 

@@ -354,6 +354,7 @@ export class TaskGrid {
           cell.setText(days < 0.05 ? '0' : days.toFixed(days < 10 ? 1 : 0));
           if (days < 0.05) cell.addClass('is-critical');
         }
+        if (days !== null && calendar) cell.title = `Counted in working days on ${calendar.name}`;
       }
     }
 

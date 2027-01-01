@@ -1,6 +1,8 @@
 import type { Edge } from '../types';
+import { MINUTE_MS } from './dates';
 import {
   addWorkMinutes,
+  snapForward,
   subWorkMinutes,
   workMinutesBetween,
   type WorkingCalendar
@@ -24,6 +26,9 @@ export interface Bound {
 /**
  * The earliest bound an edge places on its successor, given the predecessor's early
  * dates. `gapMinutes` is lag when positive and lead when negative.
+ *
+ * `cal` is the SUCCESSOR's calendar, here and in the reverse: the receiving task waits
+ * out a delay in its own working hours.
  */
 export function forwardBound(
   edge: Edge,
@@ -66,6 +71,29 @@ export function backwardBound(
 }
 
 /**
+ * The latest predecessor time that still satisfies `forwardBound`, when the two tasks
+ * may keep different hours.
+ *
+ * `backwardBound` stops a lead at the receiving team's closing time. Until that team
+ * reopens the clock is not running, so the predecessor may keep working for free. On one
+ * calendar both answers are the same moment of work. On two they can be a day apart.
+ */
+export function latestBound(
+  edge: Edge,
+  succLateStart: number,
+  succLateFinish: number,
+  cal: WorkingCalendar
+): Bound {
+  const bound = backwardBound(edge, succLateStart, succLateFinish, cal);
+  if (edge.gapMinutes >= 0) return bound;
+  const limit = edge.reltype === 'FINISHTOSTART' || edge.reltype === 'STARTTOSTART' ? succLateStart : succLateFinish;
+  const reopened = snapForward(cal, bound.ms);
+  // A limit in closed time replays as the opening after it. Stay one minute inside.
+  return { field: bound.field, ms: addWorkMinutes(cal, reopened, edge.gapMinutes) <= limit
+    ? reopened : snapForward(cal, bound.ms - MINUTE_MS) };
+}
+
+/**
  * Resolve forward bounds into an early start.
  *
  * A finish bound is converted by walking back the task's own duration, so both kinds
@@ -103,7 +131,7 @@ export function resolveLateFinish(
 /** A plan that contradicts its own dependencies. */
 export interface Violation {
   edge: Edge;
-  /** Working minutes by which the successor is too early. Always positive. */
+  /** Minutes of the successor's working time by which it is too early. Never negative. */
   overlapMinutes: number;
   message: string;
 }

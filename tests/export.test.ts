@@ -42,8 +42,7 @@ function barsFor(rows: readonly Row[]): Map<TaskPath, Bar> {
 const csvOptions = {
   calendar: DEFAULT_CALENDAR,
   scheduleFor: () => null,
-  varianceFor: () => null,
-  minutesPerDay: 480
+  varianceFor: () => null
 };
 
 describe('csvField', () => {

@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Bar, Edge, RelType, TaskPath } from '../src/types';
-import { DEFAULT_CALENDAR, workMinutesBetween } from '../src/model/calendar';
-import { parseTaskDate, startOfNextDay, startOfDay } from '../src/model/dates';
+import {
+  addWorkMinutes, DEFAULT_CALENDAR, snapBackward, snapForward, workMinutesBetween, type WorkingCalendar
+} from '../src/model/calendar';
+import { forwardBound, latestBound } from '../src/model/constraints';
+import { formatTaskDate, parseTaskDate, startOfNextDay, startOfDay } from '../src/model/dates';
 import { computeSchedule, criticalEdges, violationsByTask } from '../src/model/schedule';
+import { REL_TYPES } from '../src/types';
+import { evenings, shop, studio } from './fixtures/teams';
 
 const at = (s: string) => parseTaskDate(s)!.ms;
 const cal = DEFAULT_CALENDAR;
@@ -336,8 +341,6 @@ describe('empty input', () => {
   });
 });
 
-void MIN;
-
 describe('independent plans', () => {
   it('measures float against each chain’s own end, not the latest task anywhere', () => {
     const result = schedule(
@@ -385,4 +388,265 @@ describe('independent plans', () => {
     );
     expect(result.nodes.get('short')?.totalFloat).toBeGreaterThan(0);
   });
+});
+
+/** A task as its path, calendar, and planned start and end. 2027-01-04 is a Monday. */
+type Planned = [string, { calendar: WorkingCalendar }, string, string];
+
+function across(tasks: Planned[], edges: Edge[], workingDayScheduling = true) {
+  const calendars = new Map(tasks.map(([path, team]) => [path, team.calendar]));
+  const bars = new Map(tasks.map(([path, , start, end]) => [path, { ...bar(path, '2027-01-04', '2027-01-04'), startMs: at(start), endMs: at(end) }]));
+  const result = computeSchedule({
+    bars, edges, calendar: cal, workingDayScheduling, calendarFor: path => calendars.get(path)!
+  });
+  const show = (ms: number) => formatTaskDate(ms, false);
+  return {
+    ...result,
+    early: (path: string) => [result.nodes.get(path)!.es, result.nodes.get(path)!.ef].map(show),
+    late: (path: string) => [result.nodes.get(path)!.ls, result.nodes.get(path)!.lf].map(show),
+    float: (path: string) => [result.nodes.get(path)!.totalFloat, result.nodes.get(path)!.freeFloat]
+  };
+}
+
+describe('the studio and workshop handoff', () => {
+  const plan = (build: typeof shop, gap = 0) => across([
+    ['Design', studio, '2026-12-31T09:00', '2026-12-31T17:00'],
+    ['Build', build, '2027-01-04T09:00', '2027-01-04T17:00'],
+    ['Review', studio, '2027-01-05T09:00', '2027-01-05T17:00']
+  ], [edge('Design', 'Build', 'FINISHTOSTART', gap), edge('Build', 'Review')]);
+
+  it('lets the workshop start on the Saturday after a shared Friday holiday', () => {
+    const result = plan(shop);
+    expect(result.early('Build')).toEqual(['2027-01-02T09:00', '2027-01-02T17:00']);
+    expect(result.early('Review')).toEqual(['2027-01-04T09:00', '2027-01-04T17:00']);
+    for (const path of ['Design', 'Build', 'Review']) {
+      expect(result.float(path)).toEqual([0, 0]);
+      expect(result.late(path)).toEqual(result.early(path));
+    }
+    expect([...result.critical]).toEqual(['Design', 'Build', 'Review']);
+  });
+
+  it('moves both later tasks when Build is overridden to the studio', () => {
+    const result = plan(studio);
+    expect(result.early('Build')).toEqual(['2027-01-04T09:00', '2027-01-04T17:00']);
+    expect(result.early('Review')).toEqual(['2027-01-05T09:00', '2027-01-05T17:00']);
+    expect(result.critical.size).toBe(3);
+  });
+
+  it('counts a two-hour lag in the workshop’s hours', () => {
+    const result = plan(shop, 120);
+    expect(result.early('Build')).toEqual(['2027-01-02T11:00', '2027-01-04T11:00']);
+    // The studio's Friday holiday and weekend are no help to it. It still has to finish on Thursday.
+    expect(result.late('Design')[1]).toBe('2026-12-31T17:00');
+    expect(result.critical.size).toBe(3);
+  });
+});
+
+describe('links between a day job and evenings', () => {
+  it.each([
+    [0, '2027-01-04T17:00', '2027-01-04T18:00'],
+    [120, '2027-01-04T20:00', '2027-01-04T20:00'],
+    [180, '2027-01-04T21:00', '2027-01-05T18:00'],
+    [1440, '2027-01-14T21:00', '2027-01-18T18:00']
+  ])('separates a %i minute delay from the first legal start', (gap, bound, start) => {
+    const link = edge('Design', 'Code', 'FINISHTOSTART', gap);
+    expect(forwardBound(link, at('2027-01-04T09:00'), at('2027-01-04T17:00'), evenings.calendar))
+      .toEqual({ field: 'start', ms: at(bound) });
+    const result = across([
+      ['Design', studio, '2027-01-04T09:00', '2027-01-04T17:00'], ['Code', evenings, '2027-01-04T18:00', '2027-01-04T19:00']
+    ], [link]);
+    expect(result.early('Code')[0]).toBe(start);
+    expect(result.late('Design')[1]).toBe('2027-01-04T17:00');
+    expect(result.critical.size).toBe(2);
+  });
+
+  // Design runs Tuesday 09:00-17:00. Code needs one three-hour evening.
+  it.each<[RelType, number, string, string]>([
+    ['FINISHTOSTART', 0, '2027-01-05T18:00', '2027-01-05T21:00'],
+    ['FINISHTOSTART', -60, '2027-01-04T20:00', '2027-01-05T20:00'],
+    ['STARTTOSTART', 0, '2027-01-05T18:00', '2027-01-05T21:00'],
+    ['STARTTOSTART', 60, '2027-01-05T19:00', '2027-01-06T19:00'],
+    // Monday 21:00 would be before Design finishes, so some work has to follow on Tuesday.
+    ['FINISHTOFINISH', 0, '2027-01-04T18:01', '2027-01-05T18:01'],
+    ['FINISHTOFINISH', 120, '2027-01-04T20:00', '2027-01-05T20:00'],
+    ['STARTTOFINISH', 0, '2027-01-04T18:01', '2027-01-05T18:01'],
+    ['STARTTOFINISH', -60, '2026-12-31T20:00', '2027-01-04T20:00']
+  ])('places the receiving task for %s %i', (type, gap, start, finish) => {
+    for (const workingDayScheduling of [false, true]) {
+      const result = across([
+        ['Design', studio, '2027-01-05T09:00', '2027-01-05T17:00'], ['Code', evenings, '2027-01-04T18:00', '2027-01-04T21:00']
+      ], [edge('Design', 'Code', type, gap)], workingDayScheduling);
+      expect(result.early('Code')).toEqual([start, finish]);
+    }
+  });
+
+  it('lets the first task use its own day while the evenings are closed', () => {
+    // A one-hour lead from Tuesday 17:00 is Monday 20:00. Stopping the reverse pass at
+    // Monday's close would ask Design to finish a day early.
+    const result = across([
+      ['Design', studio, '2027-01-05T09:00', '2027-01-05T17:00'], ['Code', evenings, '2027-01-04T18:00', '2027-01-04T21:00']
+    ], [edge('Design', 'Code', 'FINISHTOSTART', -60)]);
+    expect(result.late('Design')).toEqual(['2027-01-05T09:00', '2027-01-05T17:00']);
+    expect(result.float('Design')).toEqual([0, 0]);
+  });
+
+  it('stays a minute inside a limit that falls in closed time', () => {
+    // 21:00 is closing time, and the last minute of Monday's shift is worth an hour's lead.
+    for (const [type, field] of [['STARTTOSTART', 'start'], ['FINISHTOSTART', 'finish']] as const) {
+      const link = edge('Design', 'Code', type, -60);
+      const bound = latestBound(link, at('2027-01-04T21:00'), at('2027-01-06T21:00'), evenings.calendar);
+      expect(bound).toEqual({ field, ms: at('2027-01-05T18:59') });
+      expect(forwardBound(link, bound.ms, bound.ms, evenings.calendar).ms).toBe(at('2027-01-04T20:59'));
+      expect(forwardBound(link, bound.ms + MIN, bound.ms + MIN, evenings.calendar).ms).toBe(at('2027-01-05T18:00'));
+    }
+  });
+
+  it('keeps a latest start before closing rather than at the next opening', () => {
+    // Starting on Tuesday at 09:00 would push Code off Monday evening.
+    const result = across([
+      ['Design', studio, '2027-01-04T09:00', '2027-01-04T17:00'], ['Code', evenings, '2027-01-04T18:00', '2027-01-04T19:00']
+    ], [edge('Design', 'Code', 'STARTTOSTART')]);
+    expect(result.late('Design')).toEqual(['2027-01-04T16:59', '2027-01-05T16:59']);
+    expect(result.float('Design')).toEqual([479, 479]);
+  });
+
+  it('counts a start outside a task’s hours from its next opening', () => {
+    const result = across([
+      ['Code', evenings, '2027-01-04T13:00', '2027-01-04T21:00'], ['Test', studio, '2027-01-05T09:00', '2027-01-05T17:00']
+    ], [edge('Code', 'Test', 'STARTTOSTART')]);
+    expect(result.early('Code')[0]).toBe('2027-01-04T18:00');
+    expect(result.early('Test')[0]).toBe('2027-01-05T09:00');
+  });
+
+  it('leaves a milestone at the exact handoff', () => {
+    const result = across([
+      ['Design', studio, '2027-01-04T09:00', '2027-01-04T17:00'], ['Agreed', evenings, '2027-01-04T18:00', '2027-01-04T18:00'],
+      ['Code', evenings, '2027-01-04T18:00', '2027-01-04T19:00']
+    ], [edge('Design', 'Agreed'), edge('Agreed', 'Code')]);
+    expect(result.early('Agreed')).toEqual(['2027-01-04T17:00', '2027-01-04T17:00']);
+  });
+});
+
+describe('float across calendars', () => {
+  // Design forks into two evenings of Code and three days of Build. Ship joins them.
+  const fork: Planned[] = [
+    ['Design', studio, '2027-01-04T09:00', '2027-01-04T17:00'],
+    ['Code', evenings, '2027-01-04T18:00', '2027-01-04T21:00'],
+    ['Test', evenings, '2027-01-05T18:00', '2027-01-05T21:00'],
+    ['Build', shop, '2027-01-05T09:00', '2027-01-07T17:00'],
+    ['Ship', studio, '2027-01-08T09:00', '2027-01-08T17:00']
+  ];
+  const links = [edge('Design', 'Code'), edge('Code', 'Test'), edge('Design', 'Build'), edge('Test', 'Ship'), edge('Build', 'Ship')];
+
+  it('measures both floats in the minutes of the task that can slip', () => {
+    const result = across(fork, links);
+    expect([...result.critical]).toEqual(['Design', 'Build', 'Ship']);
+    // Wednesday and Thursday evening are spare: two three-hour shifts, not two days.
+    expect(result.float('Test')).toEqual([360, 360]);
+    expect(result.float('Code')).toEqual([360, 0]);
+    expect(result.late('Test')).toEqual(['2027-01-07T18:00', '2027-01-07T21:00']);
+  });
+
+  it('keeps every other plan, its end date and its loops out of it', () => {
+    const other: Planned[] = [
+      ['One', studio, '2027-03-01T09:00', '2027-03-01T17:00'], ['Two', studio, '2027-03-02T09:00', '2027-03-02T17:00'],
+      ['Alone', shop, '2027-06-01T09:00', '2027-06-01T17:00'],
+      ['Loop', shop, '2027-01-04T09:00', '2027-01-04T17:00'], ['Back', evenings, '2027-01-04T18:00', '2027-01-04T21:00']
+    ];
+    const result = across([...fork, ...other], [...links, edge('One', 'Two'), edge('Loop', 'Back'), edge('Back', 'Loop')]);
+    for (const [path, node] of across(fork, links).nodes) expect(result.nodes.get(path)).toEqual(node);
+    expect(result.float('One')).toEqual([0, 0]);
+    expect(result.critical.has('Two')).toBe(true);
+    expect(result.critical.has('Alone')).toBe(false);
+    expect(result.nodes.has('Loop')).toBe(false);
+    expect(result.cycles).toHaveLength(1);
+  });
+
+  it('does not change a plan that stays on one calendar', () => {
+    // Weekend work is where the two calculations differ. These are the 0.3.6 results.
+    const weekend: Planned[] = [
+      ['a', studio, '2027-01-09T09:00', '2027-01-11T17:00'], ['b', studio, '2027-01-04T09:00', '2027-01-04T17:00']
+    ];
+    for (const workingDayScheduling of [false, true]) {
+      const result = across(weekend, [edge('a', 'b', 'STARTTOFINISH')], workingDayScheduling);
+      expect(result.early('a')).toEqual(['2027-01-09T09:00', '2027-01-11T17:00']);
+      expect(result.early('b')).toEqual(['2027-01-08T09:00', '2027-01-08T17:00']);
+      // The same link from a mixed plan waits for Saturday, then finishes on Monday.
+      const [, b] = weekend;
+      const mixed = across([['a', shop, '2027-01-09T09:00', '2027-01-09T17:00'], b!], [edge('a', 'b', 'STARTTOFINISH')], workingDayScheduling);
+      expect(mixed.early('b')).toEqual(['2027-01-08T09:01', '2027-01-11T09:01']);
+    }
+  });
+});
+
+describe('conflicts across calendars', () => {
+  const conflict = (team: typeof studio, start: string, finish: string) => across([
+    ['Cut', shop, '2027-01-08T09:00', '2027-01-09T17:00'], ['Draw', team, start, finish]
+  ], [edge('Cut', 'Draw')]).violations.map(v => v.overlapMinutes);
+
+  it('measures the overlap in the waiting task’s hours, from its written dates', () => {
+    // Cut finishes on Saturday. The studio loses Friday, the workshop Friday and Saturday.
+    expect(conflict(studio, '2027-01-08T09:00', '2027-01-08T17:00')).toEqual([480]);
+    expect(conflict(shop, '2027-01-08T09:00', '2027-01-08T17:00')).toEqual([960]);
+    expect(conflict(studio, '2027-01-11T09:00', '2027-01-11T17:00')).toEqual([]);
+  });
+
+  it('reports the wrong order even when no working time overlaps', () => {
+    expect(conflict(evenings, '2027-01-09T10:00', '2027-01-11T21:00')).toEqual([0]);
+  });
+});
+
+it('replays every link in mixed plans and leaves no minute to spare', () => {
+  let seed = 7;
+  const random = (below: number) => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % below;
+  };
+  const teams = [studio, shop, evenings];
+  const gaps = [0, 0, 60, 180, 480, -1, -60, -180, -480];
+  let replayed = 0;
+  for (let round = 0; round < 150; round++) {
+    // Three tasks always bring all three calendars. The rest vary.
+    const tasks = Array.from({ length: 3 + random(3) }, (_, i): Planned => {
+      const team = teams[i < 3 ? i : random(3)]!;
+      const start = at(`2027-03-${String(20 + random(10))}T${String(8 + random(12)).padStart(2, '0')}:00`);
+      const end = addWorkMinutes(team.calendar, start, [37, 60, 180, 480, 960][random(5)]!);
+      return [`t${i}`, team, formatTaskDate(start, false), formatTaskDate(end, false)];
+    });
+    const edges = tasks.flatMap(([to], i) => tasks.slice(0, i).filter((_, j) => j === i - 1 || random(3) === 0)
+      .map(([from]) => edge(from, to, REL_TYPES[random(4)], gaps[random(gaps.length)])));
+    const { nodes } = across(tasks, edges, round % 2 === 0);
+    const calendars = new Map(tasks.map(([path, team]) => [path, team.calendar]));
+    const holds = (link: Edge, ps: number, pf: number, ss: number, sf: number) => {
+      const bound = forwardBound(link, ps, pf, calendars.get(link.to)!);
+      return (bound.field === 'start' ? ss : sf) >= bound.ms;
+    };
+    for (const [path, node] of nodes) {
+      const own = calendars.get(path)!;
+      const length = workMinutesBetween(own, node.es, node.ef);
+      const before = edges.filter(link => link.to === path).map(link => ({ link, node: nodes.get(link.from)! }));
+      const after = edges.filter(link => link.from === path).map(link => ({ link, node: nodes.get(link.to)! }));
+      for (const { link, node: pred } of before) {
+        replayed++;
+        expect(holds(link, pred.es, pred.ef, node.es, node.ef)).toBe(true);
+        expect(holds(link, pred.ls, pred.lf, node.ls, node.lf)).toBe(true);
+      }
+      expect(workMinutesBetween(own, node.ls, node.lf)).toBe(length);
+      expect(node.freeFloat).toBeGreaterThanOrEqual(0);
+      expect(node.totalFloat).toBeGreaterThanOrEqual(node.freeFloat);
+      if (before.length) {
+        const finish = snapBackward(own, node.ef - MIN);
+        const start = addWorkMinutes(own, finish, -length);
+        expect(before.every(({ link, node: p }) => holds(link, p.es, p.ef, start, finish))).toBe(false);
+      }
+      if (after.length) {
+        const start = snapForward(own, node.ls + MIN);
+        const finish = addWorkMinutes(own, start, length);
+        expect(after.every(({ link, node: s }) => holds(link, start, finish, s.ls, s.lf))).toBe(false);
+      }
+    }
+  }
+  expect(replayed).toBeGreaterThan(400);
 });

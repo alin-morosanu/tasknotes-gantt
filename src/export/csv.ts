@@ -2,7 +2,7 @@ import type { Bar, GanttTask, ScheduleNode, TaskPath } from '../types';
 import type { Row } from '../render/layout';
 import { formatTaskDate, startOfDay } from '../model/dates';
 import { barDurationDays } from '../model/geometry';
-import { calendarOf, type WorkingCalendar } from '../model/calendar';
+import { calendarOf, minutesPerDay, normalizeCalendar, type WorkingCalendar } from '../model/calendar';
 import { calendarSource } from '../render/calendar-label';
 import type { Variance } from '../model/baseline';
 
@@ -18,7 +18,6 @@ export interface CsvOptions {
   calendar: WorkingCalendar;
   scheduleFor: (path: TaskPath) => ScheduleNode | null;
   varianceFor: (path: TaskPath) => Variance | null;
-  minutesPerDay: number;
 }
 
 /** Quote a field for CSV, doubling any embedded quotes. */
@@ -79,6 +78,7 @@ export function exportCsv(
     const bar = bars.get(task.path);
     const node = options.scheduleFor(task.path);
     const variance = options.varianceFor(task.path);
+    const own = normalizeCalendar(calendarOf(task, options.calendar));
 
     lines.push(
       [
@@ -93,10 +93,10 @@ export function exportCsv(
         task.scheduled === null ? 'yes' : 'no',
         bar ? dateCell(bar.endMs) : '',
         task.due === null ? 'yes' : 'no',
-        bar ? barDurationDays(bar, calendarOf(task, options.calendar)).toFixed(2) : '',
+        bar ? barDurationDays(bar, own).toFixed(2) : '',
         task.timeEstimate ?? '',
         task.progress === null ? '' : Math.round(task.progress * 100),
-        node ? (node.totalFloat / options.minutesPerDay).toFixed(2) : '',
+        node ? (node.totalFloat / minutesPerDay(own)).toFixed(2) : '',
         node ? (node.critical ? 'yes' : 'no') : '',
         (task.extra['ganttBaselineStart'] as string) ?? '',
         (task.extra['ganttBaselineEnd'] as string) ?? '',

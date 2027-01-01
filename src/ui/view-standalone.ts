@@ -15,7 +15,6 @@ import {
 import { exportSvg, graphicSizeProblem } from '../export/svg';
 import { exportCsv } from '../export/csv';
 import { exportMermaid, mermaidCodeBlock } from '../export/mermaid';
-import { minutesPerDay } from '../model/calendar';
 import { calendarFrom } from '../settings/defaults';
 import { Notice } from 'obsidian';
 import type { GanttSettings } from '../settings/defaults';
@@ -192,8 +191,7 @@ export class GanttStandaloneView extends ItemView {
           exportCsv(snapshot.rows, snapshot.bars, {
             calendar: calendarFrom(settings),
             scheduleFor: snapshot.scheduleFor,
-            varianceFor: snapshot.varianceFor,
-            minutesPerDay: minutesPerDay(calendarFrom(settings))
+            varianceFor: snapshot.varianceFor
           })
         );
         break;

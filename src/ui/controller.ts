@@ -5,9 +5,10 @@ import { buildAdjacency, buildEdges, detectCycles, linkPreviewGraph, wouldCreate
 import { hourRange } from '../render/bar-label';
 import { calendarDetail, calendarLabel } from '../render/calendar-label';
 import { Closures } from '../render/closures';
+import { handoff } from '../render/handoff';
 import { computeBars, projectBar, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
-import { calendarOf, calendarsUsed, minutesPerDay, type TaskCalendar } from '../model/calendar';
+import { calendarOf, calendarsUsed, minutesPerDay, normalizeCalendar, type TaskCalendar } from '../model/calendar';
 import { editReference, editStep, dragSteps, dragThreshold, type EditStep } from '../model/minute-move';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
@@ -288,7 +289,7 @@ export class GanttController {
     this.inspector = new DependencyInspector(this.rootEl, (paths) => {
       this.grid.setConnected(paths);
       this.requestRender();
-    });
+    }, (edge, labels) => this.explainLink(edge, labels));
     this.footer = new DailyFooter(this.rootEl);
     this.canvas = this.timelineEl.createEl('canvas', { cls: 'tng-canvas' });
     this.resizeObserver = new ResizeObserver(() => this.requestRender());
@@ -784,11 +785,11 @@ export class GanttController {
 
     const built = buildEdges(tasks);
     this.edges = built.edges;
-    this.inspector.setTasks(tasks, this.edges);
 
     const paths = tasks.map((t) => t.path);
     this.adjacency = buildAdjacency(paths, this.edges);
     this.cycles = detectCycles(paths, this.adjacency).map((c) => c.members);
+    this.inspector.setTasks(tasks, this.edges);
 
     this.runSchedule();
     this.rebuildRows();
@@ -892,10 +893,12 @@ export class GanttController {
    */
   private runSchedule(): void {
     const tasks = new Map(this.tasks.map(t => [t.path, t]));
+    const standard = calendarFrom(this.host.settings);
     const result = computeSchedule({
       bars: this.bars,
       edges: this.edges,
-      calendar: calendarFrom(this.host.settings),
+      calendar: standard,
+      calendarFor: path => calendarOf(tasks.get(path), standard),
       workingDayScheduling: this.host.settings.workingDayScheduling,
       labelFor: path => tasks.get(path)?.title ?? path
     });
@@ -905,6 +908,19 @@ export class GanttController {
     this.conflicts = this.host.settings.showViolations
       ? openConflicts(result.violations, tasks)
       : new Map();
+  }
+
+  /** Explain a link between tasks on their own calendars. A loop has no earliest date. */
+  private explainLink(edge: Edge, labels: ReadonlyMap<string, string>): string | null {
+    if (this.cycles.some(cycle => cycle.includes(edge.from) || cycle.includes(edge.to))) return null;
+    const end = (path: TaskPath) => {
+      const task = this.tasks.find(t => t.path === path);
+      const bar = this.bars.get(path);
+      return task && bar ? { task, bar, label: labels.get(path) ?? task.title } : null;
+    };
+    const from = end(edge.from);
+    const to = end(edge.to);
+    return from && to ? handoff(edge, from, to, this.geometry) : null;
   }
 
   get capacityResult(): CapacityResult | null {
@@ -1127,11 +1143,12 @@ export class GanttController {
     this.rootEl.style.setProperty('--tng-tasks-end', `${end}px`);
   }
 
-  /** Total float in working days, for the grid column. */
+  /** Total float in the task's own working days, for the grid column. */
   floatDaysFor(path: TaskPath): number | null {
     const node = this.schedule?.nodes.get(path);
     if (!node) return null;
-    const perDay = minutesPerDay(this.geometry.calendar);
+    const task = this.tasks.find(t => t.path === path);
+    const perDay = minutesPerDay(normalizeCalendar(calendarOf(task, this.geometry.calendar)));
     return perDay > 0 ? node.totalFloat / perDay : null;
   }
 
@@ -1269,7 +1286,8 @@ export class GanttController {
       ? `Select tasks. Space toggles a task. Left and right move the selection. ${selectionStep} Escape exits.`
       : 'Gantt chart. Use arrow keys to move between tasks.');
     this.selectionStatus.setText(this.inspector.selected
-      ? `Selected dependency. ${this.inspector.describe(this.inspector.selected)}`
+      ? [`Selected dependency. ${this.inspector.describe(this.inspector.selected)}`,
+        this.inspector.reason(this.inspector.selected)].filter(Boolean).join('. ')
       : this.selecting ? `${label}. ${this.selectedIds.size} selected.` : label);
     this.requestRender();
   }
@@ -2014,7 +2032,7 @@ export class GanttController {
       extras.push(
         node.critical
           ? 'On the critical path'
-          : `Float: ${days === null ? '?' : days.toFixed(1)} days`
+          : `Float: ${days === null ? '?' : days.toFixed(1)} days${calendar ? ` (${calendar.name})` : ''}`
       );
     }
     const variance = this.variances.get(row.id);

@@ -75,6 +75,7 @@ src/
     working-axis.ts     Map collapsed closed periods to shared coordinates.
     closures.ts         Closed time per row, shared between rows on one calendar.
     calendar-label.ts   A task's calendar and its source in words.
+    handoff.ts          Why a linked task waits, and its first usable time.
     layout.ts           Tasks -> rows; virtualization.
     canvas.ts           The painter, hit-testing, edge routing.
     theme.ts            Obsidian CSS variables -> a concrete palette.
@@ -219,6 +220,25 @@ and a median float of 0.
 A task with no dependencies is never critical: trivially so in a network of one, which
 is noise rather than information.
 
+### A handoff counts on the receiving calendar
+
+A task's duration and float use its own calendar. A lead or lag uses the calendar of the
+task that waits, in both passes and in the conflict check. With one calendar, Monday's
+close and Tuesday's opening are the same moment of work. With two, another task may be
+open between them, so a component that mixes calendars follows three extra rules:
+
+- A start or finish sits inside the task's own hours. A first task planned outside them
+  counts from its next opening. Its saved date is untouched.
+- Each result is checked against its links. When closed time breaks one, the task moves
+  by a minute, as `placeWork` callers already do. A finish that waits for 17:00 on a
+  day that opens at 18:00 lands at 18:01.
+- `latestBound` lets a predecessor run on while the receiving team is shut, because a
+  lead does not count down in closed time. `backwardBound` would stop at their close.
+
+A component on a single calendar skips all three and keeps its earlier results. Free
+float runs the same reverse step against the successors' early dates. `handoff` puts
+the calendar and first usable time into words for the dependency inspector.
+
 ### Two different questions about the schedule
 
 The CPM passes answer *what does the dependency network imply*. The violation check
@@ -271,8 +291,8 @@ index. Renames, deletions and settings changes drop everything. Pointer movement
 
 Bars, durations and baseline variance use the task's own calendar through `calendarOf`.
 A change of calendar can move an inferred end or the opening of an all-day date on the
-chart. It never rewrites a saved date. Critical path, cascades and capacity still
-calculate with the vault default.
+chart. It never rewrites a saved date. Cascades, repairs and capacity still calculate
+with the vault default.
 
 ### Rows differ, the date axis does not
 
