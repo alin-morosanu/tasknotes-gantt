@@ -9,6 +9,8 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.7] - 2027-01-01
+
 ### Added
 
 - Give each project its own working hours and holidays, with exceptions for
@@ -24,7 +26,7 @@ the release whose tag matches `manifest.json` exactly.
 - The CLI and MCP tools follow the same calendars. If a calendar change alters a
   plan after you check it, they refuse to apply it and list the differences.
   Use `tng validate --out` to save a checked proposal.
-- Try it with the [two-team example](https://github.com/alin-morosanu/tasknotes-gantt/blob/main/docs/examples/two-teams/README.md).
+- Try it with the [two-team example](https://github.com/alin-morosanu/tasknotes-gantt/blob/0.3.7/docs/examples/two-teams/README.md).
 
 ### Changed
 
@@ -253,7 +255,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.6...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.7...HEAD
+[0.3.7]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.6...0.3.7
 [0.3.6]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.5...0.3.6
 [0.3.5]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.4...0.3.5
 [0.3.4]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.3...0.3.4
