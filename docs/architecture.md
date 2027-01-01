@@ -236,6 +236,10 @@ latest task anywhere. On the reference vault that produced **2 critical tasks ou
 August 2027 deadline it had nothing to do with. Per-component gives 64 of 165 critical
 and a median float of 0.
 
+The end date caps every task, not only the last ones. A start-to-start link holds a
+predecessor's start and says nothing about its finish, and a lead lets it finish after
+its successor. Without the cap such a task could show float past the end of its own plan.
+
 A task with no dependencies is never critical: trivially so in a network of one, which
 is noise rather than information.
 
