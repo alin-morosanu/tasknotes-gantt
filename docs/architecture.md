@@ -101,6 +101,7 @@ src/
     proposal.ts         Proposal parsing and reference resolution.
     simulate.ts         Apply a proposal to an in-memory copy. Writes nothing.
     diff.ts             Before/after: errors, regressions, improvements.
+    basis.ts            What a plan was checked against, and whether it still holds.
     autoschedule.ts     Lay out a schedule forward, backward, or levelled.
 
 scripts/cli/            Node only. Never imported by the plugin bundle.
@@ -133,6 +134,24 @@ vault on its own. When `apply` writes, it writes the very simulation whose conse
 The MCP server re-reads the vault on every call. A cache would be faster and would
 eventually answer from a plan that no longer exists on disk, which is the one failure
 this whole design exists to prevent. Reading 1361 notes costs about 0.2 seconds.
+
+### A plan is only good for the calendars it was checked on
+
+A proposal names dates, but calendar notes decide how much work fits between them, and
+anyone can edit those before the plan is applied. While tasks follow their own calendars,
+an evaluation therefore produces a `basis`: for each task it places, the calendar's hours,
+the start, the end and the working time, plus the conflicts left on them. `schedule` puts
+it in the proposal and `tng validate --out` saves it. The MCP server also remembers the
+last check of each proposal in the session, only to compare with it.
+
+Applying evaluates the vault again. If a task would start, finish or hold work differently,
+or a new conflict appears, the plan is refused and the differences are listed. A calendar
+that changed without moving anything is only mentioned. The chart does the same after its
+confirmation dialog, by comparing the hours before and after the question. Undo proposals
+carry no basis, because they put saved values back whatever the calendars say now.
+
+One evaluation uses one instant throughout. A task without dates is drawn at today, and
+midnight must not look like a change.
 
 ## The data pipeline
 

@@ -36,6 +36,8 @@ export interface VaultData {
   catalog: TaskNotesCatalog;
   settings: GanttSettings;
   tasks: GanttTask[];
+  /** The calendars these notes resolve to, so a proposal that relinks one can be checked. */
+  calendars: TaskCalendars;
   /** Files that looked like tasks but could not be parsed, with the reason. */
   unreadable: { path: string; error: string }[];
 }
@@ -244,5 +246,5 @@ export function readVault(vaultPath: string): VaultData {
     }
   }
 
-  return { vaultPath: root, catalog, settings, tasks, unreadable };
+  return { vaultPath: root, catalog, settings, tasks, calendars, unreadable };
 }

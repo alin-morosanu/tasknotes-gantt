@@ -1,4 +1,5 @@
-import type { AgentSnapshot, SnapshotTask } from './snapshot';
+import { dateText, type AgentSnapshot, type SnapshotTask } from './snapshot';
+import type { PlanBasis } from './basis';
 import type { ProposalIssue } from './proposal';
 
 /**
@@ -31,16 +32,24 @@ export interface ValidationReport {
     overloadedDays: { before: number; after: number };
     criticalTasks: { before: number; after: number };
     projectEnd: { before: string | null; after: string | null };
+    /** Estimated hours that no day counts. Given only when there are some. */
+    unallocatedHours?: { before: number; after: number };
   };
-}
-
-function dateText(d: { date: string; origin: string }): string {
-  return d.origin === 'inferred' ? `~${d.date}` : d.date;
+  /** What apply will compare against. Save it with the proposal. */
+  basis?: PlanBasis;
 }
 
 function overloadedDays(snapshot: AgentSnapshot): number {
   return snapshot.resources.reduce((total, r) => total + r.overloadedDays, 0);
 }
+
+/** From the tasks, because a resource lane repeats work that several people share. */
+function unallocatedHours(snapshot: AgentSnapshot): number {
+  const minutes = snapshot.tasks.reduce((total, t) => total + (t.unallocatedMinutes ?? 0), 0);
+  return Math.round(minutes / 6) / 10;
+}
+
+const calendarText = ({ calendar }: SnapshotTask) => calendar ? calendar.name + (calendar.problem ? ' (placeholder)' : '') : '—';
 
 /** Compare one task before and after, field by field. */
 function changeFor(before: SnapshotTask, after: SnapshotTask): TaskChange | null {
@@ -51,6 +60,7 @@ function changeFor(before: SnapshotTask, after: SnapshotTask): TaskChange | null
 
   compare('start', dateText(before.start), dateText(after.start));
   compare('end', dateText(before.end), dateText(after.end));
+  compare('working calendar', calendarText(before), calendarText(after));
   compare('status', before.status, after.status);
   compare(
     'estimate',
@@ -138,6 +148,19 @@ export function buildReport(
     improvements.push(`Clears ${beforeOver - afterOver} day(s) of overload.`);
   }
 
+  const beforeLost = unallocatedHours(before);
+  const afterLost = unallocatedHours(after);
+  if (afterLost > beforeLost) {
+    regressions.push(`Leaves ${afterLost}h of estimates with no working time between their dates, up from ${beforeLost}h. No day counts them.`);
+  } else if (afterLost < beforeLost) {
+    improvements.push(`Finds working time for ${Math.round((beforeLost - afterLost) * 10) / 10}h of estimates that had none.`);
+  }
+
+  const unsettledBefore = new Set(before.unknowns.unsettledCalendars?.map((u) => u.task));
+  for (const { task, problem } of after.unknowns.unsettledCalendars ?? []) {
+    if (!unsettledBefore.has(task)) regressions.push(`Leaves ${task} without a calendar. ${problem}`);
+  }
+
   const beforeEnd = before.timeline.end;
   const afterEnd = after.timeline.end;
   if (beforeEnd !== null && afterEnd !== null && beforeEnd !== afterEnd) {
@@ -160,7 +183,12 @@ export function buildReport(
     const previous = beforeById.get(task.id);
     if (!previous) continue;
     const change = changeFor(previous, task);
-    if (change) changes.push(change);
+    if (!change) continue;
+    changes.push(change);
+    const problem = task.calendar?.problem;
+    if (problem && unsettledBefore.has(task.id)) {
+      neutral.push(`${task.id} needs a calendar, so its working time is a guess. ${problem}`);
+    }
   }
 
   // Ordered by operation, so the list reads in the same sequence as the proposal an
@@ -185,7 +213,8 @@ export function buildReport(
       cycles: { before: beforeCycles, after: afterCycles },
       overloadedDays: { before: beforeOver, after: afterOver },
       criticalTasks: { before: beforeCritical, after: afterCritical },
-      projectEnd: { before: beforeEnd, after: afterEnd }
+      projectEnd: { before: beforeEnd, after: afterEnd },
+      ...(beforeLost > 0 || afterLost > 0 ? { unallocatedHours: { before: beforeLost, after: afterLost } } : {})
     }
   };
   if (rationale !== undefined) report.rationale = rationale;
@@ -253,6 +282,8 @@ export function renderReport(report: ValidationReport): string {
   push(
     `| days over capacity | ${report.summary.overloadedDays.before} | ${report.summary.overloadedDays.after} |`
   );
+  const lost = report.summary.unallocatedHours;
+  if (lost) push(`| hours with no working time | ${lost.before} | ${lost.after} |`);
   push(
     `| tasks with no slack | ${report.summary.criticalTasks.before} | ${report.summary.criticalTasks.after} |`
   );

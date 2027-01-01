@@ -3,7 +3,9 @@ import manifest from '../../manifest.json';
 import type { RawDependency, RelType, TaskPath } from '../types';
 import { sameDependency, sameDependencyList, type DependencyLink } from '../model/dependencies';
 import type { TaskDatePatch, ReversiblePatch } from '../model/reschedule';
+import { calendarKey } from '../model/calendar';
 import { parseTaskDate } from '../model/dates';
+import { basename } from '../data/normalize';
 import { invertedDates, type GeometryOptions } from '../model/geometry';
 import type { TaskNotesBridge } from './tasknotes';
 import type { MutationContext, TaskNotesRuntimeApi } from './tasknotes-api';
@@ -91,9 +93,23 @@ export class GanttWriter {
     if (this.blocked()) return cancelled();
     if (options.confirmTimes || (!options.preconfirmed && patches.length > this.host.confirmThreshold())) {
       const label = options.confirmTimes ? 'Add clock times and apply changes?' : options.label;
+      // A calendar can be edited or synced while the question is open. The dates in it
+      // were worked out from the old hours, so they no longer have the user's approval.
+      const hours = () => patches.map(({ patch: { path } }) => {
+        const { calendar, dueDateInclusive } = this.host.dateOptions(path);
+        return `${calendarKey(calendar)} ${dueDateInclusive}`;
+      });
+      const shown = hours();
       const approved = await this.host.confirm(label, patches.map(p => options.confirmTimes
         ? `${p.patch.path} — ${p.description}` : p.description));
       if (!approved || this.blocked()) return cancelled();
+      const now = hours();
+      const moved = patches.filter((_, i) => now[i] !== shown[i]).map(({ patch }) => basename(patch.path));
+      if (moved.length) {
+        const names = moved.slice(0, 3).join(', ') + (moved.length > 3 ? ` and ${moved.length - 3} more` : '');
+        new Notice(`TaskNotes Gantt Planner: nothing was changed. The working calendar for ${names} changed while you were deciding. Check the new dates and try again.`);
+        return cancelled();
+      }
     }
     const edits = patches
       .filter(({ patch }) => patch.scheduled !== undefined || patch.due !== undefined)

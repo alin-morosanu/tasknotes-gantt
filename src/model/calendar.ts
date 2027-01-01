@@ -107,6 +107,15 @@ export function normalizeCalendar(cal: WorkingCalendar): WorkingCalendar {
 }
 
 /** Nominal size of a workday, used for duration labels and float. */
+/** Equal for calendars with the same hours and days off, whatever they are called. */
+export function calendarKey(cal: WorkingCalendar): string {
+  const { workdays, holidays } = normalizeCalendar(cal);
+  const text = JSON.stringify([workdays, shifts(cal).map(({ start, end }) => [start, end]), [...holidays].sort()]);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 export function minutesPerDay(cal: WorkingCalendar): number {
   return shifts(cal).reduce((total, shift) => total + shift.end - shift.start, 0);
 }

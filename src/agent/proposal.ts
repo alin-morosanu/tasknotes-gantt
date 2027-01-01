@@ -1,6 +1,7 @@
 import type { RelType, TaskNotesCatalog, TaskPath } from '../types';
 import { REL_TYPES } from '../types';
 import { parseDurationMinutes, parseTaskDate } from '../model/dates';
+import { readBasis, type PlanBasis } from './basis';
 import { resolveRef, type IdMap } from './ids';
 
 /**
@@ -75,6 +76,8 @@ export interface Proposal {
   /** Why. Carried through to the report and, later, the commit trail. */
   rationale?: string;
   operations: Operation[];
+  /** What the plan was checked against. Apply refuses it if that no longer holds. */
+  basis?: PlanBasis;
 }
 
 /** One operation with its references already resolved to vault paths. */
@@ -96,9 +99,10 @@ export interface ProposalIssue {
    * What kind of problem this is, where a caller needs to tell them apart.
    *
    * `cycle` is the one error a human may knowingly choose to accept — undoing a
-   * change that broke a loop necessarily puts the loop back.
+   * change that broke a loop necessarily puts the loop back. `stale` means the plan was
+   * checked against calendars or dates that have changed since.
    */
-  kind?: 'cycle';
+  kind?: 'cycle' | 'stale';
 }
 
 export interface ParsedProposal {
@@ -455,6 +459,16 @@ export function parseProposal(
   const rationale = input['rationale'];
   if (typeof rationale === 'string' && rationale.trim() !== '') {
     proposal.rationale = rationale.trim();
+  }
+  if (input['basis'] !== undefined) {
+    const basis = readBasis(input['basis']);
+    if (basis) proposal.basis = basis;
+    else {
+      errors.push({
+        operation: -1, message: '`basis` cannot be read, so this plan cannot be compared with the calendars now.',
+        hint: 'Use it exactly as it was given, or remove it and check the proposal again.'
+      });
+    }
   }
 
   return { proposal, resolved, errors };

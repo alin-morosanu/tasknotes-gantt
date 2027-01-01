@@ -1,4 +1,4 @@
-import type { AgentSnapshot, SnapshotTask } from './snapshot';
+import { dateText as date, type AgentSnapshot, type SnapshotCalendar, type SnapshotTask, type SnapshotTaskCalendar } from './snapshot';
 
 /**
  * A snapshot rendered for reading.
@@ -16,10 +16,6 @@ export interface BriefOptions {
   detail?: readonly string[];
   /** Omit the task table entirely, for a problems-only view. */
   summaryOnly?: boolean;
-}
-
-function date(d: { date: string; origin: string }): string {
-  return d.origin === 'inferred' ? `~${d.date}` : d.date;
 }
 
 function truncate(text: string, max: number): string {
@@ -46,6 +42,7 @@ export function renderBrief(snapshot: AgentSnapshot, options: BriefOptions = {})
       `A due date means end of that day: ${snapshot.calendar.dueDateInclusive ? 'yes' : 'no'}.`
   );
   push();
+  renderCalendars(snapshot, push);
 
   renderProblems(snapshot, push);
   renderUnknowns(snapshot, push);
@@ -58,6 +55,21 @@ export function renderBrief(snapshot: AgentSnapshot, options: BriefOptions = {})
   renderLegend(snapshot, push);
 
   return out.join('\n');
+}
+
+function hoursOf({ workdays, workingHours, hoursPerDay }: SnapshotCalendar): string {
+  return `${workdays.join(', ')}, ${workingHours.map((span) => span.replace('-', '–')).join(', ')} (${Math.round(hoursPerDay * 10) / 10}h/day)`;
+}
+
+function renderCalendars({ calendars }: AgentSnapshot, push: (line?: string) => void): void {
+  if (!calendars) return;
+  push('Tasks follow their own calendars. Durations, float and load use the hours of each task:');
+  push();
+  for (const c of calendars) {
+    const days = c.holidays.length > 0 ? `, ${c.holidays.length} day(s) off` : '';
+    push(`- **${c.name}**${c.note === null ? '' : ` (\`${c.note}\`)`}: ${hoursOf(c)}${days}. ${c.taskCount} task(s).`);
+  }
+  push();
 }
 
 function renderProblems(snapshot: AgentSnapshot, push: (line?: string) => void): void {
@@ -114,6 +126,11 @@ function renderUnknowns(snapshot: AgentSnapshot, push: (line?: string) => void):
     lines.push(
       `${u.tasksWithoutEstimate} task(s) have no time estimate. They contribute nothing to ` +
         'the resource totals, so those totals understate the real load.'
+    );
+  }
+  for (const { task, problem } of u.unsettledCalendars ?? []) {
+    lines.push(
+      `${task} needs a calendar. It is drawn on the vault default until then, and nothing moves it automatically. ${problem}`
     );
   }
   if (u.danglingDependencies.length > 0) {
@@ -222,8 +239,9 @@ function dependencyCell(task: SnapshotTask): string {
 function renderTable(snapshot: AgentSnapshot, push: (line?: string) => void): void {
   push('## Tasks');
   push();
-  push('| id | task | status | pri | start | end | est | float | blocked by |');
-  push('| --- | --- | --- | --- | --- | --- | --- | --- | --- |');
+  const own = snapshot.tasks.some((t) => t.calendar);
+  push(`| id | task | status | pri | start | end | est | float | blocked by |${own ? ' calendar |' : ''}`);
+  push(`| --- | --- | --- | --- | --- | --- | --- | --- | --- |${own ? ' --- |' : ''}`);
 
   for (const t of snapshot.tasks) {
     const flags = [t.critical ? '!' : '', t.milestone === true ? '◆' : ''].join('');
@@ -231,7 +249,8 @@ function renderTable(snapshot: AgentSnapshot, push: (line?: string) => void): vo
     const float = t.floatDays === null ? '—' : `${t.floatDays}d`;
     push(
       `| ${t.id}${flags} | ${truncate(t.title, 44)} | ${t.status} | ${t.priority} | ` +
-        `${date(t.start)} | ${date(t.end)} | ${estimate} | ${float} | ${dependencyCell(t)} |`
+        `${date(t.start)} | ${date(t.end)} | ${estimate} | ${float} | ${dependencyCell(t)} |` +
+        (t.calendar ? ` ${t.calendar.problem ? '?' : t.calendar.name} |` : '')
     );
   }
   push();
@@ -239,6 +258,12 @@ function renderTable(snapshot: AgentSnapshot, push: (line?: string) => void): vo
 
 function round(value: number): number {
   return Math.round(value * 10) / 10;
+}
+
+function calendarReason({ name, source, projects, problem }: SnapshotTaskCalendar): string {
+  if (problem) return `not settled. ${problem}`;
+  if (source === 'task') return `${name}, set on this task`;
+  return source === 'project' ? `${name}, from ${(projects ?? []).join(' and ')}` : `${name}, the vault default`;
 }
 
 function renderDetail(
@@ -260,6 +285,9 @@ function renderDetail(
     push(`- status: ${t.status}${t.done ? ' (complete)' : ''}, priority: ${t.priority}`);
     push(`- start: ${date(t.start)}, end: ${date(t.end)}, ${t.durationDays} working days`);
     if (t.estimateMinutes !== null) push(`- estimate: ${t.estimateMinutes} minutes`);
+    if (t.unallocatedMinutes) push(`- no working time between its dates for ${t.unallocatedMinutes} minutes`);
+    if (t.excessMinutes) push(`- ${t.excessMinutes} minutes do not fit between its dates`);
+    if (t.calendar) push(`- calendar: ${calendarReason(t.calendar)}`);
     if (t.progress !== null) push(`- progress: ${Math.round(t.progress * 100)}%`);
     if (t.projects.length > 0) push(`- projects: ${t.projects.join(', ')}`);
     if (t.contexts.length > 0) push(`- contexts: ${t.contexts.join(', ')}`);
@@ -279,6 +307,9 @@ function renderLegend(snapshot: AgentSnapshot, push: (line?: string) => void): v
   push('- `float` — working days the task can slip before it delays its plan. `—` means it is in a cycle and not scheduled.');
   push('- `blocked by` — ids this task waits for. `FS`/`SS`/`FF`/`SF` mark a relation other than finish-to-start; `?` means the link does not resolve.');
   push('- `too early by 0d` — the order is wrong but the overlap falls entirely on non-working days, so no actual work collides.');
+  if (snapshot.calendars || snapshot.unknowns.unsettledCalendars) {
+    push('- `calendar` — the working hours a task follows. `?` means it needs one. `est` can be more than fits between the dates.');
+  }
   push(
     `- statuses that mean done: ${
       snapshot.vocabulary.statuses
