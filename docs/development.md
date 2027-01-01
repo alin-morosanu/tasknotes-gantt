@@ -75,6 +75,10 @@ Shared fixtures:
   zero-estimate milestones, dangling project links and a missing title.
 - `tests/fixtures/workshop.ts` — a six-day calendar with lunch and a named holiday.
   [Workshop.md](examples/Workshop.md) contains the same calendar for a scratch vault.
+- `tests/fixtures/teams.ts` — tasks on a studio, a workshop and an evening calendar.
+
+`tests/example.test.ts` reads the notes in [the two-team example](examples/two-teams/README.md)
+and checks the dates its README promises. Change them together.
 
 ### Testing local time
 

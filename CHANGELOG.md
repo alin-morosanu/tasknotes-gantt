@@ -9,6 +9,37 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Added
+
+- Give each project its own working hours and holidays, with exceptions for
+  single tasks. Turn on **Project and task calendars** in settings. Shading,
+  dependencies, critical path, float, scheduling and workload then follow the
+  calendar of each task. If you leave it off, the chart shows the same dates,
+  float and workload as before.
+- See which calendar a task follows, and why, in its tooltip, its menu and the
+  CSV export. If the calendar is missing or unclear, the chart explains how to
+  fix it and automatic changes leave the task alone.
+- A day job and a side project count towards one daily limit per person. The
+  load chart also reports estimates that do not fit between their dates.
+- The CLI and MCP tools follow the same calendars. If a calendar change alters a
+  plan after you check it, they refuse to apply it and list the differences.
+  Use `tng validate --out` to save a checked proposal.
+- Try it with the [two-team example](https://github.com/alin-morosanu/tasknotes-gantt/blob/main/docs/examples/two-teams/README.md).
+
+### Changed
+
+- If the working calendar changes while the chart asks you to confirm an edit,
+  nothing is written. Check the new dates and try again.
+
+### Fixed
+
+- Generated plans, **Cascade** and **Reschedule** no longer leave a conflict that
+  they could have avoided. Before, whole-day dates could round a short delay
+  away. Some generated plans get different dates as a result, even with one
+  calendar. Dates you have already saved stay as they are.
+- **Level them** no longer moves work into time when nobody is working, or past
+  a link to a task that has to stay where it is.
+
 ## [0.3.6] - 2026-12-31
 
 ### Fixed

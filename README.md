@@ -20,6 +20,9 @@ the plan those fields already describe — and lets you change it by dragging.
   weekdays, split shifts and named holidays in Settings or use a
   [calendar note](docs/examples/Workshop.md). Choose separately whether automatic
   scheduling and manual edits skip time off.
+- **[Project and task calendars](docs/user-guide.md#giving-projects-and-tasks-their-own-calendars).**
+  Let each team or side project follow its own hours and holidays, with exceptions
+  for single tasks. Try the [two-team example](docs/examples/two-teams/README.md).
 - **Editing.** Hover over a bar to see its resize handles. Drag a handle to
   change the start or finish, or drag the centre to move the task. Drag a round
   connector dot or Shift-drag between bars to create a dependency.
