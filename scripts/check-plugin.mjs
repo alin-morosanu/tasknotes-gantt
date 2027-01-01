@@ -24,6 +24,8 @@ for (const file of ['main.js', 'manifest.json', 'styles.css', 'bin/tng.mjs', 'bi
 // Load the actual release bundle with just the host API, no Node globals or real vault.
 const commands = new Map();
 const cleanup = [];
+const intervals = [];
+const notices = [];
 class Plugin {
   manifest = manifest;
   loadData() { return Promise.resolve({}); }
@@ -38,16 +40,19 @@ class Plugin {
   registerBasesView(type, registration) { this.bases = type; this.basesOptions = registration.options; return true; }
   registerEvent() {}
   register(callback) { cleanup.push(callback); }
+  registerInterval(id) { cleanup.push(() => { intervals[id] = undefined; }); return id; }
 }
 class TFile { path = 'Example.md'; }
 class Component {}
 const obsidian = {
   Plugin, TFile, PluginSettingTab: Component, MarkdownRenderChild: Component,
-  BasesView: Component, Modal: Component, Notice: Component, ItemView: Component
+  BasesView: Component, Modal: Component, ItemView: Component,
+  Notice: class { constructor(text) { notices.push(text); } }
 };
 const bundle = { exports: {} };
 runInNewContext(readFileSync('main.js', 'utf8'), {
   module: bundle, exports: bundle.exports,
+  window: { setInterval: callback => intervals.push(callback) - 1, setTimeout, clearTimeout },
   require(name) {
     assert.equal(name, 'obsidian', 'Unexpected plugin runtime dependency: ' + name);
     return obsidian;
@@ -90,8 +95,46 @@ assert.equal(plugin.bridge.isWritable, false);
 assert.equal(plugin.readTasks().length, 1);
 await plugin.setBaseline();
 assert.equal(writes, 0, 'Read-only mode must prevent baseline changes');
+
+// TaskNotes can be switched on, updated or switched off while the planner keeps running.
+const tick = async () => {
+  for (const check of intervals) check?.();
+  await new Promise(resolve => setTimeout(resolve));
+};
+function taskNotes() {
+  const on = () => 'event';
+  const off = () => {};
+  const api = {
+    apiVersion: 1, hasCapability: () => true, lifecycle: { ready: async () => {}, on, off },
+    events: { listening: 0, on() { return ++this.listening; }, off() { this.listening--; } },
+    settings: { snapshot: () => ({}) }, model: { config: () => ({}) },
+    catalog: { statuses: () => [], priorities: () => [], userFields: () => [] }
+  };
+  return { api };
+}
+const told = notices.length;
+assert.ok(notices[0].includes('TaskNotes is not installed or not enabled.'));
+let refreshes = 0;
+plugin.onSettingsChange(() => refreshes++);
+const [before, quick, after] = [taskNotes(), taskNotes(), taskNotes()];
+// An update can finish between two checks, so TaskNotes is not always seen switched off.
+for (const [current, writable] of [[before, true], [quick, true], [undefined, false], [after, true]]) {
+  plugin.app.plugins = { plugins: current ? { tasknotes: current } : {} };
+  refreshes = 0;
+  await tick();
+  assert.equal(plugin.bridge.isWritable, writable, 'The planner should follow TaskNotes without a reload');
+  assert.equal(refreshes, 1, 'Open charts should show the change');
+  await tick();
+  assert.equal(refreshes, 1, 'Nothing changed, so nothing should be redrawn');
+}
+for (const old of [before, quick]) assert.equal(old.api.events.listening, 0, 'The old TaskNotes should have no listeners left');
+assert.equal(plugin.bridge.api, after.api);
+assert.ok(after.api.events.listening > 0);
+assert.equal(notices.length, told, 'Reconnecting should be quiet');
+plugin.app.plugins = undefined;
 plugin.onunload();
 for (const fn of cleanup.splice(0)) fn();
+assert.ok(intervals.every(check => !check), 'Unloading should stop the check');
 
 // Verify the notes actually made it into main.js and the update gate works
 // without a DOM. Reuse this vault's storage across plugin reloads.
@@ -121,4 +164,4 @@ assert.equal(displayed.length, 1, 'Opting out should suppress the dialog');
 local.set(versionKey, '0.0.0');
 await reload({ showChangelogOnUpdate: true });
 assert.deepEqual(structuredClone(displayed[1]), history, 'Skipped releases should be available offline');
-console.log('Plugin metadata, assets, startup, changelog and read-only checks passed.');
+console.log('Plugin metadata, assets, startup, reconnection, changelog and read-only checks passed.');

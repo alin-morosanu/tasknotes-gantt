@@ -890,8 +890,8 @@ left or right edge of its row and click it.
 
 **The chart says read-only.** Either safe mode is on, or the plugin could not reach
 TaskNotes' API. The banner says which. Without the API the chart still renders from your
-vault, but nothing can be edited. If TaskNotes was disabled while the chart was open,
-enable TaskNotes and reload TaskNotes Gantt Planner to reconnect.
+vault, but nothing can be edited. If TaskNotes was updated or disabled while the chart was open,
+the chart reconnects by itself a moment after TaskNotes is running again.
 
 **My `blockedBy` entries changed format.** TaskNotes accepts two shapes — a bare
 `"[[link]]"` and a `{uid, reltype}` mapping — and its own serializer normalizes to the

@@ -30,6 +30,9 @@ const REPORT_PATH = 'TaskNotes Gantt Planner report.md';
 const BASES_RETRY_MS = 2000;
 const BASES_MAX_ATTEMPTS = 15;
 
+/** How often to look whether TaskNotes was reloaded. */
+const TASKNOTES_CHECK_MS = 1000;
+
 export default class TaskNotesGanttPlugin extends Plugin {
   bridge!: TaskNotesBridge;
   vaultAdapter!: VaultAdapter;
@@ -160,9 +163,15 @@ export default class TaskNotesGanttPlugin extends Plugin {
       this.register(resolve);
       this.app.workspace.onLayoutReady(() => {
         if (this.unloaded) return;
-        void this.connect().catch(() => {
+        const connect = (first: boolean) => void this.connect(first).catch(() => {
           if (!this.unloaded) new Notice('TaskNotes Gantt Planner: could not connect to TaskNotes.');
         }).finally(resolve);
+        connect(true);
+        // Obsidian does not tell one plugin that another was updated or switched on again,
+        // and the old connection is dead by then. Comparing one object is cheap enough to repeat.
+        this.registerInterval(window.setInterval(() => {
+          if (this.bridge.isOutdated) connect(false);
+        }, TASKNOTES_CHECK_MS));
         this.showUpdateNotes(stored);
       });
     });
@@ -201,19 +210,22 @@ export default class TaskNotesGanttPlugin extends Plugin {
     return this.ready;
   }
 
-  private async connect(): Promise<void> {
+  private async connect(first: boolean): Promise<void> {
     const status = await this.bridge.connect();
     if (this.unloaded) return;
     this.vaultAdapter.setCatalog(this.bridge.catalog);
     this.syncCalendar();
-    if (status.mode !== 'api') new Notice(`TaskNotes Gantt Planner: ${status.reason}`, 8000);
+    // After startup the charts say it themselves. An update passes through here while
+    // TaskNotes is off, and a notice then would report a problem that is about to end.
+    if (first && status.mode !== 'api') new Notice(`TaskNotes Gantt Planner: ${status.reason}`, 8000);
 
     // Listen for changes made anywhere else in Obsidian. The writer filters out the
     // echo of our own writes, so a drag does not re-render on top of itself.
+    this.events?.stop();
     this.events = new TaskNotesEvents(this.bridge, this.writer, () => this.refreshViews());
     this.events.start();
 
-    this.refreshViews();
+    this.refreshAllViews();
   }
 
   /** The Gantt view the user is looking at, if any. */

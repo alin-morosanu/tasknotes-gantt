@@ -50,6 +50,11 @@ choke point keeps the failure modes in one testable place.
 | `fallback` | TaskNotes present but the API is missing, unhealthy, the wrong version | Read-only, with a banner naming the reason |
 | `unavailable` | TaskNotes not installed or disabled | Read-only from the vault |
 
+Updating or re-enabling TaskNotes replaces its plugin object, and the old API is dead
+from then on. Obsidian has no event for this, so `main.ts` checks `bridge.isOutdated`
+every second. That compares one reference. When it changes, the planner connects again,
+moves its event listeners to the new API and refreshes every chart.
+
 Fallback mode is genuinely useful rather than a blank chart: the catalog is read
 straight out of TaskNotes' `data.json` in the vault's config folder (`.obsidian` by
 default, read through `vault.configDir` because users can rename it), so the user's real statuses,

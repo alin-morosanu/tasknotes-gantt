@@ -9,6 +9,14 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Fixed
+
+- You can edit the chart again right after TaskNotes updates. Before, updating or
+  switching off TaskNotes while the planner was running left the chart read-only,
+  without a message, until you reloaded Obsidian. The chart now says when it is
+  disconnected and reconnects by itself.
+- An open Bases chart follows a change in the planner's settings straight away.
+
 ## [0.3.8] - 2027-01-01
 
 ### Added

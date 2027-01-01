@@ -54,7 +54,11 @@ async function start(task: Record<string, unknown>, over: Record<string, unknown
     calendar: () => plugin.readTasks().find(t => t.path === TASK)!.calendar! };
 }
 
-beforeEach(clearNotices);
+beforeEach(() => {
+  clearNotices();
+  // The plugin looks for TaskNotes on a timer, which these tests have no use for.
+  vi.stubGlobal('window', { setInterval: () => 0 });
+});
 
 describe('calendar changes in an open vault', () => {
   it('reads assigned calendars without treating them as tasks', async () => {
