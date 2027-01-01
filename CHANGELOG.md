@@ -24,7 +24,7 @@ the release whose tag matches `manifest.json` exactly.
 - The CLI and MCP tools follow the same calendars. If a calendar change alters a
   plan after you check it, they refuse to apply it and list the differences.
   Use `tng validate --out` to save a checked proposal.
-- Try it with the [two-team example](https://github.com/alin-morosanu/tasknotes-gantt/blob/main/docs/examples/two-teams/README.md).
+- Try it with the [two-team example](https://github.com/alin-morosanu/tasknotes-gantt/blob/0.3.7/docs/examples/two-teams/README.md).
 
 ### Changed
 
