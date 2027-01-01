@@ -201,7 +201,8 @@ describe('plugin lifecycle', () => {
     const view = new GanttBasesView({} as never, el, plugin);
     const cleanup: (() => unknown)[] = [];
     view.register = (callback: () => unknown) => { cleanup.push(callback); };
-    const draw = vi.spyOn(view, 'onDataUpdated').mockImplementation(() => {});
+    const draw = vi.fn();
+    Object.assign(view, { redraw: draw });
     view.onload();
     for (const notify of refresh) notify();
     expect(draw).not.toHaveBeenCalled();

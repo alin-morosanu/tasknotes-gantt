@@ -9,6 +9,11 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Fixed
+
+- The first drag, resize or link on a Bases chart works right after you use a note.
+  Before, it did nothing and you had to do it again.
+
 ## [0.3.9] - 2027-01-01
 
 ### Fixed

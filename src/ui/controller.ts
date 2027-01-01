@@ -577,6 +577,11 @@ export class GanttController {
     return !!this.scale.axis;
   }
 
+  /** Whether the pointer is moving a bar, drawing a link or selecting. A redraw cancels it. */
+  get isGesturing(): boolean {
+    return this.pointerId !== null;
+  }
+
   mountHours(parent: HTMLElement): void {
     this.hoursButton?.remove();
     this.hoursButton = parent.createEl('button', {

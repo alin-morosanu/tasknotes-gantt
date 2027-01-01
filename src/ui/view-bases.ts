@@ -4,11 +4,18 @@ import { GanttController } from './controller';
 import { tasksFromEntries } from '../data/adapter-bases';
 import { buildBanner } from './toolbar';
 import { TFile } from 'obsidian';
-import type { GanttSettings } from '../settings/defaults';
+import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import { ZOOM_LEVELS, type ZoomLevel } from '../render/timescale';
 import { resourceGroupLabel } from '../model/filter';
+import type { GanttTask } from '../types';
 
 export const GANTT_BASES_VIEW_TYPE = 'tasknotesGanttChart';
+
+/** Everything Bases can change on a chart. JSON leaves out sets, maps and a note's calendar. */
+function snapshot(settings: GanttSettings, tasks: readonly GanttTask[]): string {
+  return JSON.stringify([settings, calendarFrom(settings), tasks], (_key, value: unknown) =>
+    value instanceof Set || value instanceof Map ? [...value] as unknown[] : value);
+}
 
 /**
  * The Gantt as a Bases view type.
@@ -33,6 +40,7 @@ export class GanttBasesView extends BasesView {
    * reconfigure all the others.
    */
   private viewSettings: GanttSettings;
+  private shownTasks: GanttTask[] = [];
 
   constructor(
     controller: QueryController,
@@ -57,7 +65,7 @@ export class GanttBasesView extends BasesView {
   onload(): void {
     this.active = true;
     const refresh = () => {
-      if (this.config && this.data) this.onDataUpdated();
+      if (this.config && this.data) this.redraw();
     };
     refresh();
     // Bases only calls when its own data changes, not when a setting or TaskNotes does.
@@ -76,7 +84,7 @@ export class GanttBasesView extends BasesView {
         onOpenTask: (path) => void this.openTask(path),
         writer: this.plugin.writer,
         dependencyTasks: () => this.plugin.readTasks(),
-        onChanged: () => this.onDataUpdated(),
+        onChanged: () => this.redraw(),
         onZoom: zoom => this.config?.set('zoom', zoom)
       },
       this.chartEl
@@ -109,32 +117,50 @@ export class GanttBasesView extends BasesView {
     return value === undefined || value === null ? fallback : (value as T);
   }
 
+  /**
+   * Bases calls this when its data changes, and also when its file becomes the active one.
+   * After using a note, the press that starts a drag does that, and a redraw cancels the
+   * drag. So during one, only redraw for something new. A drop must not use outdated dates.
+   */
   onDataUpdated(): void {
+    if (this.controller?.isGesturing &&
+      snapshot(this.readSettings(), this.readTasks()) === snapshot(this.viewSettings, this.shownTasks)) return;
+    this.redraw();
+  }
+
+  private redraw(): void {
     if (!this.active) return;
     if (!this.controller) this.mount();
     const controller = this.controller;
     if (!controller) return;
 
-    // Per-view options override the plugin defaults for this view only.
-    const defaults = this.plugin.settings;
-    // Refresh the calendar and other inherited options without replacing this view's zoom mid-gesture.
-    const zoom = this.viewSettings.zoom;
-    Object.assign(this.viewSettings, defaults);
-    // Bases reserves groupBy for a structured value. Older charts used a string.
-    const legacyGroup = this.config?.get('groupBy');
-    this.viewSettings.groupBy = this.option('ganttGroupBy',
-      typeof legacyGroup === 'string' ? legacyGroup as GanttSettings['groupBy'] : defaults.groupBy);
-    this.viewSettings.sortKey = this.option('sortKey', defaults.sortKey);
-    this.viewSettings.zoom = controller.zoomControl.pending ? zoom : this.configuredZoom();
-    this.viewSettings.showDependencies = this.option('showDependencies', defaults.showDependencies);
-    this.viewSettings.showArrowheads = this.option('showArrowheads', defaults.showArrowheads);
-    this.viewSettings.rowHeight = defaults.rowHeight;
-    this.viewSettings.gridWidth = defaults.gridWidth;
-    this.viewSettings.showCompleted = defaults.showCompleted;
-    this.viewSettings.showArchived = defaults.showArchived;
+    Object.assign(this.viewSettings, this.readSettings());
     controller.refresh();
 
-    const tasks = tasksFromEntries(this.data?.data ?? [], {
+    this.shownTasks = this.readTasks();
+    controller.setTasks(this.shownTasks);
+    this.renderBanners(this.shownTasks.length);
+  }
+
+  /** The plugin defaults, with the options of this view on top. */
+  private readSettings(): GanttSettings {
+    const defaults = this.plugin.settings;
+    // Bases reserves groupBy for a structured value. Older charts used a string.
+    const legacyGroup = this.config?.get('groupBy');
+    return {
+      ...defaults,
+      groupBy: this.option('ganttGroupBy',
+        typeof legacyGroup === 'string' ? legacyGroup as GanttSettings['groupBy'] : defaults.groupBy),
+      sortKey: this.option('sortKey', defaults.sortKey),
+      // Inherited options follow the plugin, but this view's zoom is not replaced mid-gesture.
+      zoom: this.controller?.zoomControl.pending ? this.viewSettings.zoom : this.configuredZoom(),
+      showDependencies: this.option('showDependencies', defaults.showDependencies),
+      showArrowheads: this.option('showArrowheads', defaults.showArrowheads)
+    };
+  }
+
+  private readTasks(): GanttTask[] {
+    return tasksFromEntries(this.data?.data ?? [], {
       calendars: this.plugin.calendars,
       catalog: this.plugin.bridge.catalog,
       resolveLink: this.plugin.bridge.resolveLink,
@@ -149,9 +175,6 @@ export class GanttBasesView extends BasesView {
         return this.plugin.checklistFor(file);
       }
     });
-
-    controller.setTasks(tasks);
-    this.renderBanners(tasks.length);
   }
 
   private renderBanners(taskCount: number): void {
