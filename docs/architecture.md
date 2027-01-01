@@ -294,7 +294,12 @@ A change of calendar can move an inferred end or the opening of an all-day date 
 chart. It never rewrites a saved date. Moves, cascades, repairs and generated plans
 place each task on its own calendar too. `workingDayScheduling` only covers the vault
 default. A push always keeps a task that has its own calendar inside that calendar's hours.
-Capacity still counts with the vault default.
+
+Capacity spreads each estimate over the open hours of its own task, then adds the days up
+per person, so one daily limit covers work from every project. An estimate with no open
+hours between its dates is reported as unallocated. One that is longer than its open hours
+still counts in full, and the part that does not fit is reported beside it. Neither figure
+appears while assignments are off.
 
 ### Rows differ, the date axis does not
 
@@ -370,6 +375,13 @@ dependencies for tasks whose predecessors actually moved — a conflict that pre
 run belongs to `planConflictFixes`, and fixing it here would mean a click labelled
 "level resources" rewrote dates about something else. On the reference vault that
 distinction is the difference between moving 45 tasks and moving 11.
+
+A move has to leave the plan better off. A task goes to a day its own calendar is open,
+because work parked on a closed day only drops out of the count. If a push runs into a
+successor that cannot follow, such as a milestone or a task without a settled calendar,
+that round is taken back and the tasks behind it are held. The loop stops after a fixed
+number of rounds. With assigned calendars the lightest round is kept, so linked tasks that
+chase each other do not drift for months. The days still over the limit are always stated.
 
 Every patch is built against the task's **original** bar with a cumulative day delta,
 never composed from intermediate ones, or `inverse` would restore a position that never

@@ -258,11 +258,12 @@ export class GanttStandaloneView extends ItemView {
           capacity.unestimatedTotal > 0
             ? ` ${capacity.unestimatedTotal} have no time estimate and contribute nothing to it.`
             : '';
+        const notes = controller.loadNotes;
         buildBanner(
           host,
           `Load chart: measuring "${field}" — ${capacity.assignedTasks} of ` +
-            `${capacity.consideredTasks} tasks carry one.${missing}`,
-          capacity.unestimatedTotal > 0 ? 'warn' : 'info'
+            `${capacity.consideredTasks} tasks carry one.${missing}${notes && ` ${notes}`}`,
+          capacity.unestimatedTotal > 0 || capacity.unallocatedMinutes > 0 || capacity.excessMinutes > 0 ? 'warn' : 'info'
         );
       }
     }

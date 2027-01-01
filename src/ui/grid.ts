@@ -3,6 +3,7 @@ import type { StatusDef } from '../types';
 import type { Row } from '../render/layout';
 import { visibleRows } from '../render/layout';
 import { hourRange } from '../render/bar-label';
+import { isOver } from '../model/capacity';
 import { barDurationDays } from '../model/geometry';
 import { calendarOf, type WorkingCalendar } from '../model/calendar';
 import { calendarDetail } from '../render/calendar-label';
@@ -246,11 +247,11 @@ export class TaskGrid {
       setIcon(icon, 'bar-chart-3');
       name.createSpan({ cls: 'tng-grid-label', text: row.label });
       if (load) {
-        const hours = (m: number) => `${(m / 60).toFixed(1)}h`;
+        const hours = (m: number) => Number.isFinite(m) ? `${(m / 60).toFixed(1)}h` : 'no limit';
         const peak = el.createDiv({ cls: 'tng-grid-cell tng-grid-date' });
         peak.setText(hours(load.peakMinutes));
         peak.title = `Peak load per day (capacity ${hours(load.capacity)})`;
-        if (load.peakMinutes > load.capacity) peak.addClass('is-over');
+        if (isOver(load.peakMinutes, load.capacity)) peak.addClass('is-over');
 
         const over = el.createDiv({ cls: 'tng-grid-cell tng-grid-date' });
         over.setText(load.overDays > 0 ? `${load.overDays}d` : '');

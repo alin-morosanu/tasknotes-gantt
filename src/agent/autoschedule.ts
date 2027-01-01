@@ -21,7 +21,7 @@ import {
 import { buildAdjacency, buildEdges, detectCycles, topologicalOrder } from '../model/graph';
 import { computeBar, computeBars, invertedDates, isMilestone, type GeometryOptions } from '../model/geometry';
 import { computeSchedule } from '../model/schedule';
-import { computeCapacity, planLevelling } from '../model/capacity';
+import { computeCapacity, isOver, planLevelling } from '../model/capacity';
 import type { Operation } from './proposal';
 import { idFor, type IdMap } from './ids';
 
@@ -484,6 +484,18 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
             `a day their resource is over capacity. The remaining work may not fit in the ` +
             `calendar at all.`
         );
+      } else {
+        // Nothing more can move, which is not the same as nothing being over the limit.
+        const over = [...computeCapacity([...p.byPath.values()], spansToBars(spans), capacityOptions)
+          .resources.values()].flatMap((lane) => lane.unlimited ? [] : [...lane.days.values()]
+          .filter((day) => isOver(day.minutes, day.capacity))
+          .map((day) => `${lane.label} on ${formatTaskDate(day.dayMs, true)}`)).sort();
+        if (over.length > 0) {
+          notes.push(
+            `${over.length} day(s) stay over capacity, because nothing on them can move: ` +
+              `${over.slice(0, 5).join(', ')}${over.length > 5 ? `, and ${over.length - 5} more` : ''}.`
+          );
+        }
       }
     }
   } else if (input.level === true) {

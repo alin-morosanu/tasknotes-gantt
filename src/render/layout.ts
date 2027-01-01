@@ -71,7 +71,7 @@ export const DEFAULT_LAYOUT: LayoutOptions = {
 };
 
 /** Sentinel for the catch-all group. Leading space, for the reason in `NO_VALUE`. */
-const UNGROUPED = ' ungrouped';
+export const UNGROUPED = ' ungrouped';
 
 /** Human label for the catch-all bucket in each grouping mode. */
 function ungroupedLabel(groupBy: GroupBy): string {

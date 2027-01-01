@@ -16,7 +16,7 @@ import {
 } from './timescale';
 import type { Closures } from './closures';
 import { statusColor, withAlpha, type Palette } from './theme';
-import type { DailyLoad } from '../model/capacity';
+import { isOver, type DailyLoad } from '../model/capacity';
 
 /**
  * Paints the chart to a canvas.
@@ -993,7 +993,7 @@ function drawCapacityRow(
     const x = xOf(scale, dayMs);
     const dayWidth = Math.max(xOf(scale, startOfNextDay(dayMs)) - x, 1);
     const h = Math.max(1, (minutes / ceiling) * height);
-    const over = bounded && minutes > data.capacity;
+    const over = isOver(minutes, data.capacity);
     ctx.fillStyle = over ? withAlpha(palette.error, 0.75) : withAlpha(palette.accent, 0.5);
     // Inset by a fraction of a day so adjacent bars read as separate columns.
     ctx.fillRect(x + dayWidth * 0.1, top + height - h, Math.max(dayWidth * 0.8, 1), h);

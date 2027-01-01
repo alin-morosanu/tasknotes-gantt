@@ -241,7 +241,7 @@ describe('planLevellingRun', () => {
     );
     const result = run(tasks, { maxRounds: 1 });
     expect(result.settled).toBe(false);
-    expect(result.remaining).toBeGreaterThan(0);
+    expect(result.overloadedDays).toBeGreaterThan(0);
     expect(result.rounds).toBe(1);
   });
 

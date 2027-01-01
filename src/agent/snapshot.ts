@@ -101,6 +101,10 @@ export interface SnapshotResource {
   overloads: SnapshotResourceDay[];
   /** Tasks in this lane with no estimate, which contribute nothing to the totals. */
   unestimatedCount: number;
+  /** Estimates with no working time between their dates. No day and no total counts them. */
+  unallocatedHours?: number;
+  /** Estimated hours that do not fit between their dates. The days still count them. */
+  excessHours?: number;
 }
 
 export interface SnapshotUnknowns {
@@ -405,7 +409,9 @@ function buildResources(
       capacityHoursPerDay: lane.unlimited ? null : round(lane.capacity / 60),
       overloadedDays: lane.overloadedDays,
       overloads,
-      unestimatedCount: lane.unestimatedCount
+      unestimatedCount: lane.unestimatedCount,
+      ...(lane.unallocatedMinutes > 0 ? { unallocatedHours: round(lane.unallocatedMinutes / 60) } : {}),
+      ...(lane.excessMinutes > 0 ? { excessHours: round(lane.excessMinutes / 60) } : {})
     });
   }
 

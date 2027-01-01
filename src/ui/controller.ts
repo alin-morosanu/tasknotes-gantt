@@ -16,6 +16,7 @@ import {
   groupBar,
   isShown,
   makeComparator,
+  UNGROUPED,
   visibleRows,
   type Row
 } from '../render/layout';
@@ -65,8 +66,11 @@ import { planConflictFixes, planCycleBreaks, type CycleBreak } from '../model/au
 import {
   computeCapacity,
   computeDailyLoad,
+  isOver,
+  UNASSIGNED,
   type CapacityResult,
-  type DailyLoad
+  type DailyLoad,
+  type Misfit
 } from '../model/capacity';
 import { planLevellingRun } from '../model/levelling';
 import { withProgress } from '../model/progress';
@@ -83,7 +87,7 @@ import {
   type BaselineFields,
   type Variance
 } from '../model/baseline';
-import { showDailyTime } from '../render/daily-time';
+import { fitDetail, loadNotes, showDailyTime } from '../render/daily-time';
 import { DailyFooter } from './daily-footer';
 import type { FullScheduleResult } from '../model/schedule';
 import type { GanttWriter } from '../bridge/writer';
@@ -275,7 +279,7 @@ export class GanttController {
           return {
             peakMinutes: data.peakMinutes,
             capacity: data.capacity,
-            overDays: [...data.days.values()].filter((m) => m > data.capacity).length
+            overDays: [...data.days.values()].filter((m) => isOver(m, data.capacity)).length
           };
         },
         showFloat: () => this.host.settings.showCriticalPath,
@@ -927,6 +931,19 @@ export class GanttController {
     return this.capacity;
   }
 
+  /** What the load chart leaves out. Empty until tasks have calendars of their own. */
+  get loadNotes(): string {
+    return this.capacity ? this.notesFor(this.capacity) : '';
+  }
+
+  private notesFor(load: Misfit): string {
+    return this.calendars.length ? loadNotes(load, this.filtered) : '';
+  }
+
+  private get filtered(): boolean {
+    return this.tasks.length < this.unfiltered.length;
+  }
+
   private get excluded(): Set<TaskPath> {
     return automaticExclusions(this.cycles, this.tasks);
   }
@@ -1011,8 +1028,12 @@ export class GanttController {
       return;
     }
 
+    const scope = this.calendars.length && this.filtered ? ' Only tasks that match the filters were counted.' : '';
+    const left = run.overloadedDays === 0 ? ''
+      : ` ${run.overloadedDays} day${run.overloadedDays === 1 ? ' is' : 's are'} still above capacity.` +
+        (run.waitingFor.length ? ` First choose a calendar for ${run.waitingFor.map(t => t.title).join(', ')}.` : '');
     if (run.patches.length === 0) {
-      new Notice('TaskNotes Gantt Planner: no resource is over capacity.');
+      new Notice(`TaskNotes Gantt Planner: ${left ? `nothing can move to level the load.${left}` : 'no resource is over capacity.'}${scope}`);
       return;
     }
 
@@ -1021,10 +1042,7 @@ export class GanttController {
     });
     if (result.written === 0) return;
 
-    const settled = run.settled
-      ? ''
-      : ` ${run.remaining} still sit on an over-capacity day after ${run.rounds} rounds.`;
-    new Notice(`TaskNotes Gantt Planner: levelled ${result.written} tasks.${settled}`);
+    new Notice(`TaskNotes Gantt Planner: levelled ${result.written} task${result.written === 1 ? '' : 's'}.${left}${scope}`);
     this.host.onChanged?.();
   }
 
@@ -1123,9 +1141,11 @@ export class GanttController {
     for (const row of this.rows) {
       if (row.kind !== 'capacity' || !row.members) continue;
       const groupKey = row.id.slice('capacity:'.length);
-      const override = settings.capacityOverrides[groupKey];
+      // The pile nobody owns has no daily limit, here as in the totals above.
+      const nobody = settings.groupBy === 'assignee' && groupKey === UNGROUPED;
+      const override = settings.capacityOverrides[nobody ? UNASSIGNED : groupKey];
       this.loads.set(row.id, computeDailyLoad(
-        row.members, this.bars, shared.calendar, override ?? shared.defaultCapacityMinutes
+        row.members, this.bars, shared.calendar, override ?? (nobody ? Infinity : shared.defaultCapacityMinutes)
       ));
     }
   }
@@ -1983,10 +2003,15 @@ export class GanttController {
       const data = this.loads.get(row.id);
       if (!data) return row.label;
       const hours = (m: number) => `${(m / 60).toFixed(1)}h`;
-      const over = [...data.days.values()].filter((m) => m > data.capacity).length;
-      return `${row.label} — peak ${hours(data.peakMinutes)}/day, capacity ${hours(
-        data.capacity
-      )}/day${over > 0 ? `, over on ${over} day${over === 1 ? '' : 's'}` : ''}`;
+      const limit = Number.isFinite(data.capacity) ? `capacity ${hours(data.capacity)}/day` : 'no daily limit';
+      const over = [...data.days.values()].filter((m) => isOver(m, data.capacity)).length;
+      const notes = this.calendars.length ? [
+        this.notesFor(data),
+        ...(this.host.settings.groupBy === 'assignee' ? []
+          : ['Counts this group only. A person’s daily limit covers all their tasks.'])
+      ].filter(Boolean).map(note => `\n${note}`).join('') : '';
+      return `${row.label} — peak ${hours(data.peakMinutes)}/day, ${limit}${
+        over > 0 ? `, over on ${over} day${over === 1 ? '' : 's'}` : ''}${notes}`;
     }
     if (row.kind === 'group') {
       const suffix = row.unresolved ? ' (unresolved project)' : '';
@@ -2013,6 +2038,8 @@ export class GanttController {
     const extras: string[] = [];
     const calendar = row.task?.calendar;
     if (calendar) extras.push(calendarDetail(calendar));
+    const fit = calendar && row.task ? fitDetail(row.task, bar, this.geometry.calendar) : null;
+    if (fit) extras.push(fit);
     if (insideBreak(bar, this.scale)) extras.push('Outside working hours. Click the marker to show the full day.');
     if (this.host.settings.showDependencies) {
       const incoming = this.adjacency.predecessors.get(row.id);
@@ -2194,7 +2221,8 @@ export class GanttController {
     });
 
     if (this.dailyLoad && showDailyTime(this.scale)) {
-      this.footer.render(this.dailyLoad, this.scale, this.scrollEl.scrollLeft, width, this.timelineEl.offsetLeft);
+      this.footer.render(this.dailyLoad, this.scale, this.scrollEl.scrollLeft, width, this.timelineEl.offsetLeft,
+        this.notesFor(this.dailyLoad));
     }
     this.grid.render();
     this.updateAccessibleRows();

@@ -139,7 +139,7 @@ function renderUnknowns(snapshot: AgentSnapshot, push: (line?: string) => void):
 }
 
 function renderResources(snapshot: AgentSnapshot, push: (line?: string) => void): void {
-  const loaded = snapshot.resources.filter((r) => r.totalHours > 0 || r.overloadedDays > 0);
+  const loaded = snapshot.resources.filter((r) => r.totalHours > 0 || r.overloadedDays > 0 || r.unallocatedHours);
   if (loaded.length === 0) return;
 
   push('## Load');
@@ -156,6 +156,16 @@ function renderResources(snapshot: AgentSnapshot, push: (line?: string) => void)
     );
   }
   push();
+
+  for (const r of loaded) {
+    if (r.unallocatedHours) {
+      push(`- **${r.name}**: ${r.unallocatedHours}h of estimates have no working time between their dates, so no day counts them.`);
+    }
+    if (r.excessHours) {
+      push(`- **${r.name}**: ${r.excessHours}h of estimates do not fit between their dates. The days still count them.`);
+    }
+  }
+  if (loaded.some((r) => r.unallocatedHours || r.excessHours)) push();
 
   const worst = loaded.filter((r) => r.overloads.length > 0).slice(0, 3);
   for (const r of worst) {

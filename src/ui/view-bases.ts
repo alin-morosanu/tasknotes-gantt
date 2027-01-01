@@ -166,6 +166,11 @@ export class GanttBasesView extends BasesView {
         'warn'
       );
     }
+    const notes = this.controller?.loadNotes;
+    if (notes) {
+      const misfit = !!capacity && (capacity.unallocatedMinutes > 0 || capacity.excessMinutes > 0);
+      buildBanner(this.bannersEl, `Load chart: ${notes}`, misfit ? 'warn' : 'info');
+    }
 
     const unsettled = this.controller?.calendarWarning();
     if (unsettled) buildBanner(this.bannersEl, unsettled, 'warn');
