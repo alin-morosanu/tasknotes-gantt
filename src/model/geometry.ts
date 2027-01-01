@@ -3,13 +3,13 @@ import { addDays, startOfDay, startOfNextDay } from './dates';
 import {
   addWorkMinutes,
   calendarOf,
+  dayLengthsVary,
   endOfWorkday,
-  minutesPerDay,
-  workMinutesBetween,
   normalizeCalendar,
   snapForward,
   startOfWorkday,
   subWorkMinutes,
+  workDaysBetween,
   type WorkingCalendar
 } from './calendar';
 
@@ -199,7 +199,9 @@ function resolveBar(task: GanttTask, options: GeometryOptions): Bar {
         'Due date falls before the scheduled date.'
       );
     }
-    return bar(task.path, startMs, endMs, 'planned', !scheduled.dateOnly, !due.dateOnly);
+    const planned = bar(task.path, startMs, endMs, 'planned', !scheduled.dateOnly, !due.dateOnly);
+    const days = scheduled.dateOnly && due.dateOnly && dayLengthsVary(cal) ? Math.round(workDaysBetween(cal, startMs, endMs)) : 0;
+    return days ? { ...planned, days } : planned;
   }
 
   if (scheduled) {
@@ -253,7 +255,5 @@ export function boundsOf(
 /** A bar's span in working days, for the duration column. */
 export function barDurationDays(bar: Bar, cal: WorkingCalendar): number {
   if (bar.kind === 'milestone') return 0;
-  const c = normalizeCalendar(cal);
-  const minutes = workMinutesBetween(c, bar.startMs, bar.endMs);
-  return minutes / minutesPerDay(c);
+  return workDaysBetween(cal, bar.startMs, bar.endMs);
 }

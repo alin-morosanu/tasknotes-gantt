@@ -1,11 +1,16 @@
 import type { Edge } from '../types';
 import { MINUTE_MS } from './dates';
 import {
+  addWork,
   addWorkMinutes,
+  minutesPerDay,
+  normalizeCalendar,
   snapForward,
   subWorkMinutes,
+  workDaysBetween,
   workMinutesBetween,
-  type WorkingCalendar
+  type WorkingCalendar,
+  type WorkLength
 } from './calendar';
 
 /**
@@ -101,13 +106,13 @@ export function latestBound(
  */
 export function resolveEarlyStart(
   bounds: readonly Bound[],
-  durationMinutes: number,
+  duration: WorkLength,
   cal: WorkingCalendar
 ): number | null {
   let es: number | null = null;
   for (const bound of bounds) {
     const candidate =
-      bound.field === 'start' ? bound.ms : subWorkMinutes(cal, bound.ms, durationMinutes);
+      bound.field === 'start' ? bound.ms : addWork(cal, bound.ms, duration, -1);
     if (es === null || candidate > es) es = candidate;
   }
   return es;
@@ -116,13 +121,13 @@ export function resolveEarlyStart(
 /** Resolve backward bounds into a late finish, the mirror of `resolveEarlyStart`. */
 export function resolveLateFinish(
   bounds: readonly Bound[],
-  durationMinutes: number,
+  duration: WorkLength,
   cal: WorkingCalendar
 ): number | null {
   let lf: number | null = null;
   for (const bound of bounds) {
     const candidate =
-      bound.field === 'finish' ? bound.ms : addWorkMinutes(cal, bound.ms, durationMinutes);
+      bound.field === 'finish' ? bound.ms : addWork(cal, bound.ms, duration);
     if (lf === null || candidate < lf) lf = candidate;
   }
   return lf;
@@ -133,6 +138,8 @@ export interface Violation {
   edge: Edge;
   /** Minutes of the successor's working time by which it is too early. Never negative. */
   overlapMinutes: number;
+  /** The same overlap in the successor's working days. */
+  overlapDays: number;
   message: string;
 }
 
@@ -181,6 +188,8 @@ export function checkEdge(
   return {
     edge,
     overlapMinutes,
+    overlapDays: overlapMinutes && (cal.hoursByDay ? workDaysBetween(cal, actual, bound.ms)
+      : overlapMinutes / minutesPerDay(normalizeCalendar(cal))),
     message: `${labelFor(edge.to)} ${linkRule(edge, labelFor)}`
   };
 }

@@ -205,6 +205,9 @@ Two things to know about the write path:
 A vault can give projects and tasks their own working hours. The snapshot then lists each
 calendar and adds a `calendar` column. Count a task's days in the hours of its own
 calendar. A four-hour task on a three-hour evening calendar takes two evenings.
+A calendar can also keep different hours on different days. The brief then lists the
+hours of each day and the total for the week, and a full day counts as one day
+however long it is.
 
 - `?` in that column means the task **needs a calendar**. The section on what the snapshot
   does not know gives the reason and the remedy. Automatic scheduling leaves such a task

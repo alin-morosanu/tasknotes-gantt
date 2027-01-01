@@ -9,6 +9,27 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+### Added
+
+- Set different working hours for some days, such as short weekday evenings and
+  a longer Saturday with a break. Add them under **Hours for some days** in
+  settings, or as `availability` blocks in a calendar note. Everything that uses
+  working time follows them. Existing calendars give the same results as before.
+- A full working day counts as one day, however long it is. Tooltips, the brief
+  and the CSV export add hours when the days of a calendar differ.
+- Try it with the [side project calendar](https://github.com/alin-morosanu/tasknotes-gantt/blob/main/docs/examples/Side-projects.md).
+
+### Changed
+
+- Calendar notes that already have `availability` blocks now follow them.
+  Earlier versions ignored the blocks, so those days may open on your chart.
+  Saved dates do not move.
+
+### Fixed
+
+- **Working week** in settings no longer shows an old total after you change the
+  hours and come back to the page.
+
 ## [0.3.7] - 2027-01-01
 
 ### Added

@@ -2,19 +2,24 @@ import type { Bar, GanttTask, TaskDate, TaskNotesCatalog, TaskPath } from '../ty
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import { computeBars } from '../model/geometry';
 import { buildEdges } from '../model/graph';
-import { computeSchedule } from '../model/schedule';
+import { computeSchedule, floatDays } from '../model/schedule';
 import { allocate, computeCapacity, resourceValues, UNASSIGNED } from '../model/capacity';
 import { withProgress } from '../model/progress';
 import { formatTaskDate, startOfDay } from '../model/dates';
 import {
   calendarOf,
   calendarsUsed,
+  dayLengthsVary,
   minutesPerDay,
   shifts,
   normalizeCalendar,
+  weekHours,
+  workDaysBetween,
   workMinutesBetween,
+  type WorkInterval,
   type WorkingCalendar
 } from '../model/calendar';
+import { DAY_NAMES } from '../model/calendar-input';
 import { buildIdMap, idFor, type IdMap } from './ids';
 
 /**
@@ -59,6 +64,7 @@ export interface SnapshotCalendar {
   workdays: string[];
   workingHours: string[];
   hoursPerDay: number;
+  hoursByDay?: Record<string, string[]>;
   holidays: string[];
   taskCount: number;
 }
@@ -98,6 +104,8 @@ export interface SnapshotTask {
   dependencies: SnapshotDependency[];
   /** Working days of slack. Null for a task excluded from scheduling. */
   floatDays: number | null;
+  /** The same slack in working minutes. Present when working days differ in length. */
+  floatMinutes?: number;
   critical: boolean;
   calendar?: SnapshotTaskCalendar;
   /** Estimated minutes with no working time between the dates, so no day counts them. */
@@ -157,8 +165,10 @@ export interface AgentSnapshot {
     workdays: string[];
     dayStart: string;
     dayEnd: string;
+    /** The average when days differ. `hoursByDay` then has the hours of each one. */
     hoursPerDay: number;
     workingHours: string[];
+    hoursByDay?: Record<string, string[]>;
     holidayNames: Record<string, string>;
     workingDayScheduling: boolean;
     holidays: string[];
@@ -194,7 +204,6 @@ export interface SnapshotInput {
   now?: number;
 }
 
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 function timeOfDay(minutes: number): string {
   const h = Math.floor(minutes / 60);
@@ -215,15 +224,22 @@ function snapshotDate(authored: TaskDate | null, fallbackMs: number, timed: bool
 }
 
 const workdayNames = (cal: WorkingCalendar) => DAY_NAMES.filter((_, i) => cal.workdays[i] === true);
-const hourRanges = (cal: WorkingCalendar) =>
-  shifts(cal).map(({ start, end }) => timeOfDay(start) + '-' + timeOfDay(end));
+const ranges = (hours: readonly WorkInterval[]) =>
+  hours.map(({ start, end }) => timeOfDay(start) + '-' + timeOfDay(end));
+const hourRanges = (cal: WorkingCalendar) => ranges(shifts(cal));
+
+/** Every working day with its hours. Absent when they all keep the same ones. */
+function hoursByDay(cal: WorkingCalendar): { hoursByDay?: Record<string, string[]> } {
+  const week = weekHours(cal);
+  return week ? { hoursByDay: Object.fromEntries(week.flatMap((hours, day) => hours ? [[DAY_NAMES[day]!, ranges(hours)]] : [])) } : {};
+}
 
 function calendarList(tasks: readonly GanttTask[]): SnapshotCalendar[] {
   return calendarsUsed(tasks).map(({ calendar, name, note }) => {
     const cal = normalizeCalendar(calendar);
     return {
       name, note, workdays: workdayNames(cal), workingHours: hourRanges(cal),
-      hoursPerDay: minutesPerDay(cal) / 60, holidays: [...cal.holidays].sort(),
+      hoursPerDay: minutesPerDay(cal) / 60, ...hoursByDay(cal), holidays: [...cal.holidays].sort(),
       taskCount: tasks.filter((t) => t.calendar?.note === note).length
     };
   });
@@ -294,6 +310,7 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
       dayEnd: timeOfDay(cal.dayEndMinutes),
       hoursPerDay: perDay / 60,
       workingHours: hourRanges(cal),
+      ...hoursByDay(cal),
       holidayNames: Object.fromEntries(cal.holidayNames ?? []),
       workingDayScheduling: settings.workingDayScheduling,
       holidays: [...cal.holidays],
@@ -319,7 +336,7 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
         task: ref(v.edge.to),
         blockedBy: ref(v.edge.from),
         type: v.edge.reltype,
-        overlapDays: round(v.overlapMinutes / minutesPerDay(normalizeCalendar(calendarFor(v.edge.to)))),
+        overlapDays: round(v.overlapDays),
         message: v.message
       })),
       cycles: schedule.cycles.map((c) => c.members.map(ref))
@@ -410,7 +427,7 @@ function buildTaskList(
         end: snapshotDate(task.due, bar?.endMs ?? 0, timed),
         // Working days, which is what the field claims. Elapsed time divided by the
         // length of a working day says a Saturday-to-Monday task takes seven of them.
-        durationDays: Number((durationMinutes / minutesPerDay(own)).toFixed(2)),
+        durationDays: Number((bar ? workDaysBetween(own, bar.startMs, bar.endMs) : 0).toFixed(2)),
         durationMinutes,
         estimateMinutes: task.timeEstimate,
         projects: task.projects.map((p) => p.alias ?? p.target),
@@ -425,7 +442,8 @@ function buildTaskList(
           if (dep.path === null || !known.has(dep.path)) entry.unresolved = true;
           return entry;
         }),
-        floatDays: node ? Number((node.totalFloat / minutesPerDay(own)).toFixed(2)) : null,
+        floatDays: node ? Number(floatDays(own, node).toFixed(2)) : null,
+        ...(node && dayLengthsVary(own) ? { floatMinutes: node.totalFloat } : {}),
         critical: node?.critical ?? false
       };
 

@@ -145,4 +145,21 @@ describe('plugin lifecycle', () => {
       'Baseline properties', 'Show archived tasks', 'Project and task calendars', 'Project calendars',
       'Task calendar property']));
   });
+
+  it('shows the current week each time the settings open', () => {
+    const { app } = setup();
+    const plugin = { settings: structuredClone(DEFAULT_SETTINGS), calendarProblem: null } as TaskNotesGanttPlugin;
+    // Newer Obsidian versions ask for the rows once and only draw them again.
+    const row = new GanttSettingTab(app, plugin).getSettingDefinitions()
+      .flatMap(group => group.items).find(item => item.name === 'Working week');
+    const text = () => {
+      const setDesc = vi.fn();
+      row?.render({ setDesc } as never);
+      return setDesc.mock.lastCall?.[0];
+    };
+    expect(text()).toBe('5 working days · 8h per day · 40h per week');
+    plugin.settings.workdays = [false, true, true, true, true, true, true];
+    plugin.settings.hoursByDay = { SA: [{ start: 360, end: 540 }, { start: 900, end: 1140 }] };
+    expect(text()).toBe('6 working days · hours vary by day · 47h per week');
+  });
 });

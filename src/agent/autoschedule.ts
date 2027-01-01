@@ -2,16 +2,16 @@ import type { Bar, Edge, GanttTask, TaskNotesCatalog, TaskPath } from '../types'
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import { addDays, formatTaskDate, MINUTE_MS, parseTaskDate, startOfDay, startOfNextDay } from '../model/dates';
 import {
-  addWorkMinutes,
+  addWork,
   calendarOf,
   endOfWorkday,
   normalizeCalendar,
   snapBackward,
   snapForward,
   startOfWorkday,
-  subWorkMinutes,
   workDaysBetween,
-  workMinutesBetween,
+  workLength,
+  type WorkLength,
   type WorkingCalendar
 } from '../model/calendar';
 import { datesForPlacement, placeWork, timedEdge, withinBounds } from '../model/placement';
@@ -109,7 +109,7 @@ interface Prepared {
   order: TaskPath[];
   byPath: Map<TaskPath, GanttTask>;
   bars: Map<TaskPath, Bar>;
-  duration: Map<TaskPath, number>;
+  duration: Map<TaskPath, WorkLength>;
   fixed: Map<TaskPath, ScheduledSpan>;
   skipped: { path: TaskPath; reason: string }[];
   /** Tasks whose length nothing anchored, so the default duration was used. */
@@ -190,7 +190,7 @@ function prepare(input: AutoscheduleInput): Prepared {
   // the same morning, silently reproducing the very conflict this pass exists to
   // remove. A span across a closed weekend says nothing about how long the work is,
   // so the estimate answers instead.
-  const duration = new Map<TaskPath, number>();
+  const duration = new Map<TaskPath, WorkLength>();
   let guessed = 0;
   let nonWorking = 0;
   for (const path of order) {
@@ -203,13 +203,13 @@ function prepare(input: AutoscheduleInput): Prepared {
     const anchored = task.timeEstimate !== null || (task.scheduled !== null && task.due !== null);
     if (!anchored) guessed += 1;
 
-    const spanMinutes = Math.max(0, workMinutesBetween(calendarFor(path), bar.startMs, bar.endMs));
+    const span = workLength(calendarFor(path), bar);
     if (isMilestone(task)) {
       duration.set(path, 0);
       continue;
     }
-    if (spanMinutes > 0) {
-      duration.set(path, spanMinutes);
+    if (span) {
+      duration.set(path, span);
       continue;
     }
     if (task.scheduled !== null || task.due !== null) nonWorking += 1;
@@ -259,20 +259,20 @@ const PLACEMENT_ATTEMPTS = 8;
  * save hold every link. Each step is the next minute or day this task can use.
  */
 function place(
-  p: Prepared, task: GanttTask, anchor: number, minutes: number, direction: 1 | -1,
+  p: Prepared, task: GanttTask, anchor: number, work: WorkLength, direction: 1 | -1,
   holds: (saved: ScheduledSpan, attempt: number) => boolean
 ): ScheduledSpan {
   const cal = p.calendarFor(task.path);
   const { workingDayScheduling, dueDateInclusive } = p.settings;
   const placed = (from: number): ScheduledSpan => {
-    if (workingDayScheduling) return placeWork(cal, from, minutes, direction, task, dueDateInclusive);
+    if (workingDayScheduling) return placeWork(cal, from, work, direction, task, dueDateInclusive);
     if (direction < 0) {
       const endMs = dayEnd(cal, from);
-      return { startMs: minutes === 0 ? endMs : dayStart(cal, subWorkMinutes(cal, endMs, minutes)), endMs };
+      return { startMs: work === 0 ? endMs : dayStart(cal, addWork(cal, endMs, work, -1)), endMs };
     }
     const startMs = dayStart(cal, from);
-    const endMs = minutes === 0 ? endOfWorkday(cal, startMs) : dayEnd(cal, addWorkMinutes(cal, startMs, minutes));
-    return { startMs: minutes === 0 ? endMs : startMs, endMs };
+    const endMs = work === 0 ? endOfWorkday(cal, startMs) : dayEnd(cal, addWork(cal, startMs, work));
+    return { startMs: work === 0 ? endMs : startMs, endMs };
   };
   const onward = ({ startMs, endMs }: ScheduledSpan, attempt: number): number => {
     if (!workingDayScheduling) return direction > 0 ? startOfNextDay(startMs) : startOfDay(endMs - 1);
@@ -307,7 +307,7 @@ function forwardPass(
     }
 
     const cal = p.calendarFor(path);
-    const minutes = p.duration.get(path) ?? 0;
+    const work = p.duration.get(path) ?? 0;
     const bounds: Bound[] = [];
     for (const edge of p.adjacency.predecessors.get(path) ?? []) {
       const pred = spans.get(edge.from);
@@ -316,9 +316,9 @@ function forwardPass(
     }
 
     const floorMs = firstMoment(p, path, startMs);
-    const fromNetwork = resolveEarlyStart(bounds, minutes, cal);
+    const fromNetwork = resolveEarlyStart(bounds, work, cal);
     const earliest = Math.max(fromNetwork ?? floorMs, floorMs, pinned.get(path) ?? floorMs);
-    spans.set(path, place(p, task, earliest, minutes, 1, saved => withinBounds(saved, bounds)));
+    spans.set(path, place(p, task, earliest, work, 1, saved => withinBounds(saved, bounds)));
   }
 
   return spans;
@@ -337,7 +337,7 @@ function backwardPass(p: Prepared, deadlineMs: number): Map<TaskPath, ScheduledS
     }
 
     const cal = p.calendarFor(path);
-    const minutes = p.duration.get(path) ?? 0;
+    const work = p.duration.get(path) ?? 0;
     const bounds: Bound[] = [];
     const followers: { edge: Edge; succ: ScheduledSpan; own: WorkingCalendar }[] = [];
     for (const edge of p.adjacency.successors.get(path) ?? []) {
@@ -349,12 +349,12 @@ function backwardPass(p: Prepared, deadlineMs: number): Map<TaskPath, ScheduledS
     }
 
     const ceilingMs = lastMoment(p, path, deadlineMs);
-    const fromNetwork = resolveLateFinish(bounds, minutes, cal);
+    const fromNetwork = resolveLateFinish(bounds, work, cal);
     const latest = Math.min(fromNetwork ?? ceilingMs, ceilingMs);
     // The forward rule decides. Monday's opening and Friday's close can be the same moment
     // of work, so a clock time past the bound may still hold the link. Working-time plans
     // step back once before relying on that, which keeps the dates they have always given.
-    spans.set(path, place(p, task, latest, minutes, -1, (saved, attempt) =>
+    spans.set(path, place(p, task, latest, work, -1, (saved, attempt) =>
       (attempt > 1 || !p.settings.workingDayScheduling || withinBounds(saved, bounds, -1)) &&
       followers.every(({ edge, succ, own }) =>
         withinBounds(succ, [forwardBound(edge, saved.startMs, saved.endMs, own)]))));

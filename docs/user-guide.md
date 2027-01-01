@@ -198,6 +198,7 @@ non_working:
   `MO,TU,WE,TH,FR,SA,SU`. Monthly rules, intervals, end dates and other
   recurrence options are unsupported. Omitting the rule uses local weekdays.
 - `working_hours` replaces local hours. Omitting it uses local hours.
+- `availability` adds days with [hours of their own](#setting-different-hours-for-some-days).
 - `non_working` replaces local holidays. Supply dates such as `"2027-01-01"`
   or entries with a date and optional name. Omitting the list means no holidays.
 
@@ -205,6 +206,66 @@ An invalid draft cannot be applied. If the active note becomes unavailable or
 invalid, the chart shows the problem and displays local settings read-only.
 Correct the note or choose **Local settings → Apply** to resume editing. The
 CLI and MCP tools report the problem and stop until the source is valid.
+
+### Setting different hours for some days
+
+Say you work on a side project for three hours on weekday evenings, longer on
+Thursday and Friday, and in two sessions on Saturday.
+
+**In local settings**, turn on every day you work under **Working days** and set
+**Working hours** to the usual 18:00–21:00. Then click **Add day** in **Hours for
+some days** for each day that differs, and click **Apply**.
+
+| Days | Hours |
+| --- | --- |
+| `TH, FR` | `15:00-21:00` |
+| `SA` | `06:00-09:00, 15:00-19:00` |
+| `SU` | `06:00-09:00` |
+
+**In a calendar note**, give those days an `availability` block each. Copy
+[Side-projects.md](examples/Side-projects.md) for this week, which has 31 hours.
+
+```yaml
+---
+tngantt: calendar
+description: Side projects
+pattern: "FREQ=WEEKLY;BYDAY=MO,TU,WE"
+working_hours:
+  - "18:00-21:00"
+availability:
+  - pattern: "FREQ=WEEKLY;BYDAY=TH,FR"
+    hours:
+      - "15:00-21:00"
+  - pattern: "FREQ=WEEKLY;BYDAY=SA"
+    hours:
+      - "06:00-09:00"
+      - "15:00-19:00"
+  - pattern: "FREQ=WEEKLY;BYDAY=SU"
+    hours:
+      - "06:00-09:00"
+---
+```
+
+- A block opens its days, so leave them out of the main `pattern`. A day in both
+  has both sets of hours.
+- With blocks and no main `pattern`, only the days in the blocks are open.
+- A block without `hours` uses `working_hours`.
+- A date in `non_working` stays closed.
+- Blocks need a weekly rule with a list of days. Others, such as every second
+  week, are ignored and the preview says so.
+
+**A full working day counts as one day**, whether it has three hours or seven.
+Half of Saturday and half of Monday evening are both half a day. Tooltips show the
+hours next to durations and float when days differ, and the CSV export adds them.
+
+**Moving work between long and short days.** A task with times keeps its hours, so
+seven hours on Saturday become three weekday evenings. A task with dates only
+keeps its number of days. Turn on **Snap moves to working time** for this. Without
+it, a dragged task keeps its clock times even if the new day is closed then.
+
+Versions 0.3.4 to 0.3.7 ignore `availability` and treat those days as closed.
+Update every device, and the CLI, before you rely on it. If an older version saves
+its settings, it also drops the entries in **Hours for some days**.
 
 ### Choosing when to skip time off
 
@@ -720,6 +781,7 @@ These options appear at the top of the tab.
 | Calendar source | Local settings | Use the local calendar or a [Markdown note](#using-a-markdown-calendar) |
 | Working days | Mon–Fri | Weekdays that carry working hours |
 | Working hours | 09:00–17:00 | One or more ordered time intervals per working day |
+| Hours for some days | none | Weekdays with [hours of their own](#setting-different-hours-for-some-days) |
 | Holidays | none | Closed dates in `YYYY-MM-DD` format with optional names |
 | Working week | 40 hours | Summary of the active weekly pattern before holidays |
 | Schedule in working time | off | Place automatically scheduled work in open periods |

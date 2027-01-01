@@ -1,22 +1,9 @@
-import { addWorkMinutes, endOfWorkday, snapBackward, snapForward, startOfWorkday,
-  subWorkMinutes, type WorkingCalendar, type WorkWindow } from './calendar';
+import { addWork, endOfWorkday, firstOpening, lastClosing, snapBackward, snapForward, startOfWorkday,
+  type WorkingCalendar, type WorkLength, type WorkWindow } from './calendar';
 import type { GanttTask } from '../types';
 import { formatEditTime, formatTaskDate, startOfDay, startOfNextDay } from './dates';
 import type { Bound } from './constraints';
 import { isMilestone } from './geometry';
-
-/** Round in the direction of the constraint. A date-only start cannot mean after lunch. */
-export function firstOpening(cal: WorkingCalendar, ms: number): number {
-  const open = snapForward(cal, ms);
-  const start = startOfWorkday(cal, open);
-  return start >= ms ? start : snapForward(cal, startOfNextDay(open));
-}
-
-export function lastClosing(cal: WorkingCalendar, ms: number): number {
-  const close = snapBackward(cal, ms);
-  const end = endOfWorkday(cal, close - 1);
-  return end <= ms ? end : snapBackward(cal, startOfDay(close - 1));
-}
 
 /** Use the day just finished for a 24:00 close. An exclusive due names the next opening. */
 export function dueDay(cal: WorkingCalendar, endMs: number, inclusive: boolean): number {
@@ -59,7 +46,7 @@ export function datesForPlacement(
 
 /** Return the span as it will be read back from the actual fields, including all-day rounding. */
 export function placeWork(
-  cal: WorkingCalendar, anchor: number, minutes: number, direction: 1 | -1,
+  cal: WorkingCalendar, anchor: number, work: WorkLength, direction: 1 | -1,
   task: GanttTask, inclusive: boolean
 ): WorkWindow {
   const timedStart = timedEdge(task, 'scheduled');
@@ -74,20 +61,20 @@ export function placeWork(
   let endMs: number;
   if (direction > 0) {
     startMs = timedStart ? snapForward(cal, anchor) : firstOpening(cal, anchor);
-    endMs = addWorkMinutes(cal, startMs, minutes);
-    if (!timedEnd && minutes > 0) {
+    endMs = addWork(cal, startMs, work);
+    if (!timedEnd && work !== 0) {
       endMs = inclusive ? endOfWorkday(cal, endMs - 1) : startOfWorkday(cal, dueDay(cal, endMs, false));
       // The all-day edge is fixed by its stored date. Absorb the rounding
       // at the precise edge so a partial day keeps its original duration.
-      if (timedStart) startMs = subWorkMinutes(cal, endMs, minutes);
+      if (timedStart) startMs = addWork(cal, endMs, work, -1);
     }
   } else {
     endMs = timedEnd ? snapBackward(cal, anchor)
       : inclusive ? lastClosing(cal, anchor) : startOfWorkday(cal, snapBackward(cal, anchor + 1));
-    startMs = subWorkMinutes(cal, endMs, minutes);
-    if (!timedStart && minutes > 0) {
+    startMs = addWork(cal, endMs, work, -1);
+    if (!timedStart && work !== 0) {
       startMs = startOfWorkday(cal, startMs);
-      if (timedEnd) endMs = addWorkMinutes(cal, startMs, minutes);
+      if (timedEnd) endMs = addWork(cal, startMs, work);
     }
   }
   return { startMs, endMs };

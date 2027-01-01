@@ -1,5 +1,5 @@
 import { allocate, isOver, type DailyLoad, type Misfit } from '../model/capacity';
-import type { WorkingCalendar } from '../model/calendar';
+import { dayLengthsVary, type WorkingCalendar } from '../model/calendar';
 import type { Bar, GanttTask } from '../types';
 import type { Timescale } from './timescale';
 
@@ -19,6 +19,12 @@ export function formatTime(minutes: number): string {
   if (rounded < 60) return `${rounded}m`;
   const remainder = rounded % 60;
   return `${Math.floor(rounded / 60)}h${remainder ? String(remainder).padStart(2, '0') : ''}`;
+}
+
+/** Hours to show beside a number of days that can hide very different amounts of work.
+ * Empty when every working day is as long, because the days already say it. */
+export function hoursBeside(cal: WorkingCalendar, minutes: number): string {
+  return minutes > 0.5 && dayLengthsVary(cal) ? formatTime(minutes) : '';
 }
 
 export function timeHeading(load: DailyLoad): string {

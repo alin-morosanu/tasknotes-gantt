@@ -2,9 +2,8 @@ import type { Bar, GanttTask, TaskDate, TaskPath } from '../types';
 import { formatTaskDate, parseTaskDate, startOfDay, startOfNextDay } from './dates';
 import {
   calendarOf,
-  minutesPerDay,
   normalizeCalendar,
-  workMinutesBetween,
+  workDaysBetween,
   type WorkingCalendar
 } from './calendar';
 import { resolveEnd, resolveStart } from './geometry';
@@ -92,16 +91,14 @@ export function computeVariance(
   dueDateInclusive = true
 ): Variance {
   const cal = normalizeCalendar(calendar);
-  const perDay = minutesPerDay(cal);
-  const toDays = (minutes: number) => (perDay > 0 ? minutes / perDay : 0);
 
   const baseStart = resolveStart(baseline.start, cal);
   const baseEnd = resolveEnd(baseline.end, cal, dueDateInclusive);
 
-  const startDays = toDays(workMinutesBetween(cal, baseStart, bar.startMs));
-  const endDays = toDays(workMinutesBetween(cal, baseEnd, bar.endMs));
-  const baselineSpan = toDays(workMinutesBetween(cal, baseStart, baseEnd));
-  const currentSpan = toDays(workMinutesBetween(cal, bar.startMs, bar.endMs));
+  const startDays = workDaysBetween(cal, baseStart, bar.startMs);
+  const endDays = workDaysBetween(cal, baseEnd, bar.endMs);
+  const baselineSpan = workDaysBetween(cal, baseStart, baseEnd);
+  const currentSpan = workDaysBetween(cal, bar.startMs, bar.endMs);
 
   return {
     startDays,

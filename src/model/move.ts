@@ -1,7 +1,8 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
 import { addDays, formatEditTime, formatTaskDate, parseTaskDate, startOfDay } from './dates';
 import {
-  addWorkMinutes, calendarOf, startOfWorkday, workMinutesBetween, workWindows, type WorkingCalendar
+  addWork, calendarOf, endOfWorkday, snapBackward, snapForward, startOfWorkday, workLength, workMinutesBetween, workWindows,
+  type WorkingCalendar
 } from './calendar';
 import { dueDay, placeWork } from './placement';
 import { isMilestone } from './geometry';
@@ -81,27 +82,38 @@ function snappedDay(
     if (!date || date.dateOnly) return formatTaskDate(ms, true);
     const before = new Date(date.ms);
     const after = new Date(ms);
-    if (before.getHours() !== after.getHours() || before.getMinutes() !== after.getMinutes()) {
+    // A time that was moved to an opening on purpose is not a skipped one.
+    if (ms === shift(date.ms) && (before.getHours() !== after.getHours() || before.getMinutes() !== after.getMinutes())) {
       throw new Error('This local time is skipped during the clock change. Choose another date.');
     }
     return formatEditTime(ms, date);
   };
   const patch: TaskDatePatch = { path: task.path };
   const inclusive = context.dueDateInclusive ?? true;
-  const start = shift(task.scheduled?.ms ?? bar.startMs);
+  // A time that is open on one day can be closed on the next. Use the nearest open time there.
+  const land = (key: 'scheduled' | 'due', from: number) => {
+    const to = shift(from);
+    const finish = key === 'due';
+    const nearest = finish ? snapBackward : snapForward;
+    if (!cal.hoursByDay || milestone || task[key]?.dateOnly !== false || nearest(cal, from) !== from) return to;
+    const open = nearest(cal, to);
+    if (startOfDay(finish ? open - 1 : open) === startOfDay(finish ? to - 1 : to)) return open;
+    return (finish ? endOfWorkday : startOfWorkday)(cal, to);
+  };
+  const start = land('scheduled', task.scheduled?.ms ?? bar.startMs);
   if (mode === 'resize-start') {
     patch.scheduled = value('scheduled', start);
   } else if (mode === 'resize-end') {
-    patch.due = value('due', shift(task.due?.ms ?? dueDay(cal, bar.endMs, inclusive)));
+    patch.due = value('due', land('due', task.due?.ms ?? dueDay(cal, bar.endMs, inclusive)));
   } else {
     // Retain a missing inferred edge. Its estimate continues to define its length.
     if (task.scheduled || !task.due) patch.scheduled = value('scheduled', start);
     if (task.due) {
-      let end = shift(task.due.ms);
+      let end = land('due', task.due.ms);
       if (task.scheduled && !milestone) {
         const from = task.scheduled.dateOnly ? startOfWorkday(cal, start) : start;
-        const length = workMinutesBetween(cal, bar.startMs, bar.endMs);
-        if (length > 0 && task.due.dateOnly) {
+        const length = workLength(cal, bar);
+        if (length !== 0 && task.due.dateOnly) {
           // A closed source day contributes no partial shift. Anchor that
           // duration at the target opening so moving left cannot jump right.
           const anchor = workWindows(cal, task.scheduled.ms).length ? from : startOfWorkday(cal, start);
@@ -114,10 +126,10 @@ function snappedDay(
             }
             patch.scheduled = formatEditTime(span.startMs, task.scheduled);
           }
-        } else if (length > 0 && workMinutesBetween(cal, from, end) !== length) {
+        } else if (length !== 0 && workMinutesBetween(cal, from, end) !== length) {
           // A finish on a holiday can collapse onto the same open day as
           // the start. Rebuild it from the original working duration.
-          patch.due = formatEditTime(addWorkMinutes(cal, from, length), task.due);
+          patch.due = formatEditTime(addWork(cal, from, length), task.due);
         }
       }
       patch.due ??= value('due', end);

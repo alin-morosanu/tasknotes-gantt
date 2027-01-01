@@ -352,7 +352,7 @@ filename. Case-insensitive.
 generatedAt   string                ISO timestamp
 vault         string                absolute path
 scope         { description, taskCount, totalInVault }
-calendar      { workdays[], dayStart, dayEnd, workingHours[], hoursPerDay,
+calendar      { workdays[], dayStart, dayEnd, workingHours[], hoursPerDay, hoursByDay?,
                 holidays[], holidayNames, workingDayScheduling, dueDateInclusive }
 vocabulary    { statuses[{value,label,done}], priorities[{value,label,weight}], userFields[] }
 timeline      { start, end }        null when nothing is scheduled
@@ -368,6 +368,11 @@ calendars     { name, note, source, … }[]   only if projects and tasks follow 
 calendar returns `["08:00-13:00", "14:00-18:00"]`. The day spans ten clock
 hours and includes nine working hours. `holidays` includes every closed
 date and `holidayNames` maps named dates to their labels.
+
+`hoursByDay` appears only when working days keep different hours. It lists every
+working day, such as `{ "Saturday": ["06:00-09:00", "15:00-19:00"], … }`. `workingHours`
+then holds the usual hours and `hoursPerDay` the average. Do not multiply days by that
+average. Use `durationMinutes` and `floatMinutes`. Entries in `calendars` work the same way.
 
 **`tasks[]`**
 
@@ -388,6 +393,7 @@ date and `holidayNames` maps named dates to their labels.
 | `progress` | `number \| null` | Ratio in `[0,1]` |
 | `dependencies` | `{ blockedBy, type, lagMinutes?, unresolved? }[]` | |
 | `floatDays` | `number \| null` | Working days of slack; `null` when excluded from scheduling |
+| `floatMinutes` | `number?` | The same slack in working minutes. Present when the calendar's days differ in length |
 | `critical` | `boolean` | |
 | `calendar` | `{ name, note, source, projects?, problem? }?` | The calendar the task follows. `source` is `"task"`, `"project"` or `"default"`. `problem` says why it needs one |
 | `unallocatedMinutes` | `number?` | Estimate with no working time between the dates |

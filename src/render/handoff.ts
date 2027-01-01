@@ -1,5 +1,5 @@
 import type { Bar, Edge, GanttTask } from '../types';
-import { calendarOf, minutesPerDay, normalizeCalendar, workMinutesBetween, type WorkingCalendar } from '../model/calendar';
+import { calendarOf, normalizeCalendar, oneDay, workLength, type WorkingCalendar } from '../model/calendar';
 import { forwardBound, resolveEarlyStart } from '../model/constraints';
 import { formatTaskDate } from '../model/dates';
 import { isMilestone } from '../model/geometry';
@@ -34,9 +34,9 @@ export function handoff(
   let earliest = bound.ms;
   // A milestone is a point, so it can sit in closed time. Work has to be placed.
   if (!isMilestone(to.task)) {
-    const minutes = workMinutesBetween(cal, to.bar.startMs, to.bar.endMs) || to.task.timeEstimate || minutesPerDay(cal);
-    const place = (anchor: number) => placeWork(cal, anchor, minutes, 1, to.task, options.dueDateInclusive);
-    let span = place(resolveEarlyStart([bound], minutes, cal)!);
+    const work = workLength(cal, to.bar) || to.task.timeEstimate || oneDay(cal);
+    const place = (anchor: number) => placeWork(cal, anchor, work, 1, to.task, options.dueDateInclusive);
+    let span = place(resolveEarlyStart([bound], work, cal)!);
     if (!withinBounds(span, [bound])) span = place(span.startMs + 60_000);
     earliest = bound.field === 'start' ? span.startMs : span.endMs;
   }

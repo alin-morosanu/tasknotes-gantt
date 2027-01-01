@@ -3,10 +3,9 @@ import { calendarFrom } from './defaults';
 import { baselineFieldError, calendarFieldError } from '../bridge/frontmatter';
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type TaskNotesGanttPlugin from '../main';
+import { DAY_NAMES } from '../model/calendar-input';
 import { addChangelogToggle } from '../ui/changelog';
 import { PROGRESS_LABELS, PROGRESS_SOURCES, type ProgressSource } from '../model/progress';
-
-const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 // Structural types keep this file compatible with the pre-1.13 API declarations.
 interface SettingsGroup {
@@ -116,9 +115,10 @@ export class GanttSettingTab extends PluginSettingTab {
     section('Working calendar');
 
     let preview: Setting | undefined;
+    const week = () => this.plugin.calendarProblem ?? weekSummary(calendarFrom(s));
     const updateCalendar = async () => {
       await this.save();
-      preview?.setDesc(this.plugin.calendarProblem ?? weekSummary(calendarFrom(s)));
+      preview?.setDesc(week());
     };
     row('Calendar source', 'Choose local settings or a read-only Markdown note. A note replaces local holidays and can override weekdays and hours.',
       setting => editCalendarSource(setting, s, path => this.plugin.previewCalendar(path), updateCalendar));
@@ -147,10 +147,14 @@ export class GanttSettingTab extends PluginSettingTab {
     row('Working hours', 'Use local times in order. End at 24:00 for midnight. Leave gaps for breaks.',
       setting => editCalendarRows(setting, 'hours', s, updateCalendar));
 
+    row('Hours for some days', 'Days that differ from the hours above. Enter days such as SA or TH, FR, then their hours. Separate shifts with commas.',
+      setting => editCalendarRows(setting, 'day-hours', s, updateCalendar));
+
     row('Holidays', 'Close a whole date, with an optional name.',
       setting => editCalendarRows(setting, 'holidays', s, updateCalendar));
 
-    row('Working week', this.plugin.calendarProblem ?? weekSummary(calendarFrom(s)), setting => { preview = setting; });
+    // Obsidian 1.13 keeps these definitions between visits, so the text is set again each time.
+    row('Working week', week(), setting => { preview = setting.setDesc(week()); });
 
     row('Project and task calendars', 'Let projects and tasks follow their own calendar notes. Everything else keeps the working calendar above. Saved dates stay in place.', setting => {
       setting.addToggle(toggle => toggle.setValue(s.taskCalendars).onChange(async value => {
