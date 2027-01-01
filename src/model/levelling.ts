@@ -1,4 +1,5 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
+import { calendarOf } from './calendar';
 import { addDays } from './dates';
 import { forwardBound, type Bound } from './constraints';
 import { computeCapacity, planLevelling, type LevellingOptions } from './capacity';
@@ -103,7 +104,7 @@ export function planLevellingRun(
       for (const edge of predecessors) {
         if (excluded.has(edge.from)) continue;
         const pred = current.get(edge.from);
-        if (pred) bounds.push(forwardBound(edge, pred.startMs, pred.endMs, cal));
+        if (pred) bounds.push(forwardBound(edge, pred.startMs, pred.endMs, calendarOf(byPath.get(path), cal)));
       }
       push(path, bounds);
     }

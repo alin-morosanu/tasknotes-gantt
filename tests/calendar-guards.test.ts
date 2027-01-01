@@ -53,7 +53,7 @@ describe('automatic changes and unsettled calendars', () => {
   it('repairs conflicts around an unsettled task without moving it or trusting its dates', () => {
     const fixes = (calendar: TaskCalendar) =>
       planConflictFixes(context([task('A'), task('B', ['A'], { calendar }), task('C', ['B']), task('D', ['A'])]))
-        .map(change => change.patch.path);
+        .changes.map(change => change.patch.path);
     expect(fixes(settled)).toEqual([path('B'), path('D'), path('C')]);
     expect(fixes(unsettled)).toEqual([path('D')]);
   });
@@ -121,7 +121,7 @@ describe('automatic changes and unsettled calendars', () => {
       tasks, settings: { ...DEFAULT_SETTINGS, workingDayScheduling: true }, catalog: CATALOG, now: at('2027-01-04'), ...when
     });
     const ids = buildIdMap(tasks);
-    expect(buildScheduleProposal(tasks, result, ids, DEFAULT_SETTINGS).map(op => op.id).sort())
+    expect(buildScheduleProposal(tasks, result, ids).map(op => op.id).sort())
       .toEqual(moved.map(id => idFor(path(id), ids)).sort());
     const skipped = new Map(result.skipped.map(item => [item.path, item.reason]));
     expect(skipped.get(path('B'))).toBe('needs a calendar');

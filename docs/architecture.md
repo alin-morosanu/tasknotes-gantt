@@ -291,8 +291,8 @@ index. Renames, deletions and settings changes drop everything. Pointer movement
 
 Bars, durations and baseline variance use the task's own calendar through `calendarOf`.
 A change of calendar can move an inferred end or the opening of an all-day date on the
-chart. It never rewrites a saved date. Cascades, repairs and capacity still calculate
-with the vault default.
+chart. It never rewrites a saved date. Moves, cascades, repairs and generated plans
+place each task on its own calendar too. Capacity still counts with the vault default.
 
 ### Rows differ, the date axis does not
 
@@ -314,12 +314,17 @@ Each chart keeps its own selection. Rebuilding the rows drops paths that no long
 have a selectable row. Scrolling only changes the painted slice and keeps the
 selection intact. Two rows for the same note share a single selection entry.
 
-`planMove` resolves a common day or minute offset at the anchor task. The
+`planMove` resolves a common day or minute offset at the anchor task. With snapping on,
+it counts that offset on the anchor's calendar and spends it on each task's own. The
 controller uses its preview for confirmation and the final write. With automatic
 cascading enabled, `planCascade` seeds all explicit moves before visiting successors
-in topological order. This keeps selected tasks together and gives each unselected
-successor the largest required shift across its moved predecessors. The writer
-receives a single batch for confirmation and undo.
+in topological order. This keeps selected tasks together. A successor moves only when a
+moved predecessor requires it, and then clears its other incoming links as well. The
+writer receives a single batch for confirmation and undo.
+
+Nothing may push a task whose calendar is unresolved. If a batch would have to,
+`planCascade` refuses it. `planConflictFixes` holds back that linked group, repairs the
+others and returns the tasks it is waiting for.
 
 ### Dependency arrows follow the same paths for drawing and inspection
 
@@ -387,6 +392,11 @@ inclusive `due` as its close. The default scheduler uses whole working days.
 When `workingDayScheduling` is on, `placeWork` can place timed endpoints within
 shifts. It still respects date-only endpoints. A date-only Tuesday finish
 must clear Tuesday's closing time before its finish-to-start successor begins.
+
+`autoschedule` therefore reads each proposed date back through `computeBar` and checks
+the links against that bar. If rounding broke one, it tries the next opening, or the
+previous one when it plans backwards. The span carries the dates that passed, and the
+proposal writes those.
 
 For the same reason `autoschedule` takes a task's duration from the working length of
 its **current bar**, exactly as `computeSchedule` does, rather than from `timeEstimate`.

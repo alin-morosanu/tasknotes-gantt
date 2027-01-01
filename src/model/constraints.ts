@@ -143,6 +143,11 @@ const REL_LABEL: Record<Edge['reltype'], string> = {
   STARTTOFINISH: 'must finish no earlier than the start of'
 };
 
+/** What a link asks of the task that waits: "must start after Design". */
+export function linkRule(edge: Edge, labelFor: (path: string) => string): string {
+  return `${REL_LABEL[edge.reltype]} ${labelFor(edge.from)}`;
+}
+
 /**
  * Check one edge against the dates actually written in the notes.
  *
@@ -176,6 +181,6 @@ export function checkEdge(
   return {
     edge,
     overlapMinutes,
-    message: `${labelFor(edge.to)} ${REL_LABEL[edge.reltype]} ${labelFor(edge.from)}`
+    message: `${labelFor(edge.to)} ${linkRule(edge, labelFor)}`
   };
 }

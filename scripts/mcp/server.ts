@@ -385,8 +385,7 @@ export function createServer(options: ServerOptions): McpServer {
           scope.tasks,
           result,
           // Ids come from the same scope the caller will validate against.
-          evaluateProposal(vault, scope, { version: 1, operations: [] }).ids,
-          vault.settings
+          evaluateProposal(vault, scope, { version: 1, operations: [] }).ids
         );
         const direction =
           start === null ? `backward from ${deadline?.raw}` : `forward from ${start.raw}`;

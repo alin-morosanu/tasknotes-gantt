@@ -1,6 +1,8 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
 import { addDays, formatEditTime, formatTaskDate, parseTaskDate, startOfDay } from './dates';
-import { addWorkMinutes, startOfWorkday, workMinutesBetween, workWindows, type WorkingCalendar } from './calendar';
+import {
+  addWorkMinutes, calendarOf, startOfWorkday, workMinutesBetween, workWindows, type WorkingCalendar
+} from './calendar';
 import { dueDay, placeWork } from './placement';
 import { isMilestone } from './geometry';
 import { minutePlanner, type EditStep } from './minute-move';
@@ -70,7 +72,7 @@ function anchorTime(task: GanttTask, bar: Bar, mode: DragMode): number {
 function snappedDay(
   task: GanttTask, bar: Bar, mode: DragMode, count: number, context: MoveContext
 ): ReversiblePatch | null {
-  const cal = context.calendar;
+  const cal = calendarOf(task, context.calendar);
   const milestone = isMilestone(task);
   if (milestone && mode !== 'move') return null;
   const shift = (ms: number) => shiftDate(cal, ms, count);
@@ -150,8 +152,10 @@ export function planMove(request: MoveRequest, context: MoveContext): MovePlan {
     }
     const minuteChange = step === 'day' ? null : minutePlanner(
       anchor, origin, mode, delta, step, context.calendar, context.snapToWorkingDays, context.workingHoursOnly);
+    // One working day for the bar in hand is one working day for the rest of the group,
+    // wherever their own weeks put it.
     const count = !minuteChange && context.snapToWorkingDays
-      ? openDayOffset(context.calendar, anchorTime(anchor, origin, mode), delta) : delta;
+      ? openDayOffset(calendarOf(anchor, context.calendar), anchorTime(anchor, origin, mode), delta) : delta;
     const primary: ReversiblePatch[] = [];
     for (const path of paths) {
       const task = tasks.get(path);

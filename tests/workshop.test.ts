@@ -46,7 +46,7 @@ describe('workshop calendar across scheduling and workload', () => {
     const now = at('2026-12-30');
     const ids = buildIdMap(tasks);
     const proposal = autoschedule({ tasks, settings, catalog: CATALOG, now, ...limits });
-    const operations = buildScheduleProposal(tasks, proposal, ids, settings);
+    const operations = buildScheduleProposal(tasks, proposal, ids);
     const parsed = parseProposal({ version: 1, operations }, ids, CATALOG);
     expect(parsed.errors).toEqual([]);
     const result = simulate(tasks, parsed.resolved, settings, CATALOG, now);
@@ -63,7 +63,8 @@ describe('workshop calendar across scheduling and workload', () => {
     const task = work('A', thu, thu + 'T09:15');
     const { bars, spans } = roundTrip([task], workshop, { deadlineMs: at(mon) });
     expect(bars.get('A')).toMatchObject({ startMs: at(mon + 'T08:00'), endMs: at(mon + 'T09:15') });
-    expect(bars.get('A')).toMatchObject(spans.get('A')!);
+    const { startMs, endMs } = spans.get('A')!;
+    expect(bars.get('A')).toMatchObject({ startMs, endMs });
   });
 
   it.each([true, false])('uses the saved milestone instant for successors (working time %s)', workingDayScheduling => {
@@ -88,7 +89,7 @@ describe('workshop calendar across scheduling and workload', () => {
     for (const workingDayScheduling of [false, true]) {
       const settings = { ...workshop, workingDayScheduling };
       const schedule = autoschedule({ tasks, settings, catalog: CATALOG, now: at(thu) });
-      expect(buildScheduleProposal(tasks, schedule, ids, settings)).toEqual([]);
+      expect(buildScheduleProposal(tasks, schedule, ids)).toEqual([]);
       expect(schedule.skipped).toHaveLength(tasks.length);
       for (const task of tasks) {
         const id = task.path;
@@ -162,10 +163,10 @@ describe('workshop calendar across scheduling and workload', () => {
   it('repairs only affected tasks and pushes a timed successor to the next shift', () => {
     const a = work('A', thu + 'T12:00', thu + 'T13:00');
     const b = work('B', thu + 'T11:00', thu + 'T12:00');
-    const fixes = planConflictFixes(context([a, b, day('C')]));
+    const fixes = planConflictFixes(context([a, b, day('C')])).changes;
     expect(fixes.map(f => f.patch)).toEqual([{ path: 'B', scheduled: thu + 'T14:00', due: thu + 'T15:00' }]);
-    expect(planConflictFixes(context([a, { ...b, completed: true }]))).toEqual([]);
-    expect(planConflictFixes(context([a, { ...b, timeEstimate: 0 }]))).toEqual([]);
+    expect(planConflictFixes(context([a, { ...b, completed: true }])).changes).toEqual([]);
+    expect(planConflictFixes(context([a, { ...b, timeEstimate: 0 }])).changes).toEqual([]);
   });
 
   it('uses the same open day for cascading and levelling and keeps the original inverse', () => {
@@ -200,16 +201,16 @@ describe('workshop calendar across scheduling and workload', () => {
     const tasks = [task];
     for (const limits of [{ startMs: at(thu + 'T12:00') }, { deadlineMs: at(sat) }]) {
       const result = autoschedule({ tasks, catalog: CATALOG, settings: workshop, now: at(thu), ...limits });
-      const [op] = buildScheduleProposal(tasks, result, buildIdMap(tasks), workshop);
+      const [op] = buildScheduleProposal(tasks, result, buildIdMap(tasks));
       if (op?.op !== 'set_dates') throw new Error('Expected proposed dates');
       expect(op).not.toHaveProperty(field === 'scheduled' ? 'due' : 'scheduled');
       const read = barAfterPatch(task, { path: task.path, ...op }, geometry, at(thu));
-      expect(result.spans.get(task.path)).toEqual({ startMs: read.startMs, endMs: read.endMs });
+      expect(result.spans.get(task.path)).toMatchObject({ startMs: read.startMs, endMs: read.endMs });
       expect(workMinutesBetween(calendar, read.startMs, read.endMs)).toBe(120);
       expect(read.startMs).toBe('startMs' in limits ? at(thu + 'T12:00') : at(sat + 'T16:00'));
       expect(read.endMs).toBe('startMs' in limits ? at(thu + 'T15:00') : at(sat + 'T18:00'));
       expect(buildScheduleProposal([{ ...task, [field]: parseTaskDate(op[field]) }],
-        result, buildIdMap(tasks), workshop)).toEqual([]);
+        result, buildIdMap(tasks))).toEqual([]);
     }
   });
 
@@ -219,13 +220,13 @@ describe('workshop calendar across scheduling and workload', () => {
     const result = autoschedule({
       tasks, catalog: CATALOG, settings: workshop, now: at(thu), startMs: at(thu + 'T09:15:28.123')
     });
-    const [op] = buildScheduleProposal(tasks, result, buildIdMap(tasks), workshop);
+    const [op] = buildScheduleProposal(tasks, result, buildIdMap(tasks));
     if (op?.op !== 'set_dates') throw new Error('Expected proposed dates');
     expect(op.scheduled).toMatch(/:28\.123\+01:00$/);
     expect(op.due).toMatch(/:28\.123\+01:00$/);
     const read = barAfterPatch(task, { path: task.path, ...op }, geometry, at(thu));
     expect(read.startMs).toBe(at(thu + 'T09:15:28.123'));
-    expect(result.spans.get(task.path)).toEqual({ startMs: read.startMs, endMs: read.endMs });
+    expect(result.spans.get(task.path)).toMatchObject({ startMs: read.startMs, endMs: read.endMs });
   });
 
   it.each([true, false])('round trips forward and backward schedule proposals (inclusive %s)', inclusive => {
@@ -235,14 +236,14 @@ describe('workshop calendar across scheduling and workload', () => {
     const tasks = [a, b];
     for (const limits of [{ startMs: at(thu) }, { deadlineMs: at(inclusive ? sat : mon) }]) {
       const result = autoschedule({ tasks, catalog: CATALOG, settings, now: at(thu), ...limits });
-      const ops = buildScheduleProposal(tasks, result, buildIdMap(tasks), settings);
+      const ops = buildScheduleProposal(tasks, result, buildIdMap(tasks));
       expect(ops).toHaveLength(2);
       for (const task of tasks) {
         const op = ops.find(o => o.id === task.title);
         if (op?.op !== 'set_dates') throw new Error('Expected proposed dates');
         const read = barAfterPatch(task, { path: task.path, scheduled: op.scheduled, due: op.due },
           { calendar, dueDateInclusive: inclusive }, at(thu));
-        expect(result.spans.get(task.path)).toEqual({ startMs: read.startMs, endMs: read.endMs });
+        expect(result.spans.get(task.path)).toMatchObject({ startMs: read.startMs, endMs: read.endMs });
         expect(barDurationDays(read, calendar)).toBe(1);
       }
       expect(result.spans.get('A')!.endMs).toBeLessThanOrEqual(result.spans.get('B')!.startMs);

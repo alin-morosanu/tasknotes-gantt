@@ -251,7 +251,7 @@ function commandSchedule(args: Args): string {
   });
 
   const ids = buildIdMap(scope.tasks);
-  const operations = buildScheduleProposal(scope.tasks, result, ids, vault.settings);
+  const operations = buildScheduleProposal(scope.tasks, result, ids);
   const direction =
     start === null ? `backward from ${deadline?.raw}` : `forward from ${start.raw}`;
   const proposal = {

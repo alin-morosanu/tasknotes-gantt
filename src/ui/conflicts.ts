@@ -1,4 +1,5 @@
 import type { GanttTask, TaskPath } from '../types';
+import type { ConflictRepair } from '../model/autofix';
 import type { Violation } from '../model/constraints';
 import type { ReversiblePatch } from '../model/reschedule';
 import { violationsByTask } from '../model/schedule';
@@ -17,8 +18,21 @@ export function openConflicts(
 }
 
 interface Repair {
-  plan: () => readonly ReversiblePatch[];
+  plan: () => ConflictRepair;
   apply: (changes: readonly ReversiblePatch[]) => void;
+}
+
+/** How many changes the button lists before it only counts the rest. */
+const PREVIEWED = 5;
+
+/** What the button would do, in the same words the confirmation uses. */
+function preview(changes: readonly ReversiblePatch[]): string {
+  const lines = changes.slice(0, PREVIEWED).map(change => change.description);
+  const rest = changes.length - lines.length;
+  return [
+    'Move tasks later to respect dependencies. This includes any downstream moves. You can undo the changes together.',
+    ...lines, ...(rest ? [`And ${rest} more.`] : [])
+  ].join('\n');
 }
 
 export function conflictBanner(
@@ -39,8 +53,9 @@ export function conflictBanner(
   if (!repair) return { message };
 
   let changes: readonly ReversiblePatch[];
+  let waitingFor: readonly GanttTask[];
   try {
-    changes = repair.plan();
+    ({ changes, waitingFor } = repair.plan());
   } catch (error) {
     // A proposed time can be ambiguous during a clock change. Keep the chart usable.
     const reason = error instanceof Error ? error.message : 'Check the task dates.';
@@ -51,16 +66,17 @@ export function conflictBanner(
   const moved = new Set(changes.map(change => change.patch.path));
   let manual = 0;
   for (const path of conflicts.keys()) if (!moved.has(path)) manual++;
-  const review = manual === 0 ? '' : manual === 1
+  const review = (manual === 0 ? '' : manual === 1
     ? ' 1 task needs manual review.'
-    : ` ${manual} tasks need manual review.`;
+    : ` ${manual} tasks need manual review.`) +
+    (waitingFor.length ? ` To reschedule linked work, first choose a calendar for ${waitingFor.map(t => t.title).join(', ')}.` : '');
   if (!changes.length) return { message: message + review };
 
   return {
     message: message + review,
     action: {
       label: `Reschedule ${changes.length} task${changes.length === 1 ? '' : 's'}`,
-      tooltip: 'Move tasks later to respect dependencies. This includes any downstream moves. You can undo the changes together.',
+      tooltip: preview(changes),
       onClick: () => repair.apply(changes)
     }
   };
