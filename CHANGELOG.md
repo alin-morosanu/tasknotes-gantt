@@ -9,6 +9,8 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.9] - 2027-01-01
+
 ### Fixed
 
 - You can edit the chart again right after TaskNotes updates. Before, updating or
@@ -286,7 +288,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.8...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.9...HEAD
+[0.3.9]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.8...0.3.9
 [0.3.8]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.7...0.3.8
 [0.3.7]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.6...0.3.7
 [0.3.6]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.5...0.3.6

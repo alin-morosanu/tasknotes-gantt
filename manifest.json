@@ -1,7 +1,7 @@
 {
   "id": "tasknotes-gantt-planner",
   "name": "TaskNotes Gantt Planner",
-  "version": "0.3.8",
+  "version": "0.3.9",
   "minAppVersion": "1.10.0",
   "description": "Gantt chart, critical path and resource planning for TaskNotes projects.",
   "author": "Alin Morosanu",
