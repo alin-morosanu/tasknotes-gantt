@@ -106,6 +106,8 @@ export class GanttEmbed extends MarkdownRenderChild {
     this.containerEl.empty();
 
     if (this.plugin.calendarProblem) buildBanner(this.containerEl, this.plugin.calendarProblem, 'warn');
+    const { status } = this.plugin.bridge;
+    if (config.editable && status.mode !== 'api') buildBanner(this.containerEl, status.reason, 'warn');
     const editable = config.editable && this.plugin.writer.blockedReason() === null;
     const controls = this.containerEl.createDiv({ cls: 'tng-toolbar' });
     const chartEl = this.containerEl.createDiv({ cls: 'tng-embed-chart' });

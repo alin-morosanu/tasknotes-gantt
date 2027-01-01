@@ -44,6 +44,7 @@ export class Plugin {
   registerBasesView(): boolean { return true; }
   registerEvent(): void {}
   register(): void {}
+  registerInterval(id: number): number { return id; }
 }
 export class PluginSettingTab {}
 export class TFile {}

@@ -8,6 +8,7 @@ import { DEFAULT_SETTINGS } from '../src/settings/defaults';
 import { DEFAULT_CALENDAR } from '../src/model/calendar';
 import type TaskNotesGanttPlugin from '../src/main';
 import { MinuteClock } from '../src/ui/minute-clock';
+import { GanttBasesView } from '../src/ui/view-bases';
 
 function setup() {
   const register = vi.fn(() => ({ unregister: vi.fn() }));
@@ -97,6 +98,118 @@ describe('plugin lifecycle', () => {
     expect(bridge.api).toBeNull();
     expect(bridge.isWritable).toBe(false);
     expect(writer.blockedReason()).toContain('disconnected');
+  });
+
+  describe('when TaskNotes is reloaded', () => {
+    /** Switch TaskNotes off, or on again with a new object as an update does. */
+    const swap = (app: App, tasknotes?: object) =>
+      Object.assign(app, { plugins: { plugins: tasknotes ? { tasknotes } : {} } });
+
+    it('connects to the new one and lets go of the old one', async () => {
+      const old = setup();
+      const { app, bridge, writer } = old;
+      old.register.mockReturnValue({ unregister: vi.fn(() => { throw Error('gone'); }) });
+      await bridge.connect();
+      expect(bridge.isOutdated).toBe(false);
+
+      swap(app);
+      expect(bridge.isOutdated).toBe(true);
+      await bridge.connect();
+      expect(bridge.isOutdated).toBe(false);
+      expect(writer.blockedReason()).toBe('TaskNotes disconnected. The chart is read-only until TaskNotes is running again.');
+
+      const { api } = setup();
+      swap(app, { api, manifest: { version: '5.3.3' } });
+      expect(bridge.isOutdated).toBe(true);
+      await bridge.connect();
+      expect(bridge.isOutdated).toBe(false);
+      expect(bridge.api).toBe(api);
+      expect(bridge.status.taskNotesVersion).toBe('5.3.3');
+      expect(writer.blockedReason()).toBeNull();
+      expect(api.extensions.register).toHaveBeenCalledOnce();
+    });
+
+    it('never writes through the old API while the new one starts', async () => {
+      const { app, bridge, writer } = setup();
+      await bridge.connect();
+      const { api } = setup();
+      let start!: () => void;
+      api.lifecycle.ready.mockReturnValue(new Promise<void>(resolve => { start = resolve; }));
+      swap(app, { api });
+      const pending = bridge.connect();
+      expect(bridge.api).toBeNull();
+      expect(writer.blockedReason()).toContain('disconnected');
+      expect(bridge.isOutdated).toBe(false);
+      start();
+      await pending;
+      expect(bridge.api).toBe(api);
+    });
+
+    it('tries again when the API arrives after the plugin', async () => {
+      const { app, bridge } = setup();
+      await bridge.connect();
+      const loading: { api?: object } = {};
+      swap(app, loading);
+      await bridge.connect();
+      expect(bridge.isWritable).toBe(false);
+      expect(bridge.isOutdated).toBe(false);
+      loading.api = setup().api;
+      expect(bridge.isOutdated).toBe(true);
+      await bridge.connect();
+      expect(bridge.isWritable).toBe(true);
+    });
+
+    it('is not held up, or overruled, by one that was unloaded while it started', async () => {
+      const { app, bridge, api: first } = setup();
+      let start!: () => void;
+      first.lifecycle.ready.mockReturnValue(new Promise<void>(resolve => { start = resolve; }));
+      const stuck = bridge.connect();
+      const { api } = setup();
+      swap(app, { api });
+      expect(bridge.isOutdated).toBe(true);
+      await bridge.connect();
+      expect(bridge.api).toBe(api);
+      start();
+      await stuck;
+      expect(bridge.api).toBe(api);
+      expect(bridge.isWritable).toBe(true);
+      expect(first.extensions.register).not.toHaveBeenCalled();
+    });
+
+    it('connects when TaskNotes is first switched on after the planner', async () => {
+      const { app, bridge, api } = setup();
+      swap(app);
+      await bridge.connect();
+      expect(bridge.status.reason).toBe('TaskNotes is not installed or not enabled.');
+      swap(app, { api });
+      expect(bridge.isOutdated).toBe(true);
+      await bridge.connect();
+      expect(bridge.isWritable).toBe(true);
+      bridge.unload();
+      swap(app);
+      expect(bridge.isOutdated).toBe(false);
+    });
+  });
+
+  it('redraws an open Bases chart when the planner has something new to show', () => {
+    const refresh = new Set<() => void>();
+    const plugin = {
+      settings: DEFAULT_SETTINGS,
+      onSettingsChange: (listener: () => void) => { refresh.add(listener); return () => refresh.delete(listener); }
+    } as unknown as TaskNotesGanttPlugin;
+    const el = { empty() {}, addClass() {}, createDiv: () => ({}) } as unknown as HTMLElement;
+    const view = new GanttBasesView({} as never, el, plugin);
+    const cleanup: (() => unknown)[] = [];
+    view.register = (callback: () => unknown) => { cleanup.push(callback); };
+    const draw = vi.spyOn(view, 'onDataUpdated').mockImplementation(() => {});
+    view.onload();
+    for (const notify of refresh) notify();
+    expect(draw).not.toHaveBeenCalled();
+    Object.assign(view, { config: {}, data: {} });
+    for (const notify of refresh) notify();
+    expect(draw).toHaveBeenCalledOnce();
+    for (const fn of cleanup) fn();
+    expect(refresh.size).toBe(0);
   });
 
   it('waits for the fallback catalog before reporting readiness', async () => {

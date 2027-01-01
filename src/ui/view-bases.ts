@@ -56,7 +56,12 @@ export class GanttBasesView extends BasesView {
 
   onload(): void {
     this.active = true;
-    if (this.config && this.data) this.onDataUpdated();
+    const refresh = () => {
+      if (this.config && this.data) this.onDataUpdated();
+    };
+    refresh();
+    // Bases only calls when its own data changes, not when a setting or TaskNotes does.
+    this.register(this.plugin.onSettingsChange(refresh));
   }
 
   // Bases supplies the view's options with the first query result. Mounting the

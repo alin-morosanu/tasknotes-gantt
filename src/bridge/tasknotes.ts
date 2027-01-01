@@ -43,6 +43,8 @@ export interface BridgeStatus {
   writable: boolean;
 }
 
+const DISCONNECTED = 'TaskNotes disconnected. The chart is read-only until TaskNotes is running again.';
+
 /** Relative to the vault's config folder, which users can rename from `.obsidian`. */
 const TASKNOTES_DATA_FILE = `plugins/${TASKNOTES_PLUGIN_ID}/data.json`;
 
@@ -57,6 +59,9 @@ const TASKNOTES_DATA_FILE = `plugins/${TASKNOTES_PLUGIN_ID}/data.json`;
 export class TaskNotesBridge {
   private unloaded = false;
   private plugin: TaskNotesPlugin | null = null;
+  /** Whether TaskNotes had its API in place when the last attempt to connect began. */
+  private sawApi = false;
+  private attempts = 0;
   private runtimeApi: TaskNotesRuntimeApi | null = null;
   private extensionHandle: { unregister(): void } | null = null;
 
@@ -83,7 +88,7 @@ export class TaskNotesBridge {
     if (this.connection.mode === 'api' && !this.api) {
       return {
         ...this.connection, mode: 'unavailable', writable: false,
-        reason: 'TaskNotes disconnected. Enable TaskNotes and reload TaskNotes Gantt Planner.'
+        reason: DISCONNECTED
       };
     }
     return this.connection;
@@ -97,6 +102,18 @@ export class TaskNotesBridge {
 
   get isWritable(): boolean {
     return this.status.writable;
+  }
+
+  /**
+   * Whether TaskNotes was switched on, off or replaced since the last attempt to connect.
+   *
+   * An update gives it a new object, which is there before its API is. Both steps count,
+   * so a connection made too early is made again.
+   */
+  get isOutdated(): boolean {
+    if (this.unloaded) return false;
+    const plugin = getTaskNotesPlugin(this.app);
+    return plugin !== this.plugin || Boolean(plugin?.api) !== this.sawApi;
   }
 
   /** A TaskNotes field can be remapped while a baseline preview is open. */
@@ -118,26 +135,34 @@ export class TaskNotesBridge {
    * Connect to TaskNotes, waiting for it to finish loading.
    *
    * `lifecycle.ready()` also resolves immediately when TaskNotes is already up, so this
-   * is safe against either load order.
+   * is safe against either load order. Call it again when `isOutdated`. A newer call takes
+   * over from one that is still waiting, because a TaskNotes that was unloaded while it
+   * started may never become ready.
    */
   async connect(): Promise<BridgeStatus> {
     if (this.unloaded) return this.status;
-    this.plugin = getTaskNotesPlugin(this.app);
+    const attempt = ++this.attempts;
+    const lost = this.connection.mode === 'api' || this.connection.reason === DISCONNECTED;
+    const plugin = getTaskNotesPlugin(this.app);
+    const api = plugin?.api;
+    this.release();
+    this.plugin = plugin;
+    this.sawApi = Boolean(api);
+    const current = () => !this.unloaded && attempt === this.attempts && getTaskNotesPlugin(this.app) === plugin;
 
-    if (!this.plugin) {
+    if (!plugin) {
       this.connection = {
         mode: 'unavailable',
-        reason: 'TaskNotes is not installed or not enabled.',
+        reason: lost ? DISCONNECTED : 'TaskNotes is not installed or not enabled.',
         taskNotesVersion: null,
         apiVersion: null,
         writable: false
       };
-      await this.loadCatalogFromDisk();
+      await this.loadCatalogFromDisk(current);
       return this.status;
     }
 
-    const version = this.plugin.manifest?.version ?? null;
-    const api = this.plugin.api;
+    const version = plugin.manifest?.version ?? null;
 
     if (!api) {
       this.connection = {
@@ -147,14 +172,14 @@ export class TaskNotesBridge {
         apiVersion: null,
         writable: false
       };
-      await this.loadCatalogFromDisk();
+      await this.loadCatalogFromDisk(current);
       return this.status;
     }
 
     try {
       await api.lifecycle.ready();
     } catch {
-      if (this.unloaded) return this.status;
+      if (!current()) return this.status;
       // A failed ready() means TaskNotes is present but unhealthy; fall back rather
       // than leaving the view stuck waiting on a promise that will not resolve.
       this.connection = {
@@ -164,11 +189,11 @@ export class TaskNotesBridge {
         apiVersion: api.apiVersion ?? null,
         writable: false
       };
-      await this.loadCatalogFromDisk();
+      await this.loadCatalogFromDisk(current);
       return this.status;
     }
 
-    if (this.unloaded || getTaskNotesPlugin(this.app) !== this.plugin) return this.status;
+    if (!current()) return this.status;
     if (api.apiVersion !== SUPPORTED_API_VERSION) {
       this.connection = {
         mode: 'fallback',
@@ -177,13 +202,13 @@ export class TaskNotesBridge {
         apiVersion: api.apiVersion ?? null,
         writable: false
       };
-      await this.loadCatalogFromDisk();
+      await this.loadCatalogFromDisk(current);
       return this.status;
     }
 
     const missing = WRITE_CAPABILITIES.filter((cap) => !api.hasCapability(cap));
-    await this.loadCatalogFromApi(api);
-    if (this.unloaded || getTaskNotesPlugin(this.app) !== this.plugin) return this.status;
+    await this.loadCatalogFromApi(api, current);
+    if (!current()) return this.status;
     this.runtimeApi = api;
 
     this.connection = {
@@ -219,7 +244,7 @@ export class TaskNotesBridge {
     }
   }
 
-  private async loadCatalogFromApi(api: TaskNotesRuntimeApi): Promise<void> {
+  private async loadCatalogFromApi(api: TaskNotesRuntimeApi, current: () => boolean): Promise<void> {
     try {
       const settings = api.hasCapability('settings.snapshot') ? api.settings.snapshot() : {};
       this.catalog = buildCatalog({
@@ -232,7 +257,7 @@ export class TaskNotesBridge {
     } catch {
       // A catalog read failure is not fatal: the defaults still render a chart, they
       // just may not match the user's custom statuses.
-      await this.loadCatalogFromDisk();
+      await this.loadCatalogFromDisk(current);
     }
   }
 
@@ -243,15 +268,15 @@ export class TaskNotesBridge {
    * the user's real statuses, priorities and field mapping are all in that file even
    * when the plugin object is unreachable.
    */
-  private async loadCatalogFromDisk(): Promise<void> {
+  private async loadCatalogFromDisk(current: () => boolean): Promise<void> {
     try {
       // The adapter, not the Vault API: the config folder is not part of the indexed
       // vault, so `getFileByPath` cannot see another plugin's data file.
       const path = `${this.app.vault.configDir}/${TASKNOTES_DATA_FILE}`;
       if (!(await this.app.vault.adapter.exists(path))) return;
-      if (this.unloaded) return;
+      if (!current()) return;
       const raw = await this.app.vault.adapter.read(path);
-      if (this.unloaded) return;
+      if (!current()) return;
       const data = JSON.parse(raw) as Record<string, unknown>;
       this.catalog = buildCatalog({
         statuses: data['customStatuses'],
@@ -320,12 +345,22 @@ export class TaskNotesBridge {
     return file ? file.path : null;
   };
 
+  /** Let go of the TaskNotes we were connected to, which may have unloaded already. */
+  private release(): void {
+    const handle = this.extensionHandle;
+    this.extensionHandle = null;
+    this.runtimeApi = null;
+    try {
+      handle?.unregister();
+    } catch {
+      // Its registry went away with it.
+    }
+  }
+
   unload(): void {
     this.unloaded = true;
     this.connection = { ...this.status, mode: 'unavailable', writable: false, reason: 'Plugin unloaded.' };
-    this.extensionHandle?.unregister();
-    this.extensionHandle = null;
-    this.runtimeApi = null;
+    this.release();
     this.plugin = null;
   }
 }
