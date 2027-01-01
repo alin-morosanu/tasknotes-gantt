@@ -3,6 +3,7 @@ import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import { addDays, formatTaskDate, startOfDay, startOfNextDay } from '../model/dates';
 import {
   addWorkMinutes,
+  calendarOf,
   endOfWorkday,
   normalizeCalendar,
   snapBackward,
@@ -152,7 +153,7 @@ function prepare(input: AutoscheduleInput): Prepared {
     const bar = bars.get(path);
     if (task === undefined || bar === undefined) continue;
     const fixedPoint = settings.workingDayScheduling && isMilestone(task) && (task.scheduled || task.due);
-    const unsafe = task.invalidDates || invertedDates(task.scheduled, task.due, cal, settings.dueDateInclusive);
+    const unsafe = task.invalidDates || invertedDates(task.scheduled, task.due, calendarOf(task, cal), settings.dueDateInclusive);
     if (!task.completed && !fixedPoint && !unsafe) {
       // A task placed after one on a fallback calendar would inherit the same guess, so
       // the whole chain waits. Visit it in the direction this pass places work.

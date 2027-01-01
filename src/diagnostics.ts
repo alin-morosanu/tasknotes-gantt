@@ -101,7 +101,8 @@ export function buildDiagnosticsReport(
     push(`- Ahead of plan: ${slippage.ahead}`);
     push(`- On plan: ${slippage.onPlan}`);
     if (slippage.worstPath !== null) {
-      push(`- Worst slip: ${slippage.worstDays.toFixed(1)} working days (${slippage.worstPath})`);
+      const calendar = tasks.find((t) => t.path === slippage.worstPath)?.calendar?.name;
+      push(`- Worst slip: ${slippage.worstDays.toFixed(1)} working days${calendar ? ` on ${calendar}` : ''} (${slippage.worstPath})`);
     }
     push();
   }

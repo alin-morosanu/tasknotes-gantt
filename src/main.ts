@@ -16,6 +16,7 @@ import { GanttSettingTab } from './settings/settings-tab';
 import { BaselineWriter } from './bridge/frontmatter';
 import { planBaseline, planClearBaseline, summariseSlippage } from './model/baseline';
 import { computeBars } from './model/geometry';
+import { calendarOf, type WorkingCalendar } from './model/calendar';
 import { calendarFrom, localCalendarFrom, NOTE_CALENDAR } from './settings/defaults';
 import { readCalendarNote, type CalendarNote } from './data/calendar-note';
 import { renameCalendarPaths, TaskCalendars } from './data/task-calendars';
@@ -68,7 +69,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
       bridge: this.bridge,
       isSafeMode: () => this.settings.safeMode,
       calendarProblem: () => this.calendarProblem,
-      dateOptions: () => ({ calendar: calendarFrom(this.settings), dueDateInclusive: this.settings.dueDateInclusive }),
+      dateOptions: path => ({ calendar: this.calendarFor(path), dueDateInclusive: this.settings.dueDateInclusive }),
       confirmThreshold: () => this.settings.confirmThreshold,
       confirm: (label, descriptions) => confirmChanges(this.app, label, descriptions)
     });
@@ -339,6 +340,12 @@ export default class TaskNotesGanttPlugin extends Plugin {
       if (!file || file.path !== name) return null;
       return this.app.metadataCache.getFileCache(file)?.frontmatter ?? {};
     });
+  }
+
+  /** An all-day date starts and ends with the task's own working day. */
+  private calendarFor(path: string): WorkingCalendar {
+    const file = this.settings.taskCalendars ? this.app.vault.getFileByPath(path) : null;
+    return calendarOf((file && this.vaultAdapter.readTask(file)) ?? undefined, calendarFrom(this.settings));
   }
 
   private syncCalendar(): void {

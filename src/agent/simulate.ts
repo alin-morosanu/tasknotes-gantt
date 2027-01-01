@@ -1,4 +1,5 @@
 import type { GanttTask, TaskNotesCatalog, TaskPath } from '../types';
+import { calendarOf } from '../model/calendar';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import { computeBars, invertedDates } from '../model/geometry';
 import { parseTaskDate } from '../model/dates';
@@ -28,7 +29,7 @@ export function simulate(
   catalog: TaskNotesCatalog,
   now = Date.now()
 ): SimulationResult {
-  const cal = calendarFrom(settings);
+  const standard = calendarFrom(settings);
   const byPath = new Map<TaskPath, GanttTask>(tasks.map((t) => [t.path, { ...t }]));
   const errors: ProposalIssue[] = [];
   const touched = new Set<TaskPath>();
@@ -36,7 +37,7 @@ export function simulate(
   // Bars from the ORIGINAL state, so a shift measures from where the chart shows the
   // task now rather than from a position an earlier operation moved it to.
   const bars = computeBars([...byPath.values()], {
-    calendar: cal,
+    calendar: standard,
     dueDateInclusive: settings.dueDateInclusive,
     defaultDurationMinutes: settings.defaultDurationMinutes,
     todayMs: now
@@ -49,6 +50,7 @@ export function simulate(
       continue;
     }
 
+    const cal = calendarOf(task, standard);
     switch (entry.op.op) {
       case 'shift':
       case 'set_dates': {

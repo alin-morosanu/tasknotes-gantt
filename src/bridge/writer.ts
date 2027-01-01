@@ -35,7 +35,7 @@ export interface WriterHost {
   bridge: TaskNotesBridge;
   isSafeMode: () => boolean;
   calendarProblem?: () => string | null;
-  dateOptions: () => Pick<GeometryOptions, 'calendar' | 'dueDateInclusive'>;
+  dateOptions: (path: string) => Pick<GeometryOptions, 'calendar' | 'dueDateInclusive'>;
   confirmThreshold: () => number;
   confirm: (label: string, descriptions: string[]) => Promise<boolean>;
 }
@@ -110,7 +110,7 @@ export class GanttWriter {
             }
           }
           const result = { ...current, ...(undo ? before : after) };
-          const { calendar, dueDateInclusive } = this.host.dateOptions();
+          const { calendar, dueDateInclusive } = this.host.dateOptions(path);
           if (invertedDates(parseTaskDate(result.scheduled), parseTaskDate(result.due), calendar, dueDateInclusive)) {
             throw new Error(`${path} would finish before it starts. Check the dates and refresh the chart.`);
           }

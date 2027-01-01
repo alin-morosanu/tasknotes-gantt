@@ -5,8 +5,9 @@ import type { Row } from '../render/layout';
 import { hourRange } from '../render/bar-label';
 import { anchorsFor, barRect, insideBreak, routeBetweenRows, type ChartMetrics } from '../render/canvas';
 import {
-  barBreaks, calendarDividers, majorTicks, minorTicks, nonWorkingBands, rulerLabel, xOf, MAX_TICKS, type Timescale
+  barBreaks, calendarDividers, majorTicks, minorTicks, rulerLabel, xOf, MAX_TICKS, type Timescale
 } from '../render/timescale';
+import { Closures } from '../render/closures';
 import type { Palette } from '../render/theme';
 
 /**
@@ -109,29 +110,28 @@ export function exportSvg(options: SvgOptions): string {
   const shift = labelWidth - startX;
 
   parts.push(`<g transform="translate(${shift} 0)">`);
-  const closures = nonWorkingBands(scale, startX, endX);
-  for (const band of closures) {
-    const color = band.holiday ? palette.accent : palette.text;
-    if (band.width === 0) {
-      const y = metrics.headerHeight - 1;
-      const left = Math.max(startX, band.x - 2);
-      const right = Math.min(endX, band.x + 2);
-      parts.push(`<rect x="${left}" y="${metrics.headerHeight}" width="${right - left}" ` +
-        `height="${bodyEnd - metrics.headerHeight}" fill="${color}" opacity="0.14">` +
-        `<title>${escapeXml(band.label)}</title></rect>`);
-      // The canvas clips at the task list. SVG has both columns on one surface.
-      if (band.x >= startX + 5 && band.x <= endX - 5) {
-        parts.push(`<path d="M${band.x - 4} ${y} l3 -6 M${band.x} ${y} l3 -6" stroke="${color}" stroke-width="1.5"/>`);
-      }
-      continue;
+  const closures = new Closures(scale, startX, endX);
+  for (const run of closures.runs(drawable)) {
+    const top = metrics.headerHeight + run.start * metrics.rowHeight;
+    for (const band of run.bands) {
+      const left = band.width ? band.x : Math.max(startX, band.x - 2);
+      const bandWidth = band.width || Math.min(endX, band.x + 2) - left;
+      parts.push(
+        `<rect x="${left}" y="${top}" width="${bandWidth}" height="${(run.end - run.start) * metrics.rowHeight}" ` +
+          `fill="${band.holiday ? palette.accent : palette.text}" opacity="${!band.width || band.holiday ? 0.14 : 0.075}">` +
+          `<title>${escapeXml(band.label)}</title></rect>`
+      );
     }
-    parts.push(
-      `<rect x="${band.x}" y="${metrics.headerHeight}" width="${band.width}" ` +
-        `height="${bodyEnd - metrics.headerHeight}" fill="${color}" opacity="${band.holiday ? 0.14 : 0.075}">` +
-        `<title>${escapeXml(band.label)}</title></rect>`
-    );
-    if (band.holiday) parts.push(`<rect x="${band.x}" y="${metrics.headerHeight - 2}" ` +
-      `width="${band.width}" height="2" fill="${color}"/>`);
+  }
+  for (const band of closures.shared) {
+    const color = band.holiday ? palette.accent : palette.text;
+    const y = metrics.headerHeight - 1;
+    // The canvas clips at the task list. SVG has both columns on one surface.
+    if (!band.width && band.x >= startX + 5 && band.x <= endX - 5) {
+      parts.push(`<path d="M${band.x - 4} ${y} l3 -6 M${band.x} ${y} l3 -6" stroke="${color}" stroke-width="1.5"/>`);
+    } else if (band.width && band.holiday) {
+      parts.push(`<rect x="${band.x}" y="${y - 1}" width="${band.width}" height="2" fill="${color}"/>`);
+    }
   }
   const ticks = minorTicks(scale, startX, endX).filter((tick) => tick.x < endX);
   for (const tick of ticks) {
@@ -295,7 +295,7 @@ export function exportSvg(options: SvgOptions): string {
     );
     if (scale.zoom === 'hour' && row.kind === 'task') {
       const breaks = insideBreak(bar, scale) ? [{ x: rect.x + 2, width: 4 }]
-        : barBreaks(closures, rect.x, rect.width);
+        : barBreaks(closures.of(row.calendars), rect.x, rect.width);
       for (const gap of breaks) {
         parts.push(`<rect x="${gap.x + shift}" y="${barY + 2}" width="${gap.width}" ` +
           `height="${metrics.barHeight - 4}" fill="${palette.background}" opacity="0.45"/>`);

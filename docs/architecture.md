@@ -73,6 +73,8 @@ src/
   render/               Pure geometry plus one canvas painter.
     timescale.ts        Time <-> pixels, ruler ticks.
     working-axis.ts     Map collapsed closed periods to shared coordinates.
+    closures.ts         Closed time per row, shared between rows on one calendar.
+    calendar-label.ts   A task's calendar and its source in words.
     layout.ts           Tasks -> rows; virtualization.
     canvas.ts           The painter, hit-testing, edge routing.
     theme.ts            Obsidian CSS variables -> a concrete palette.
@@ -267,8 +269,24 @@ fallback. A task with both dates saved can still be dragged.
 Calendar sources and the file name index are cached. An edit drops that source and the
 index. Renames, deletions and settings changes drop everything. Pointer movement never looks anything up.
 
-Geometry, scheduling and capacity still calculate with the vault default. They do not
-read `task.calendar` yet.
+Bars, durations and baseline variance use the task's own calendar through `calendarOf`.
+A change of calendar can move an inferred end or the opening of an all-day date on the
+chart. It never rewrites a saved date. Critical path, cascades and capacity still
+calculate with the vault default.
+
+### Rows differ, the date axis does not
+
+An instant has one x coordinate on every row. `Timescale.calendars` holds every calendar
+followed by the tasks that pass the filters, including those inside collapsed groups, so
+folding a group or dragging a bar cannot shift the ruler. The ruler marks a day closed,
+and **Working hours only** hides time, when all of those calendars are closed. It names
+a holiday when they all have it.
+
+`Closures` shades each row from its own calendar. Rows on the same calendar share one
+list of bands, and canvas and SVG draw neighbouring rows with that list as one block. A
+group whose tasks follow several calendars shades only the time they are all closed.
+While a task's calendar is unsettled the chart keeps the full day, because collapsing
+could hide hours that task works.
 
 ### Group moves operate on unique task paths
 

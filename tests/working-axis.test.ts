@@ -13,7 +13,7 @@ import {
 
 const start = at('2026-12-31');
 const end = at('2027-01-05');
-const full = createTimescale(start, 'hour', undefined, calendar);
+const full = createTimescale(start, 'hour', undefined, [calendar]);
 const compact = workingScale(full, end)!;
 const onThursday = (time: string) => at('2026-12-31T' + time);
 
@@ -77,9 +77,9 @@ describe('working-hour coordinates', () => {
   });
 
   it('handles a short first shift and skips fractional-hour breaks', () => {
-    const scale = workingScale({ ...full, calendar: {
+    const scale = workingScale({ ...full, calendars: [{
       ...calendar, intervals: [{ start: 510, end: 590 }, { start: 610, end: 710 }]
-    } }, end)!;
+    }] }, end)!;
     expect(minorTicks(scale, 0, 143).map(t => t.label)).toEqual(['09:00', '11:00']);
     expect(widthOf(scale, start, addDays(start, 1))).toBe(144);
   });
@@ -89,7 +89,7 @@ describe('working-hour coordinates', () => {
     for (const day of ['2027-03-28', '2027-10-31']) {
       const origin = at(day);
       const next = addDays(origin, 1);
-      const scale = workingScale(createTimescale(origin, 'hour', undefined, always), next)!;
+      const scale = workingScale(createTimescale(origin, 'hour', undefined, [always]), next)!;
       expect(xOf(scale, next)).toBeCloseTo((next - origin) / MINUTE_MS * .8);
       for (let ms = origin; ms < next; ms += 15 * MINUTE_MS) expect(msOf(scale, xOf(scale, ms))).toBe(ms);
     }
@@ -108,9 +108,9 @@ describe('working-hour coordinates', () => {
     expect(elapsedSteps(compact, { ...from, finish: true }, 1, 15)).toBe(1);
     expect(elapsedSteps(compact, { ms: onThursday('13:15'), finish: false }, 1, 15)).toBeNull();
     expect(elapsedSteps(compact, { ms: onThursday('14:15'), finish: true }, -1, 15)).toBe(-5);
-    const shortBreak = workingScale({ ...full, calendar: {
+    const shortBreak = workingScale({ ...full, calendars: [{
       ...calendar, intervals: [{ start: 480, end: 780 }, { start: 790, end: 1080 }]
-    } }, end)!;
+    }] }, end)!;
     expect(elapsedSteps(shortBreak, from, 1, 15)).toBeNull();
   });
 

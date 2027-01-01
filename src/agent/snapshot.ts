@@ -7,6 +7,7 @@ import { computeCapacity, resourceValues, UNASSIGNED } from '../model/capacity';
 import { withProgress } from '../model/progress';
 import { formatTaskDate, startOfDay } from '../model/dates';
 import {
+  calendarOf,
   minutesPerDay,
   shifts,
   normalizeCalendar,
@@ -315,7 +316,8 @@ function buildTaskList(
   return tasks
     .map((task): SnapshotTask => {
       const bar = bars.get(task.path);
-      const durationMinutes = bar ? workMinutesBetween(cal, bar.startMs, bar.endMs) : 0;
+      const own = normalizeCalendar(calendarOf(task, cal));
+      const durationMinutes = bar ? workMinutesBetween(own, bar.startMs, bar.endMs) : 0;
       const node = schedule.nodes.get(task.path);
 
       const fields: Record<string, string> = {};
@@ -339,7 +341,7 @@ function buildTaskList(
         end: snapshotDate(task.due, bar?.endMs ?? 0),
         // Working days, which is what the field claims. Elapsed time divided by the
         // length of a working day says a Saturday-to-Monday task takes seven of them.
-        durationDays: Number((durationMinutes / perDay).toFixed(2)),
+        durationDays: Number((durationMinutes / minutesPerDay(own)).toFixed(2)),
         durationMinutes,
         estimateMinutes: task.timeEstimate,
         projects: task.projects.map((p) => p.alias ?? p.target),

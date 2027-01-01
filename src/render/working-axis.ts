@@ -1,4 +1,4 @@
-import { workWindows, type WorkingCalendar } from '../model/calendar';
+import { dayOffName, openWindows, type WorkingCalendar } from '../model/calendar';
 import { DAY_MS, formatTaskDate, startOfNextDay } from '../model/dates';
 
 /** A closed interval occupies a single shared coordinate. Spans ending at
@@ -22,11 +22,12 @@ function lastAt(breaks: readonly TimeBreak[], field: 'elapsed' | 'startMs', valu
 }
 
 /** Prefix sums of real working milliseconds, including days with clock changes.
- * The index is built once per calendar/range and is independent of pixel density. */
+ * Only time closed on every calendar is removed, so each row keeps its own hours.
+ * The index is built once per set of calendars and range, whatever the pixel density. */
 export class WorkingAxis {
   private constructor(readonly originMs: number, private breaks: readonly TimeBreak[]) {}
 
-  static build(calendar: WorkingCalendar, origin: number, end: number): WorkingAxis | null {
+  static build(calendars: readonly WorkingCalendar[], origin: number, end: number): WorkingAxis | null {
     if (!Number.isFinite(end - origin) || end <= origin || end - origin > 20_001 * DAY_MS) return null;
     const breaks: TimeBreak[] = [];
     let elapsed = 0;
@@ -40,8 +41,8 @@ export class WorkingAxis {
     for (let i = 0; day < end; day = startOfNextDay(day), i++) {
       if (i >= 20_000) return null;
       const date = formatTaskDate(day, true);
-      if (calendar.holidays.has(date)) holidays.push(calendar.holidayNames?.get(date) || 'Day off');
-      for (const window of workWindows(calendar, day)) {
+      if (calendars.every(cal => cal.holidays.has(date))) holidays.push(dayOffName(calendars, date));
+      for (const window of openWindows(calendars, day)) {
         if (window.endMs <= cursor || window.startMs >= end) continue;
         const start = Math.max(cursor, window.startMs);
         closeUntil(start);

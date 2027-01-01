@@ -1,4 +1,5 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
+import { calendarsUsed, type TaskCalendar } from '../model/calendar';
 import { resourceValuesOf } from '../model/resource';
 
 /**
@@ -23,6 +24,8 @@ export interface Row {
   count?: number;
   /** Members of a group or its load histogram. */
   members?: GanttTask[];
+  /** What the row's closed time comes from. Absent while assignments are off. */
+  calendars?: readonly TaskCalendar[];
   /** Group rows only: true when the group's project link resolved to nothing. */
   unresolved?: boolean;
   /** Group rows only: false when the group has been switched off. */
@@ -154,6 +157,11 @@ function displayName(pathOrTarget: string): string {
   return file.endsWith('.md') ? file.slice(0, -3) : file;
 }
 
+/** Finished and archived work stays off the chart until the settings ask for it. */
+export function isShown(task: GanttTask, options: Pick<LayoutOptions, 'showCompleted' | 'showArchived'>): boolean {
+  return (options.showCompleted || !task.completed) && (options.showArchived || !task.archived);
+}
+
 export interface BuildRowsResult {
   rows: Row[];
   /** One entry per source task in an enabled group, even when it is collapsed. */
@@ -201,9 +209,7 @@ export function buildRows(
   options: LayoutOptions,
   compare: (a: GanttTask, b: GanttTask) => number
 ): BuildRowsResult {
-  const visible = tasks.filter(
-    (t) => (options.showCompleted || !t.completed) && (options.showArchived || !t.archived)
-  );
+  const visible = tasks.filter((t) => isShown(t, options));
 
   const buckets = new Map<string, { label: string; unresolved: boolean; tasks: GanttTask[] }>();
   const groupCounts = new Map<TaskPath, number>();
@@ -239,6 +245,7 @@ export function buildRows(
     const collapsed = options.collapsed.has(groupId);
     const members = [...bucket.tasks].sort(compare);
     const hidden = options.hidden.has(groupId);
+    const calendars = flat ? [] : calendarsUsed(members);
 
     if (!flat) {
       const row: Row = {
@@ -250,7 +257,8 @@ export function buildRows(
         members,
         collapsed,
         unresolved: bucket.unresolved,
-        visible: !hidden
+        visible: !hidden,
+        ...(calendars.length && { calendars })
       };
       if (!hidden) row.bar = groupBar(groupId, members, bars);
       rows.push(row);
@@ -265,7 +273,8 @@ export function buildRows(
           id: `capacity:${key}`,
           label: `${bucket.label} load`,
           depth: 1,
-          members
+          members,
+          ...(calendars.length && { calendars })
         });
       }
     }
@@ -278,7 +287,8 @@ export function buildRows(
         id: task.path,
         label: task.title,
         depth: flat ? 0 : 1,
-        task
+        task,
+        ...(task.calendar && { calendars: [task.calendar] })
       };
       if ((groupCounts.get(task.path) ?? 0) > 1) row.alsoElsewhere = true;
       const bar = bars.get(task.path);

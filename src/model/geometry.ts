@@ -2,6 +2,7 @@ import type { Bar, GanttTask, TaskDate } from '../types';
 import { addDays, startOfDay, startOfNextDay } from './dates';
 import {
   addWorkMinutes,
+  calendarOf,
   endOfWorkday,
   minutesPerDay,
   workMinutesBetween,
@@ -13,6 +14,7 @@ import {
 } from './calendar';
 
 export interface GeometryOptions {
+  /** The vault default. A task with its own calendar is measured on that instead. */
   calendar: WorkingCalendar;
   /** Show inferred working-time endpoints at Hour. Never changes either task field. */
   hourly?: boolean;
@@ -164,7 +166,7 @@ export function projectBar(task: GanttTask, bar: Bar, hourly: boolean, inclusive
 }
 
 function resolveBar(task: GanttTask, options: GeometryOptions): Bar {
-  const cal = normalizeCalendar(options.calendar);
+  const cal = normalizeCalendar(calendarOf(task, options.calendar));
   const { dueDateInclusive: inclusive, defaultDurationMinutes } = options;
   const duration = task.timeEstimate ?? defaultDurationMinutes;
 

@@ -1,4 +1,4 @@
-import { DEFAULT_CALENDAR, isWorkday, workWindows, type WorkingCalendar } from '../model/calendar';
+import { DEFAULT_CALENDAR, dayOffName, isWorkday, openWindows, type WorkingCalendar } from '../model/calendar';
 import { WorkingAxis } from './working-axis';
 import { DAY_MS, HOUR_MS, MINUTE_MS, addDays, formatTaskDate, startOfDay, startOfNextDay } from '../model/dates';
 
@@ -27,17 +27,18 @@ export interface Timescale {
   originMs: number;
   pxPerDay: number;
   zoom: ZoomLevel;
-  calendar: WorkingCalendar;
+  /** Every calendar in the chart. The shared ruler is closed only when they all are. */
+  calendars: readonly WorkingCalendar[];
   axis?: WorkingAxis;
 }
 
 export function createTimescale(
-  originMs: number, zoom: ZoomLevel, pxPerDay?: number, calendar = DEFAULT_CALENDAR
+  originMs: number, zoom: ZoomLevel, pxPerDay?: number, calendars: readonly WorkingCalendar[] = [DEFAULT_CALENDAR]
 ): Timescale {
   return {
     originMs: startOfDay(originMs),
     zoom,
-    calendar,
+    calendars,
     pxPerDay: pxPerDay ?? ZOOM_PX_PER_DAY[zoom]
   };
 }
@@ -58,7 +59,7 @@ export function msOf(scale: Timescale, x: number, edge: 'start' | 'end' = 'start
 
 export function workingScale(scale: Timescale, end: number): Timescale | null {
   if (scale.zoom !== 'hour') return null;
-  const axis = WorkingAxis.build(scale.calendar, scale.originMs, end);
+  const axis = WorkingAxis.build(scale.calendars, scale.originMs, end);
   return axis ? { ...scale, axis } : null;
 }
 
@@ -111,9 +112,8 @@ const MONTHS = [
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
 ];
 
-function dayOff(calendar: WorkingCalendar, ms: number): string | null {
-  if (isWorkday(calendar, ms)) return null;
-  return calendar.holidayNames?.get(formatTaskDate(ms, true)) || 'Day off';
+function dayOff(calendars: readonly WorkingCalendar[], ms: number): string | null {
+  return calendars.some(cal => isWorkday(cal, ms)) ? null : dayOffName(calendars, formatTaskDate(ms, true));
 }
 
 /** Monday of the ISO week containing `ms`. */
@@ -244,7 +244,7 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
       break;
   }
 
-  let windows: ReturnType<typeof workWindows> = [];
+  let windows: ReturnType<typeof openWindows> = [];
   let refreshAt = -Infinity;
   let lastLabel = -Infinity;
   while (cursor <= toMs && ticks.length < MAX_TICKS) {
@@ -259,7 +259,7 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
     const d = new Date(cursor);
     const next = step(cursor);
     if (scale.zoom === 'hour' && cursor >= refreshAt) {
-      windows = workWindows(scale.calendar, cursor);
+      windows = openWindows(scale.calendars, cursor);
       refreshAt = startOfNextDay(cursor);
     }
     const tick: Tick = {
@@ -267,7 +267,7 @@ export function minorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
       x: xOf(scale, cursor),
       label: label(d),
       major: false,
-      closed: scale.zoom === 'day' ? !isWorkday(scale.calendar, cursor)
+      closed: scale.zoom === 'day' ? !scale.calendars.some(cal => isWorkday(cal, cursor))
         : scale.zoom === 'hour' && !windows
           .some(window => window.startMs < next && cursor < window.endMs)
     };
@@ -302,7 +302,7 @@ export function majorTicks(scale: Timescale, fromX: number, toX: number): Tick[]
         day = Math.max(next, startOfDay(scale.axis.closedAt(day)?.endMs ?? next));
         continue;
       }
-      const reason = dayOff(scale.calendar, day);
+      const reason = dayOff(scale.calendars, day);
       const label = dayLabel(day) + (reason ? ' · ' + reason : '');
       ticks.push({ ms: day, x: xOf(scale, day), label, major: true, closed: !!reason });
       day = next;
@@ -346,44 +346,52 @@ function clock(ms: number): string {
 }
 
 /** The complement of the same local work windows used for scheduling. Limit
- * iteration by days visited even when every day is open. */
-export function nonWorkingBands(scale: Timescale, fromX: number, toX: number): ClosedBand[] {
-  const { calendar, zoom } = scale;
+ * iteration by days visited even when every day is open.
+ *
+ * Pass one row's calendars to get that row's closed time on the shared timeline. */
+export function nonWorkingBands(
+  scale: Timescale, fromX: number, toX: number, calendars = scale.calendars
+): ClosedBand[] {
+  const { zoom } = scale;
+  const bands: ClosedBand[] = [];
   if (scale.axis) {
     const from = elapsedAt(scale, fromX - 4);
     const to = elapsedAt(scale, toX + 4);
     const local = (ms: number) => dayLabel(ms) + ' ' + clock(ms);
-    return scale.axis.between(from, to).map(({ startMs, endMs, holidays }) => {
+    for (const { startMs, endMs, holidays } of scale.axis.between(from, to)) {
       const end = startOfDay(startMs) === startOfDay(endMs) ? clock(endMs) : local(endMs);
       const names = holidays.length ? ' · ' + holidays.join(', ') : '';
-      return { startMs, endMs, x: xOf(scale, startMs), width: 0, holiday: holidays.length > 0,
-        label: 'Closed ' + local(startMs) + '–' + end + names };
-    });
+      bands.push({ startMs, endMs, x: xOf(scale, startMs), width: 0, holiday: holidays.length > 0,
+        label: 'Closed ' + local(startMs) + '–' + end + names });
+    }
+    // Collapsing already removed what every calendar closes. A row can be closed for longer.
+    if (calendars === scale.calendars) return bands;
   }
-  const bands: ClosedBand[] = [];
   const from = msOf(scale, fromX);
-  const to = msOf(scale, toX);
+  const to = msOf(scale, toX, 'end');
   const add = (startMs: number, endMs: number, reason: string, holiday = false) => {
     if (endMs <= startMs || endMs <= from || startMs >= to) return;
     const x = xOf(scale, startMs);
-    const label = dayLabel(startMs) + ' · ' + reason;
-    bands.push({ startMs, endMs, x, width: xOf(scale, endMs) - x, label, holiday });
+    const width = xOf(scale, endMs) - x;
+    if (scale.axis && width <= 0) return;
+    bands.push({ startMs, endMs, x, width, label: dayLabel(startMs) + ' · ' + reason, holiday });
   };
 
-  if (zoom === 'quarter' && !calendar.holidays.size) return bands;
+  if (zoom === 'quarter' && !calendars.every(cal => cal.holidays.size)) return bands;
   let day = startOfDay(from);
   for (let i = 0; i < MAX_TICKS && day < to; i++) {
     const next = startOfNextDay(day);
-    const reason = dayOff(calendar, day);
+    const reason = dayOff(calendars, day);
     if (reason) {
-      const holiday = calendar.holidays.has(formatTaskDate(day, true));
+      const date = formatTaskDate(day, true);
+      const holiday = calendars.every(cal => cal.holidays.has(date));
       if (zoom !== 'quarter' || holiday) add(day, next, reason, holiday);
     } else if (zoom === 'hour') {
       const gap = (start: number, end: number) => {
         if (end > start) add(start, end, 'Closed ' + clock(start) + '–' + (end === next ? '24:00' : clock(end)));
       };
       let start = day;
-      for (const window of workWindows(calendar, day)) {
+      for (const window of openWindows(calendars, day)) {
         gap(start, window.startMs);
         start = window.endMs;
       }
@@ -394,14 +402,14 @@ export function nonWorkingBands(scale: Timescale, fromX: number, toX: number): C
   return bands;
 }
 
-/** Detail for either the header or a task underneath it. */
-export function timeAt(scale: Timescale, x: number): string {
+/** Detail for the shared header, or for one row when given its calendars. */
+export function timeAt(scale: Timescale, x: number, calendars = scale.calendars): string {
   const ms = msOf(scale, x);
   if (scale.axis) {
     const marker = nonWorkingBands(scale, x - 2, x + 2).find(gap => Math.abs(gap.x - x) <= 6);
     if (marker) return marker.label + '. Show the full day to see closed hours.';
   }
-  const closed = nonWorkingBands(scale, x, x + 1).find(band => band.startMs <= ms && ms < band.endMs);
+  const closed = nonWorkingBands(scale, x, x + 1, calendars).find(band => band.startMs <= ms && ms < band.endMs);
   const detail = closed?.label ?? dayLabel(ms);
   return scale.zoom === 'hour' ? detail + ' · ' + clock(ms) : detail;
 }

@@ -121,6 +121,18 @@ describe('calendar changes in an open vault', () => {
     expect(calendar().calendar.dayEndMinutes).toBe(12 * 60);
   });
 
+  it('checks a write against the working day of the task being written', async () => {
+    const opens = async (over: Record<string, unknown>) => {
+      const { plugin } = await start({ projects: ['[[Side project]]'] }, over);
+      const { host } = plugin.writer as unknown as {
+        host: { dateOptions: (path: string) => { calendar: { dayStartMinutes: number } } };
+      };
+      return [TASK, 'Tasks/Missing.md'].map(path => host.dateOptions(path).calendar.dayStartMinutes / 60);
+    };
+    expect(await opens({})).toEqual([18, 9]);
+    expect(await opens({ taskCalendars: false })).toEqual([9, 9]);
+  });
+
   it('shares one lookup between tasks and never looks while assignments are off', async () => {
     const shared = await start({ projects: ['[[Side project]]'] });
     for (let i = 0; i < 20; i++) shared.notes.set(`Tasks/${i}.md`, { tags: ['task'], projects: ['[[Side project]]'] });

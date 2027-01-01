@@ -3,14 +3,17 @@ import type { Bar, Edge, GanttTask, RelType, ScheduleNode, TaskNotesCatalog, Tas
 import { dependencyLink, sameEdge, type DependencyLink } from '../model/dependencies';
 import { buildAdjacency, buildEdges, detectCycles, linkPreviewGraph, wouldCreateCycle } from '../model/graph';
 import { hourRange } from '../render/bar-label';
+import { calendarDetail, calendarLabel } from '../render/calendar-label';
+import { Closures } from '../render/closures';
 import { computeBars, projectBar, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
-import { minutesPerDay } from '../model/calendar';
+import { calendarOf, calendarsUsed, minutesPerDay, type TaskCalendar } from '../model/calendar';
 import { editReference, editStep, dragSteps, dragThreshold, type EditStep } from '../model/minute-move';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
   buildRows,
   groupBar,
+  isShown,
   makeComparator,
   visibleRows,
   type Row
@@ -38,10 +41,10 @@ import {
   createTimescale,
   elapsedSteps,
   msOf,
-  nonWorkingBands,
   timeAt,
   workingScale,
   xOf,
+  type ClosedBand,
   type Timescale,
   type ZoomLevel
 } from '../render/timescale';
@@ -194,6 +197,9 @@ export class GanttController {
   private variances: Map<TaskPath, Variance> = new Map();
 
   private scale: Timescale;
+  /** Every calendar the shown tasks follow. Empty while assignments are off. */
+  private calendars: TaskCalendar[] = [];
+  private unsettled = 0;
   private fitted = false;
   private includeToday = false;
   readonly zoomControl: TimelineZoom;
@@ -236,7 +242,7 @@ export class GanttController {
     private containerEl: HTMLElement
   ) {
     this.metrics = { ...DEFAULT_METRICS, rowHeight: host.settings.rowHeight };
-    this.scale = createTimescale(startOfDay(Date.now()), host.settings.zoom, undefined, calendarFrom(host.settings));
+    this.scale = createTimescale(startOfDay(Date.now()), host.settings.zoom, undefined, [calendarFrom(host.settings)]);
     this.hiddenGroups = new Set(host.settings.hiddenGroups);
 
     // The chart gets its own absolutely-positioned wrapper rather than restyling the
@@ -301,7 +307,7 @@ export class GanttController {
       const changeProjection = (this.zoom === 'hour') !== (zoom === 'hour');
       this.scale = zoom === 'hour' && this.workingHoursOnly
         ? { ...this.scale, pxPerDay: width }
-        : createTimescale(this.scale.originMs, zoom, width, this.scale.calendar);
+        : createTimescale(this.scale.originMs, zoom, width, this.scale.calendars);
       this.host.settings.zoom = zoom;
       this.compactAnchor = undefined;
       this.syncHoursButton();
@@ -583,7 +589,8 @@ export class GanttController {
     button.setAttribute('aria-pressed', String(this.workingHoursOnly));
     button.title = this.workingHoursOnly
       ? 'Show the full day, including breaks and days off'
-      : 'Collapse breaks and days off on this chart';
+      : this.calendars.length > 1 ? 'Collapse time when every calendar on this chart is closed'
+        : 'Collapse breaks and days off on this chart';
   }
 
   /** A view preference only. Keep the instant beneath the pivot pixel in place. */
@@ -698,7 +705,7 @@ export class GanttController {
       if (bar) {
         this.variances.set(
           task.path,
-          computeVariance(bar, baseline, cal, this.host.settings.dueDateInclusive)
+          computeVariance(bar, baseline, calendarOf(task, cal), this.host.settings.dueDateInclusive)
         );
       }
     }
@@ -771,6 +778,7 @@ export class GanttController {
       this.host.settings.progressOrder
     );
     tasks = this.tasks;
+    this.syncCalendars();
     this.bars = computeBars(tasks, this.geometry);
     this.rebuildBaselines();
 
@@ -796,7 +804,7 @@ export class GanttController {
    * different timescales.
    */
   refresh(): void {
-    this.scale.calendar = calendarFrom(this.host.settings);
+    this.syncCalendars();
     this.metrics = { ...this.metrics, rowHeight: this.host.settings.rowHeight };
     if (this.host.settings.zoom !== this.scale.zoom) {
       this.zoomControl.select(this.host.settings.zoom, false);
@@ -813,6 +821,20 @@ export class GanttController {
     if (this.workingHoursOnly) this.fitScaleToData();
     else this.updateSpacer();
     this.requestRender();
+  }
+
+  /**
+   * Which calendars share this timeline, from the tasks the filters let through.
+   *
+   * Collapsed groups and rows out of view still count, so the ruler stays put while the
+   * user scrolls, folds a group or drags a bar.
+   */
+  private syncCalendars(): void {
+    const shown = this.tasks.filter(task => isShown(task, this.host.settings));
+    this.calendars = calendarsUsed(shown);
+    this.unsettled = shown.filter(task => task.calendar?.problem).length;
+    this.scale.calendars = this.calendars.length
+      ? this.calendars.map(entry => entry.calendar) : [calendarFrom(this.host.settings)];
   }
 
   private rebuildRows(): void {
@@ -898,7 +920,7 @@ export class GanttController {
   }
 
   calendarWarning(): string | null {
-    return calendarBanner(this.tasks);
+    return calendarBanner(this.tasks.filter(task => isShown(task, this.host.settings)));
   }
 
   dependencyWarning(allowRepair = false) {
@@ -1119,8 +1141,12 @@ export class GanttController {
     const origin = bounds?.startMs ?? startOfDay(Date.now());
     const oldLeft = msOf(this.scale, this.scrollEl.scrollLeft);
     this.scale = createTimescale(this.includeToday ? Math.min(origin, startOfDay(Date.now())) : origin,
-      this.scale.zoom, this.scale.pxPerDay, calendarFrom(this.host.settings));
-    if (compact) {
+      this.scale.zoom, this.scale.pxPerDay, this.scale.calendars);
+    if (compact && this.unsettled) {
+      // The missing hours are unknown, so collapsing could hide exactly when that work is open.
+      new Notice(`${this.unsettled} ${this.unsettled === 1 ? 'task needs' : 'tasks need'} a calendar before closed hours ` +
+        'can be collapsed. Showing the full day.');
+    } else if (compact) {
       const end = bounds?.endMs ?? addDays(origin, 1);
       const candidate = workingScale(this.scale, this.includeToday ? Math.max(end, addDays(Date.now(), 1)) : end);
       let first = Infinity;
@@ -1528,7 +1554,8 @@ export class GanttController {
     const cursor = dot ? 'crosshair' : edges.length && !this.selecting
       ? 'pointer' : this.cursorFor(hit, event.shiftKey);
     this.scrollEl.style.cursor = cursor;
-    const time = timeAt(this.scale, this.timelineX(event.clientX));
+    const time = timeAt(this.scale, this.timelineX(event.clientX),
+      hit?.row.calendars?.map(entry => entry.calendar));
     this.scrollEl.title = dot ? `Drag from the ${dot} to link another task`
       : cursor === 'ew-resize' && hit ? `Drag to resize the ${hit.zone}\n${this.describeRow(hit.row)}\n${time}`
       : edges.length ? '' : hit ? this.describeRow(hit.row) + '\n' + time : time;
@@ -1822,6 +1849,17 @@ export class GanttController {
     const currentIndex = () => this.rows.findIndex(r => r.id === row.id);
     menu.addItem(item => item.setTitle('Open task note').setIcon('file-text')
       .onClick(() => this.host.onOpenTask(row.id)));
+    const calendar = row.task?.calendar;
+    if (calendar) {
+      // Tooltips need a pointer. The menu also opens from the keyboard.
+      menu.addItem(item => item.setTitle(calendar.problem ? 'Needs a calendar' : calendarLabel(calendar))
+        .setIcon(calendar.problem ? 'calendar-x' : 'calendar-clock')
+        .setDisabled(!calendar.problem && !calendar.note)
+        .onClick(() => {
+          if (calendar.problem) new Notice(`${row.label}: ${calendar.problem}`, 10_000);
+          else if (calendar.note) this.host.onOpenTask(calendar.note);
+        }));
+    }
     menu.addItem(item => item.setTitle('Show on timeline').setIcon('locate-fixed')
       .setDisabled(!row.bar).onClick(() => {
         const i = currentIndex();
@@ -1934,7 +1972,9 @@ export class GanttController {
     }
     if (row.kind === 'group') {
       const suffix = row.unresolved ? ' (unresolved project)' : '';
-      return `${row.label} — ${row.count ?? 0} tasks${suffix}`;
+      const calendars = row.calendars && row.calendars.length > 1
+        ? `\nCalendars: ${row.calendars.map(entry => entry.name).join(', ')}` : '';
+      return `${row.label} — ${row.count ?? 0} tasks${suffix}${calendars}`;
     }
     const bar = row.bar;
     if (!bar) return row.label;
@@ -1953,6 +1993,8 @@ export class GanttController {
         : `${row.label} — ${fmt(bar.startMs)} to ${fmt(bar.endMs)}${kind}`;
 
     const extras: string[] = [];
+    const calendar = row.task?.calendar;
+    if (calendar) extras.push(calendarDetail(calendar));
     if (insideBreak(bar, this.scale)) extras.push('Outside working hours. Click the marker to show the full day.');
     if (this.host.settings.showDependencies) {
       const incoming = this.adjacency.predecessors.get(row.id);
@@ -1978,12 +2020,13 @@ export class GanttController {
     const variance = this.variances.get(row.id);
     if (variance) {
       const days = Math.abs(variance.endDays).toFixed(1);
+      const measured = calendar ? ` (${calendar.name})` : '';
       extras.push(
-        variance.slipped
+        (variance.slipped
           ? `${days} working days later than baseline`
           : variance.endDays < -0.5
             ? `${days} working days ahead of baseline`
-            : 'On baseline'
+            : 'On baseline') + measured
       );
     }
 
@@ -2044,6 +2087,16 @@ export class GanttController {
     this.previewEl.toggle(Boolean(text));
   }
 
+  /** Closed time in view, in words. Name the calendar when only some rows are closed. */
+  private closedDetails(closures: Closures): string[] {
+    const labels = (bands: readonly ClosedBand[]) =>
+      bands.filter(band => this.zoom === 'hour' || band.holiday).map(band => band.label);
+    const shared = labels(closures.shared);
+    if (this.calendars.length < 2) return shared;
+    return shared.concat(this.calendars.flatMap(entry => labels(closures.of([entry]))
+      .filter(label => !shared.includes(label)).map(label => `${entry.name}: ${label}`)));
+  }
+
   private rowsForRender(): readonly Row[] {
     return this.drag?.rows ?? this.rows;
   }
@@ -2074,8 +2127,8 @@ export class GanttController {
     if (!ctx) return;
 
     const left = this.scrollEl.scrollLeft;
-    const closures = nonWorkingBands(this.scale, left, left + width);
-    const details = closures.filter(band => this.zoom === 'hour' || band.holiday).map(band => band.label);
+    const closures = new Closures(this.scale, left, left + width);
+    const details = this.closedDetails(closures);
     const now = Date.now();
     if (this.scale.axis?.closedAt(now)) details.unshift('Current time is in closed hours. Use Today to reveal it.');
     this.scrollEl.setAttribute('aria-description', details.join('. '));

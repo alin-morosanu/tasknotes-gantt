@@ -10,11 +10,11 @@ import {
   minorTicks,
   rulerLabel,
   barBreaks,
-  type ClosedBand,
   msOf,
   xOf,
   type Timescale
 } from './timescale';
+import type { Closures } from './closures';
 import { statusColor, withAlpha, type Palette } from './theme';
 import type { DailyLoad } from '../model/capacity';
 
@@ -44,7 +44,7 @@ export interface RenderInput {
   rows: readonly Row[];
   edges: readonly Edge[];
   scale: Timescale;
-  closures: readonly ClosedBand[];
+  closures: Closures;
   palette: Palette;
   metrics: ChartMetrics;
   statuses: readonly StatusDef[];
@@ -300,7 +300,7 @@ function drawRuler(ctx: CanvasRenderingContext2D, input: RenderInput): void {
   ctx.fillRect(0, 0, width, metrics.headerHeight);
 
   ctx.translate(-scrollLeft, 0);
-  for (const band of input.closures) {
+  for (const band of input.closures.shared) {
     if (band.width === 0) {
       const y = metrics.headerHeight - 1;
       ctx.strokeStyle = band.holiday ? palette.accent : palette.textMuted;
@@ -391,18 +391,23 @@ function drawDividers(ctx: CanvasRenderingContext2D, input: RenderInput, height:
   ctx.restore();
 }
 
-function drawGrid(ctx: CanvasRenderingContext2D, input: RenderInput, contentHeight: number): void {
-  const { palette, scale, scrollLeft, width } = input;
+function drawGrid(
+  ctx: CanvasRenderingContext2D, input: RenderInput, contentHeight: number, start: number, end: number
+): void {
+  const { palette, scale, scrollLeft, width, metrics: { rowHeight } } = input;
   const fromX = scrollLeft;
   const toX = scrollLeft + width;
 
   ctx.save();
   ctx.translate(-scrollLeft, 0);
 
-  for (const band of input.closures) {
-    ctx.fillStyle = band.holiday ? palette.accent : palette.text;
-    ctx.globalAlpha = !band.width || band.holiday ? 0.14 : 0.075;
-    ctx.fillRect(band.width ? band.x : band.x - 2, 0, band.width || 4, contentHeight);
+  for (const run of input.closures.runs(input.rows, start, end)) {
+    for (const band of run.bands) {
+      ctx.fillStyle = band.holiday ? palette.accent : palette.text;
+      ctx.globalAlpha = !band.width || band.holiday ? 0.14 : 0.075;
+      ctx.fillRect(band.width ? band.x : band.x - 2, run.start * rowHeight, band.width || 4,
+        (run.end - run.start) * rowHeight);
+    }
   }
   ctx.globalAlpha = 1;
 
@@ -541,7 +546,7 @@ function drawBar(
     ctx.fillStyle = palette.background;
     ctx.globalAlpha = 0.45;
     const breaks = insideBreak(bar, scale) ? [{ x: rect.x + 2, width: 4 }]
-      : barBreaks(input.closures, rect.x, rect.width);
+      : barBreaks(input.closures.of(row.calendars), rect.x, rect.width);
     for (const gap of breaks) {
       ctx.fillRect(gap.x, rect.y + 2, gap.width, rect.height - 4);
     }
@@ -1068,7 +1073,7 @@ export function renderChart(ctx: CanvasRenderingContext2D, input: RenderInput): 
   ctx.clip();
   ctx.translate(0, metrics.headerHeight - viewport.scrollTop);
 
-  drawGrid(ctx, input, slice.totalHeight);
+  drawGrid(ctx, input, slice.totalHeight, slice.start, slice.end);
   drawToday(ctx, input, slice.totalHeight);
 
   ctx.save();

@@ -2,7 +2,8 @@ import type { Bar, GanttTask, ScheduleNode, TaskPath } from '../types';
 import type { Row } from '../render/layout';
 import { formatTaskDate, startOfDay } from '../model/dates';
 import { barDurationDays } from '../model/geometry';
-import type { WorkingCalendar } from '../model/calendar';
+import { calendarOf, type WorkingCalendar } from '../model/calendar';
+import { calendarSource } from '../render/calendar-label';
 import type { Variance } from '../model/baseline';
 
 /**
@@ -13,6 +14,7 @@ import type { Variance } from '../model/baseline';
  */
 
 export interface CsvOptions {
+  /** The vault default. Tasks with their own calendar are measured on that. */
   calendar: WorkingCalendar;
   scheduleFor: (path: TaskPath) => ScheduleNode | null;
   varianceFor: (path: TaskPath) => Variance | null;
@@ -61,7 +63,9 @@ export function exportCsv(
   bars: ReadonlyMap<TaskPath, Bar>,
   options: CsvOptions
 ): string {
-  const lines: string[] = [HEADERS.map(csvField).join(',')];
+  // Two working days can differ in length, so say which calendar a row was counted on.
+  const assigned = rows.some((row) => row.task?.calendar);
+  const lines: string[] = [[...HEADERS, ...(assigned ? ['Calendar', 'Calendar source'] : [])].map(csvField).join(',')];
   let group = '';
 
   for (const row of rows) {
@@ -89,7 +93,7 @@ export function exportCsv(
         task.scheduled === null ? 'yes' : 'no',
         bar ? dateCell(bar.endMs) : '',
         task.due === null ? 'yes' : 'no',
-        bar ? barDurationDays(bar, options.calendar).toFixed(2) : '',
+        bar ? barDurationDays(bar, calendarOf(task, options.calendar)).toFixed(2) : '',
         task.timeEstimate ?? '',
         task.progress === null ? '' : Math.round(task.progress * 100),
         node ? (node.totalFloat / options.minutesPerDay).toFixed(2) : '',
@@ -97,7 +101,8 @@ export function exportCsv(
         (task.extra['ganttBaselineStart'] as string) ?? '',
         (task.extra['ganttBaselineEnd'] as string) ?? '',
         variance ? variance.endDays.toFixed(2) : '',
-        task.dependencies.map((d) => d.uid).join('; ')
+        task.dependencies.map((d) => d.uid).join('; '),
+        ...(assigned ? [task.calendar?.name, task.calendar && calendarSource(task.calendar)] : [])
       ]
         .map(csvField)
         .join(',')

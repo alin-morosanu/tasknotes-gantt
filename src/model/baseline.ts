@@ -1,6 +1,7 @@
 import type { Bar, GanttTask, TaskDate, TaskPath } from '../types';
 import { formatTaskDate, parseTaskDate, startOfDay, startOfNextDay } from './dates';
 import {
+  calendarOf,
   minutesPerDay,
   normalizeCalendar,
   workMinutesBetween,
@@ -198,7 +199,7 @@ export function summariseSlippage(
     const bar = bars.get(task.path);
     if (!baseline || !bar) continue;
     summary.baselined += 1;
-    const variance = computeVariance(bar, baseline, calendar, dueDateInclusive);
+    const variance = computeVariance(bar, baseline, calendarOf(task, calendar), dueDateInclusive);
     if (variance.endDays > 0.5) {
       summary.slipped += 1;
       if (variance.endDays > summary.worstDays) {
