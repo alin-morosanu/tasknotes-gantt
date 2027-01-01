@@ -8,7 +8,7 @@ import { Closures } from '../render/closures';
 import { handoff } from '../render/handoff';
 import { computeBars, projectBar, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
-import { calendarOf, calendarsUsed, minutesPerDay, normalizeCalendar, type TaskCalendar } from '../model/calendar';
+import { calendarOf, calendarsUsed, type TaskCalendar } from '../model/calendar';
 import { editReference, editStep, dragSteps, dragThreshold, type EditStep } from '../model/minute-move';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
@@ -59,7 +59,7 @@ import { selectablePaths, selectionRect, tasksInBox, type Point } from './select
 import { Menu, Notice } from 'obsidian';
 import { automaticExclusions, relTypeFor, type DragMode, type ReversiblePatch } from '../model/reschedule';
 import { planMove, type MovePlan } from '../model/move';
-import { computeSchedule, criticalEdges } from '../model/schedule';
+import { computeSchedule, criticalEdges, floatDays } from '../model/schedule';
 import { conflictBanner, openConflicts, type OpenConflicts } from './conflicts';
 import { calendarBanner } from './calendars';
 import { planConflictFixes, planCycleBreaks, type CycleBreak } from '../model/autofix';
@@ -87,7 +87,7 @@ import {
   type BaselineFields,
   type Variance
 } from '../model/baseline';
-import { fitDetail, loadNotes, showDailyTime } from '../render/daily-time';
+import { fitDetail, hoursBeside, loadNotes, showDailyTime } from '../render/daily-time';
 import { DailyFooter } from './daily-footer';
 import type { FullScheduleResult } from '../model/schedule';
 import type { GanttWriter } from '../bridge/writer';
@@ -272,7 +272,7 @@ export class GanttController {
         onOpen: (id) => host.onOpenTask(id),
         onWheel: (event) => this.forwardWheel(event),
         onResize: () => this.requestRender(),
-        floatDaysFor: (path) => this.floatDaysFor(path),
+        floatFor: (path) => this.floatFor(path),
         loadFor: (id) => {
           const data = this.loads.get(id);
           if (!data) return null;
@@ -1164,12 +1164,11 @@ export class GanttController {
   }
 
   /** Total float in the task's own working days, for the grid column. */
-  floatDaysFor(path: TaskPath): number | null {
+  floatFor(path: TaskPath): { days: number; hours: string } | null {
     const node = this.schedule?.nodes.get(path);
     if (!node) return null;
-    const task = this.tasks.find(t => t.path === path);
-    const perDay = minutesPerDay(normalizeCalendar(calendarOf(task, this.geometry.calendar)));
-    return perDay > 0 ? node.totalFloat / perDay : null;
+    const cal = calendarOf(this.tasks.find(t => t.path === path), this.geometry.calendar);
+    return { days: floatDays(cal, node), hours: hoursBeside(cal, node.totalFloat) };
   }
 
   /** Choose an origin and width that put the whole plan on screen. */
@@ -2055,11 +2054,12 @@ export class GanttController {
 
     const node = this.schedule?.nodes.get(row.id);
     if (node && this.host.settings.showCriticalPath) {
-      const days = this.floatDaysFor(row.id);
+      const float = this.floatFor(row.id);
+      const measured = [float?.hours, calendar?.name].filter(Boolean).join(', ');
       extras.push(
         node.critical
           ? 'On the critical path'
-          : `Float: ${days === null ? '?' : days.toFixed(1)} days${calendar ? ` (${calendar.name})` : ''}`
+          : `Float: ${float?.days.toFixed(1) ?? '?'} days${measured ? ` (${measured})` : ''}`
       );
     }
     const variance = this.variances.get(row.id);

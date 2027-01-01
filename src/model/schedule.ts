@@ -1,10 +1,17 @@
 import type { Bar, Edge, ScheduleNode, ScheduleResult, TaskPath } from '../types';
 import {
-  addWorkMinutes,
+  addWork,
+  firstOpening,
+  lastClosing,
+  minutesPerDay,
+  normalizeCalendar,
   snapForward,
   snapBackward,
+  workDaysBetween,
+  workLength,
   workMinutesBetween,
-  type WorkingCalendar
+  type WorkingCalendar,
+  type WorkLength
 } from './calendar';
 import { MINUTE_MS } from './dates';
 import {
@@ -88,6 +95,12 @@ function defaultLabel(path: TaskPath): string {
  * that mixes calendars, starts and finishes sit inside the task's own hours and every
  * result is checked against its links. A plan on one calendar needs neither.
  */
+/** Total float in working days. Where days differ in length it depends on which ones it spans. */
+export function floatDays(calendar: WorkingCalendar, node: ScheduleNode): number {
+  const cal = normalizeCalendar(calendar);
+  return cal.hoursByDay ? workDaysBetween(cal, node.es, node.ls) : node.totalFloat / minutesPerDay(cal);
+}
+
 export function computeSchedule(input: ScheduleInput): FullScheduleResult {
   const { bars, edges } = input;
   const calendarFor = input.calendarFor ?? (() => input.calendar);
@@ -111,10 +124,10 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
     if (new Set(component.map(calendarFor)).size > 1) for (const path of component) mixed.add(path);
   }
 
-  const duration = new Map<TaskPath, number>();
+  const duration = new Map<TaskPath, WorkLength>();
   for (const path of order) {
     const bar = bars.get(path);
-    duration.set(path, bar ? Math.max(0, workMinutesBetween(calendarFor(path), bar.startMs, bar.endMs)) : 0);
+    duration.set(path, bar ? workLength(calendarFor(path), bar) : 0);
   }
 
   const es = new Map<TaskPath, number>();
@@ -128,7 +141,7 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
     const bar = bars.get(path);
     if (!bar) continue;
     const cal = calendarFor(path);
-    const minutes = duration.get(path) ?? 0;
+    const work = duration.get(path) ?? 0;
     const preds = (adjacency.predecessors.get(path) ?? []).filter((e) => !inCycle.has(e.from));
     const bounds: Bound[] = [];
 
@@ -142,15 +155,18 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
         if (predStart === undefined || predFinish === undefined) continue;
         bounds.push(forwardBound(edge, predStart, predFinish, cal));
       }
-      start = resolveEarlyStart(bounds, minutes, cal) ?? bar.startMs;
+      start = resolveEarlyStart(bounds, work, cal) ?? bar.startMs;
     }
 
-    if (minutes && (mixed.has(path) || (input.workingDayScheduling && preds.length))) start = snapForward(cal, start);
-    let finish = addWorkMinutes(cal, start, minutes);
-    if (minutes && mixed.has(path) && !withinBounds({ startMs: start, endMs: finish }, bounds)) {
+    // Whole days always begin at an opening, and can miss a finish in the middle of a day.
+    const whole = typeof work !== 'number';
+    const open = whole ? firstOpening : snapForward;
+    if (work && (whole || mixed.has(path) || (input.workingDayScheduling && preds.length))) start = open(cal, start);
+    let finish = addWork(cal, start, work);
+    if (work && (whole || mixed.has(path)) && !withinBounds({ startMs: start, endMs: finish }, bounds)) {
       // The finish it waits for falls in this task's closed time. Work on past reopening.
-      start = snapForward(cal, start + MINUTE_MS);
-      finish = addWorkMinutes(cal, start, minutes);
+      start = open(cal, start + MINUTE_MS);
+      finish = addWork(cal, start, work);
     }
     es.set(path, start);
     ef.set(path, finish);
@@ -181,23 +197,28 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
     path: TaskPath, starts: ReadonlyMap<TaskPath, number>, finishes: ReadonlyMap<TaskPath, number>
   ): { startMs: number; endMs: number } => {
     const cal = calendarFor(path);
-    const minutes = duration.get(path) ?? 0;
+    const work = duration.get(path) ?? 0;
+    const whole = typeof work !== 'number';
     const bounds: Bound[] = [];
     for (const edge of adjacency.successors.get(path) ?? []) {
       const succStart = starts.get(edge.to);
       const succFinish = finishes.get(edge.to);
       if (inCycle.has(edge.to) || succStart === undefined || succFinish === undefined) continue;
-      bounds.push((mixed.has(path) ? latestBound : backwardBound)(edge, succStart, succFinish, calendarFor(edge.to)));
+      const bound = (mixed.has(path) ? latestBound : backwardBound)(edge, succStart, succFinish, calendarFor(edge.to));
+      // On one calendar a closing time and the next opening are the same moment of work.
+      // Whole days can only start at the opening.
+      bounds.push(whole && !mixed.has(path) && bound.field === 'start' ? { ...bound, ms: snapForward(cal, bound.ms) } : bound);
     }
     // A link from this task's start says nothing about its finish, so the plan's end must.
     const planEnd = componentEnd.get(path) ?? projectEndMs;
-    let endMs = Math.min(resolveLateFinish(bounds, minutes, cal) ?? planEnd, planEnd);
-    if (minutes && (input.workingDayScheduling || mixed.has(path))) endMs = snapBackward(cal, endMs);
-    let startMs = addWorkMinutes(cal, endMs, -minutes);
-    if (minutes && mixed.has(path) && !withinBounds({ startMs, endMs }, bounds, -1)) {
+    let endMs = Math.min(resolveLateFinish(bounds, work, cal) ?? planEnd, planEnd);
+    const close = whole ? lastClosing : snapBackward;
+    if (work && (whole || input.workingDayScheduling || mixed.has(path))) endMs = close(cal, endMs);
+    let startMs = addWork(cal, endMs, work, -1);
+    if (work && (whole || mixed.has(path)) && !withinBounds({ startMs, endMs }, bounds, -1)) {
       // The start it must not pass falls in this task's closed time. Begin before closing.
-      endMs = snapBackward(cal, endMs - MINUTE_MS);
-      startMs = addWorkMinutes(cal, endMs, -minutes);
+      endMs = close(cal, endMs - MINUTE_MS);
+      startMs = addWork(cal, endMs, work, -1);
     }
     return { startMs, endMs };
   };

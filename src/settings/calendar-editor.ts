@@ -1,6 +1,6 @@
 import { ButtonComponent, DropdownComponent, TextComponent, type Setting } from 'obsidian';
-import { clockLabel, parseHolidays, parseWorkingHours } from '../model/calendar-input';
-import { minutesPerDay, shifts, type WorkingCalendar } from '../model/calendar';
+import { clockLabel, DAY_NAMES, parseHolidays, parseWorkingHours, WEEK } from '../model/calendar-input';
+import { dayLengthsVary, minutesPerDay, shifts, weekMinutes, type WorkInterval, type WorkingCalendar } from '../model/calendar';
 import { formatTime } from '../render/daily-time';
 import type { CalendarNote } from '../data/calendar-note';
 import { basename } from '../data/normalize';
@@ -10,8 +10,8 @@ type Pair = [string, string];
 
 export function weekSummary(calendar: WorkingCalendar): string {
   const days = calendar.workdays.filter(Boolean).length;
-  const minutes = minutesPerDay(calendar);
-  return `${days} working ${days === 1 ? 'day' : 'days'} · ${formatTime(minutes)} per day · ${formatTime(days * minutes)} per week`;
+  const each = dayLengthsVary(calendar) ? 'hours vary by day' : `${formatTime(minutesPerDay(calendar))} per day`;
+  return `${days} working ${days === 1 ? 'day' : 'days'} · ${each} · ${formatTime(weekMinutes(calendar))} per week`;
 }
 
 /** Both the source and path stay drafts until a valid choice is explicitly applied. */
@@ -60,8 +60,50 @@ export function editCalendarSource(
 
 export function calendarSummary(note: CalendarNote): string {
   const closed = note.calendar.holidays.size;
-  return [note.description, weekSummary(note.calendar), `${closed} ${closed === 1 ? 'holiday' : 'holidays'}`]
+  return [note.description, weekSummary(note.calendar), `${closed} ${closed === 1 ? 'holiday' : 'holidays'}`, note.notice]
     .filter(Boolean).join(' · ');
+}
+
+/** Rows of days and hours, such as `SA` and `06:00-09:00, 15:00-19:00`. `Sat` works too. */
+export function parseDayHours(rows: readonly Pair[]): Record<string, WorkInterval[]> {
+  const found: Record<string, WorkInterval[]> = {};
+  for (const [i, [daysText, hoursText]] of rows.entries()) {
+    const fail = (reason: string) => new Error(`Row ${i + 1}${reason}`);
+    const days = daysText.toUpperCase().split(',').map(text => text.trim())
+      .map(text => DAY_NAMES.findIndex(name => text.length > 1 && name.toUpperCase().startsWith(text)));
+    if (days.includes(-1)) throw fail(' needs days such as SA or TH, FR. Use MO, TU, WE, TH, FR, SA and SU.');
+    let hours: WorkInterval[];
+    try {
+      hours = parseWorkingHours(hoursText.split(','));
+    } catch (error) {
+      throw fail(`: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    for (const day of days) {
+      const code = WEEK[day]!;
+      if (found[code]) throw fail(`: ${DAY_NAMES[day]} already has hours.`);
+      found[code] = hours;
+    }
+  }
+  return found;
+}
+
+/** Say when hours have no effect yet, because their day is switched off. */
+export function dayHoursSummary(hoursByDay: Record<string, WorkInterval[]>, workdays: readonly boolean[]): string {
+  const count = Object.keys(hoursByDay).length;
+  if (!count) return 'Every working day uses the hours above';
+  const off = DAY_NAMES.filter((_, day) => hoursByDay[WEEK[day]!] && !workdays[day]);
+  return `${count} ${count === 1 ? 'day has its' : 'days have their'} own hours` +
+    (off.length ? `. Not used while off under Working days: ${off.join(', ')}` : '');
+}
+
+/** Days with the same hours share a row, in the order of the week from Monday. */
+function dayHourRows(settings: GanttSettings): Pair[] {
+  const rows = new Map<string, string[]>();
+  for (const day of [...WEEK.slice(1), WEEK[0]!]) {
+    const hours = settings.hoursByDay[day]?.map(span => clockLabel(span.start) + '-' + clockLabel(span.end)).join(', ');
+    if (hours) rows.set(hours, [...rows.get(hours) ?? [], day]);
+  }
+  return [...rows].map(([hours, days]) => [days.join(', '), hours]);
 }
 
 /** Check every pair before any of them is saved. Both paths must already exist. */
@@ -94,10 +136,10 @@ interface RowEditor {
 
 /** Keep partially typed times and dates out of the live chart until the user applies them. */
 export function editCalendarRows(
-  setting: Setting, kind: 'hours' | 'holidays', settings: GanttSettings, save: () => Promise<void>
+  setting: Setting, kind: 'hours' | 'day-hours' | 'holidays', settings: GanttSettings, save: () => Promise<void>
 ): void {
-  const local = localCalendarFrom(settings);
   if (kind === 'hours') {
+    const local = localCalendarFrom({ ...settings, hoursByDay: {} });
     const rows = shifts(local).map((span): Pair => [clockLabel(span.start), clockLabel(span.end)]);
     editRows(setting, {
       rows, labels: ['Start time', 'End time'], hints: ['08:00', '13:00'], noun: 'interval', required: true,
@@ -106,6 +148,22 @@ export function editCalendarRows(
         return {
           summary: `${formatTime(minutesPerDay({ ...local, intervals }))} per working day`,
           commit: () => applyWorkingHours(settings, intervals)
+        };
+      }
+    }, save);
+    return;
+  }
+  if (kind === 'day-hours') {
+    const rows = dayHourRows(settings);
+    // Two shifts do not fit beside the description.
+    setting.settingEl.addClass('tng-setting-stacked');
+    editRows(setting, {
+      rows, labels: ['Days', 'Hours'], hints: ['SA', '06:00-09:00, 15:00-19:00'], noun: 'day',
+      parse: () => {
+        const hoursByDay = parseDayHours(rows);
+        return {
+          summary: dayHoursSummary(hoursByDay, settings.workdays),
+          commit: () => { settings.hoursByDay = hoursByDay; }
         };
       }
     }, save);

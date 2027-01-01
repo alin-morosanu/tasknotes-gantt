@@ -18,8 +18,9 @@ the plan those fields already describe — and lets you change it by dragging.
   timed tasks in 15, 30 or 60-minute steps and optionally collapse closed hours.
 - **[Working calendar](docs/user-guide.md#setting-up-a-working-calendar).** Choose
   weekdays, split shifts and named holidays in Settings or use a
-  [calendar note](docs/examples/Workshop.md). Choose separately whether automatic
-  scheduling and manual edits skip time off.
+  [calendar note](docs/examples/Workshop.md). Some days can have
+  [their own hours](docs/user-guide.md#setting-different-hours-for-some-days). Choose
+  separately whether automatic scheduling and manual edits skip time off.
 - **[Project and task calendars](docs/user-guide.md#giving-projects-and-tasks-their-own-calendars).**
   Let each team or side project follow its own hours and holidays, with exceptions
   for single tasks. Try the [two-team example](docs/examples/two-teams/README.md).

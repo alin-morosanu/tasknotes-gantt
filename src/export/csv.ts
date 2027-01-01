@@ -2,7 +2,10 @@ import type { Bar, GanttTask, ScheduleNode, TaskPath } from '../types';
 import type { Row } from '../render/layout';
 import { formatTaskDate, startOfDay } from '../model/dates';
 import { barDurationDays } from '../model/geometry';
-import { calendarOf, minutesPerDay, normalizeCalendar, type WorkingCalendar } from '../model/calendar';
+import {
+  calendarOf, dayLengthsVary, normalizeCalendar, workMinutesBetween, type WorkingCalendar
+} from '../model/calendar';
+import { floatDays } from '../model/schedule';
 import { calendarSource } from '../render/calendar-label';
 import type { Variance } from '../model/baseline';
 
@@ -64,7 +67,11 @@ export function exportCsv(
 ): string {
   // Two working days can differ in length, so say which calendar a row was counted on.
   const assigned = rows.some((row) => row.task?.calendar);
-  const lines: string[] = [[...HEADERS, ...(assigned ? ['Calendar', 'Calendar source'] : [])].map(csvField).join(',')];
+  // Days of different lengths cannot be compared by their number, so give the hours too.
+  const varied = rows.some((row) => row.task && dayLengthsVary(normalizeCalendar(calendarOf(row.task, options.calendar))));
+  const lines: string[] = [[
+    ...HEADERS, ...(assigned ? ['Calendar', 'Calendar source'] : []), ...(varied ? ['Duration (hours)', 'Float (hours)'] : [])
+  ].map(csvField).join(',')];
   let group = '';
 
   for (const row of rows) {
@@ -96,13 +103,17 @@ export function exportCsv(
         bar ? barDurationDays(bar, own).toFixed(2) : '',
         task.timeEstimate ?? '',
         task.progress === null ? '' : Math.round(task.progress * 100),
-        node ? (node.totalFloat / minutesPerDay(own)).toFixed(2) : '',
+        node ? floatDays(own, node).toFixed(2) : '',
         node ? (node.critical ? 'yes' : 'no') : '',
         (task.extra['ganttBaselineStart'] as string) ?? '',
         (task.extra['ganttBaselineEnd'] as string) ?? '',
         variance ? variance.endDays.toFixed(2) : '',
         task.dependencies.map((d) => d.uid).join('; '),
-        ...(assigned ? [task.calendar?.name, task.calendar && calendarSource(task.calendar)] : [])
+        ...(assigned ? [task.calendar?.name, task.calendar && calendarSource(task.calendar)] : []),
+        ...(varied ? [
+          bar ? (workMinutesBetween(own, bar.startMs, bar.endMs) / 60).toFixed(2) : '',
+          node ? (node.totalFloat / 60).toFixed(2) : ''
+        ] : [])
       ]
         .map(csvField)
         .join(',')

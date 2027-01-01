@@ -243,6 +243,24 @@ its successor. Without the cap such a task could show float past the end of its 
 A task with no dependencies is never critical: trivially so in a network of one, which
 is noise rather than information.
 
+### A day is a full working day, however long it is
+
+Weekdays can keep different hours, so no single number turns minutes into days.
+`workDaysBetween` adds up the share of each day that a span uses. `minutesPerDay` is an
+average on such a calendar and is only for display. `settleHours` turns a week whose days
+turn out equal back into an ordinary calendar. Those keep the arithmetic, the
+`calendarKey` and the output they had before days could differ.
+
+A task that moves keeps its `WorkLength`. That is minutes for a task with times. An all-day
+task on uneven days carries `Bar.days` instead, because its dates only say how many days it
+takes. In minutes, a one-day task would grow to three each time it went from a short day to
+Saturday and back. Whole days run from an opening to a closing and are never split, so both
+critical path passes stay exact.
+
+The `availability` blocks come from the calendar notes of
+[renatomen/tasknotes-gantt](https://github.com/renatomen/tasknotes-gantt). A block that is
+valid there must never make a calendar fail here. It is followed, or skipped with a notice.
+
 ### A handoff counts on the receiving calendar
 
 A task's duration and float use its own calendar. A lead or lag uses the calendar of the

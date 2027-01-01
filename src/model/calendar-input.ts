@@ -1,6 +1,10 @@
 import { validIntervals, type WorkInterval } from './calendar';
 import { DAY_MS, formatTaskDate, parseTaskDate } from './dates';
 
+/** Weekdays as calendar notes write them, indexed like `Date.getDay()`. */
+export const WEEK = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+export const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
 /** Shared validation for the settings editor and calendar notes. */
 export function validateWeek(workdays: readonly boolean[]): void {
   if (workdays.length !== 7 || !workdays.every(day => typeof day === 'boolean') || !workdays.some(Boolean)) {
@@ -31,6 +35,17 @@ export function parseWorkingHours(lines: readonly unknown[]): WorkInterval[] {
   });
   if (!validIntervals(hours)) throw new Error('Put intervals in time order and remove overlaps.');
   return hours;
+}
+
+/** Join hours from several sources. Ranges that meet or overlap become one. */
+export function joinHours(hours: readonly WorkInterval[]): WorkInterval[] {
+  const joined: WorkInterval[] = [];
+  for (const { start, end } of [...hours].sort((a, b) => a.start - b.start)) {
+    const last = joined[joined.length - 1];
+    if (last && start <= last.end) last.end = Math.max(last.end, end);
+    else joined.push({ start, end });
+  }
+  return joined;
 }
 
 /** Support both unnamed days off and { date, name } entries without normalizing invalid dates. */

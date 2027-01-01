@@ -36,9 +36,7 @@ export function renderBrief(snapshot: AgentSnapshot, options: BriefOptions = {})
   );
   push();
   push(
-    `Working week: ${snapshot.calendar.workdays.join(', ')}, ` +
-      snapshot.calendar.workingHours.map(span => span.replace('-', '–')).join(', ') + ' ' +
-      `(${snapshot.calendar.hoursPerDay}h/day). ` +
+    `Working week: ${hoursOf(snapshot.calendar, snapshot.calendar.hoursPerDay)}. ` +
       `A due date means end of that day: ${snapshot.calendar.dueDateInclusive ? 'yes' : 'no'}.`
   );
   push();
@@ -57,8 +55,18 @@ export function renderBrief(snapshot: AgentSnapshot, options: BriefOptions = {})
   return out.join('\n');
 }
 
-function hoursOf({ workdays, workingHours, hoursPerDay }: SnapshotCalendar): string {
-  return `${workdays.join(', ')}, ${workingHours.map((span) => span.replace('-', '–')).join(', ')} (${Math.round(hoursPerDay * 10) / 10}h/day)`;
+/** Hours beside days, for a calendar whose days have different lengths. */
+const floatHours = ({ floatMinutes }: SnapshotTask) => floatMinutes ? ` (${round(floatMinutes / 60)}h)` : '';
+
+type Hours = Pick<SnapshotCalendar, 'workdays' | 'workingHours' | 'hoursPerDay' | 'hoursByDay'>;
+
+function hoursOf({ workdays, workingHours, hoursPerDay, hoursByDay }: Hours, perDay = round(hoursPerDay)): string {
+  const spans = (hours: string[]) => hours.map((span) => span.replace('-', '–')).join(', ');
+  if (!hoursByDay) return `${workdays.join(', ')}, ${spans(workingHours)} (${perDay}h/day)`;
+  // Days that share their hours share an entry.
+  const groups = new Map<string, string[]>();
+  for (const [day, hours] of Object.entries(hoursByDay)) groups.set(spans(hours), [...(groups.get(spans(hours)) ?? []), day]);
+  return `${[...groups].map(([hours, days]) => `${days.join(', ')} ${hours}`).join('; ')} (${round(hoursPerDay * workdays.length)}h/week)`;
 }
 
 function renderCalendars({ calendars }: AgentSnapshot, push: (line?: string) => void): void {
@@ -246,7 +254,7 @@ function renderTable(snapshot: AgentSnapshot, push: (line?: string) => void): vo
   for (const t of snapshot.tasks) {
     const flags = [t.critical ? '!' : '', t.milestone === true ? '◆' : ''].join('');
     const estimate = t.estimateMinutes === null ? '' : `${round(t.estimateMinutes / 60)}h`;
-    const float = t.floatDays === null ? '—' : `${t.floatDays}d`;
+    const float = t.floatDays === null ? '—' : `${t.floatDays}d${floatHours(t)}`;
     push(
       `| ${t.id}${flags} | ${truncate(t.title, 44)} | ${t.status} | ${t.priority} | ` +
         `${date(t.start)} | ${date(t.end)} | ${estimate} | ${float} | ${dependencyCell(t)} |` +
@@ -294,7 +302,7 @@ function renderDetail(
     if (t.assignee !== undefined) push(`- assignee: ${t.assignee}`);
     for (const [key, value] of Object.entries(t.fields)) push(`- ${key}: ${value}`);
     if (t.dependencies.length > 0) push(`- blocked by: ${dependencyCell(t)}`);
-    push(`- float: ${t.floatDays === null ? 'not scheduled (in a cycle)' : `${t.floatDays} days`}`);
+    push(`- float: ${t.floatDays === null ? 'not scheduled (in a cycle)' : `${t.floatDays} days`}${floatHours(t)}`);
     push();
   }
 }

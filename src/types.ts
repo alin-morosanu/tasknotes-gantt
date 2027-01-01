@@ -160,6 +160,9 @@ export interface Bar {
   displayStartMs: number;
   displayEndMs: number;
   kind: BarKind;
+  /** Full working days of an all-day task. Set only when its calendar has days of different
+   * lengths, because its dates then say how many days it takes and not how many hours. */
+  days?: number;
   /** Set when `kind` is `invalid`, explaining what is wrong. */
   problem?: string;
 }

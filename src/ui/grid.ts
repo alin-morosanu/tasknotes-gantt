@@ -5,8 +5,9 @@ import { visibleRows } from '../render/layout';
 import { hourRange } from '../render/bar-label';
 import { isOver } from '../model/capacity';
 import { barDurationDays } from '../model/geometry';
-import { calendarOf, type WorkingCalendar } from '../model/calendar';
+import { calendarOf, workMinutesBetween, type WorkingCalendar } from '../model/calendar';
 import { calendarDetail } from '../render/calendar-label';
+import { hoursBeside } from '../render/daily-time';
 
 /**
  * The task list beside the chart.
@@ -33,7 +34,7 @@ export interface GridHost {
   onWheel: (event: WheelEvent) => void;
   onResize: (width: number) => void;
   /** Total float in working days, or null when the schedule has no answer. */
-  floatDaysFor: (path: string) => number | null;
+  floatFor: (path: string) => { days: number; hours: string } | null;
   /** Peak and capacity for a capacity row, in working minutes per day. */
   loadFor: (id: string) => { peakMinutes: number; capacity: number; overDays: number } | null;
   /** Working days moved against baseline, or null when the task has no baseline. */
@@ -334,10 +335,12 @@ export class TaskGrid {
         start.setText('');
         end.addClass('is-milestone');
       }
-      const days = barDurationDays(bar, calendarOf(row.task, this.host.calendar()));
+      const own = calendarOf(row.task, this.host.calendar());
+      const days = barDurationDays(bar, own);
+      const hours = hoursBeside(own, workMinutesBetween(own, bar.startMs, bar.endMs));
       const range = this.host.hourly() && row.task ? hourRange(row.task, bar) : startText + ' to ' + endText;
       el.title = `${row.label}\n${range}${
-        bar.kind === 'milestone' ? ' (milestone)' : ` — ${days.toFixed(days < 10 ? 1 : 0)}d`
+        bar.kind === 'milestone' ? ' (milestone)' : ` — ${days.toFixed(days < 10 ? 1 : 0)}d${hours && ` (${hours})`}`
       }${inferred ? '\nDates partly inferred from the estimate.' : ''}${
         bar.problem ? `\n${bar.problem}` : ''
       }${calendar ? `\n${calendarDetail(calendar)}` : ''}`;
@@ -346,16 +349,18 @@ export class TaskGrid {
     if (this.host.showFloat()) {
       const cell = el.createDiv({ cls: 'tng-grid-cell tng-grid-float' });
       if (row.kind === 'task') {
-        const days = this.host.floatDaysFor(row.id);
-        if (days === null) {
+        const float = this.host.floatFor(row.id);
+        if (float === null) {
           // A task inside a dependency cycle has no earliest start, so no float.
           cell.setText('—');
           cell.addClass('is-unknown');
         } else {
+          const { days, hours } = float;
           cell.setText(days < 0.05 ? '0' : days.toFixed(days < 10 ? 1 : 0));
           if (days < 0.05) cell.addClass('is-critical');
+          const title = [hours, calendar && `Counted in working days on ${calendar.name}`].filter(Boolean).join('. ');
+          if (title) cell.title = title;
         }
-        if (days !== null && calendar) cell.title = `Counted in working days on ${calendar.name}`;
       }
     }
 

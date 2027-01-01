@@ -2,7 +2,7 @@ import type { Bar, Edge, GanttTask, RelType, TaskPath } from '../types';
 import { addDays, daysBetween, formatEditTime, formatTaskDate, parseTaskDate, startOfDay, startOfNextDay } from './dates';
 import { forwardBound, linkRule, resolveEarlyStart, type Bound } from './constraints';
 import { topologicalOrder, type Adjacency } from './graph';
-import { calendarOf, minutesPerDay, workMinutesBetween, type WorkingCalendar, type WorkWindow } from './calendar';
+import { calendarOf, oneDay, workLength, type WorkingCalendar, type WorkWindow } from './calendar';
 import { computeBar, isMilestone } from './geometry';
 import { datesForPlacement, placeWork, timedEdge, withinBounds } from './placement';
 
@@ -229,10 +229,10 @@ export function planPush(
     : !task.due && bar.endMs < bound.ms);
   // The setting only covers the vault default. A task given its own calendar keeps its hours.
   const scheduled = options.workingDayScheduling || !!task.calendar || (precise && inferredBound);
-  const minutes = isMilestone(task) ? 0 : inferredBound
+  const work = isMilestone(task) ? 0 : inferredBound
     ? task.timeEstimate ?? options.defaultDurationMinutes ?? 480
-    : workMinutesBetween(cal, bar.startMs, bar.endMs) || task.timeEstimate || minutesPerDay(cal);
-  let anchor = Math.max(bar.startMs, resolveEarlyStart(bounds, minutes, cal) ?? bar.startMs);
+    : workLength(cal, bar) || task.timeEstimate || oneDay(cal);
+  let anchor = Math.max(bar.startMs, resolveEarlyStart(bounds, work, cal) ?? bar.startMs);
   let days = 0;
   let elapsed = 0;
   for (const bound of bounds) {
@@ -247,7 +247,7 @@ export function planPush(
     let change: ReversiblePatch | null;
     if (scheduled || precise) {
       const proposed = scheduled
-        ? placeWork(cal, anchor, minutes, 1, task, inclusive)
+        ? placeWork(cal, anchor, work, 1, task, inclusive)
         : { startMs: bar.startMs + elapsed, endMs: bar.endMs + elapsed };
       change = reversible(task, { path: task.path, ...datesForPlacement(task, proposed, inclusive) });
       anchor = timedEdge(task, 'scheduled') ? proposed.startMs + 60_000 : startOfNextDay(proposed.startMs);

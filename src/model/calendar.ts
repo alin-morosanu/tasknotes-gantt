@@ -1,3 +1,4 @@
+import type { Bar } from '../types';
 import { MINUTE_MS, addDays, startOfDay, startOfNextDay, formatTaskDate } from './dates';
 
 /**
@@ -21,6 +22,8 @@ export interface WorkWindow {
 export interface WorkingCalendar {
   /** When omitted, the legacy start and end describe a single shift. */
   intervals?: readonly WorkInterval[];
+  /** Hours for weekdays that do not use the ones above, indexed from Sunday. */
+  hoursByDay?: readonly (readonly WorkInterval[] | undefined)[];
   holidayNames?: ReadonlyMap<string, string>;
   /** Indexed by `Date.getDay()`, 0 = Sunday. */
   workdays: readonly boolean[];
@@ -87,37 +90,134 @@ export function validIntervals(intervals: readonly WorkInterval[]): boolean {
   return true;
 }
 
-export function shifts(cal: WorkingCalendar): readonly WorkInterval[] {
-  return cal.intervals ?? [{ start: cal.dayStartMinutes, end: cal.dayEndMinutes }];
+/** The hours of one weekday, or the usual hours when no day is given. */
+export function shifts(cal: WorkingCalendar, weekday?: number): readonly WorkInterval[] {
+  return (weekday === undefined ? undefined : cal.hoursByDay?.[weekday]) ??
+    cal.intervals ?? [{ start: cal.dayStartMinutes, end: cal.dayEndMinutes }];
 }
+
+const usable = (hours: readonly WorkInterval[] | undefined) => !hours || validIntervals(hours);
 
 /** Damaged saved data still needs a bounded, usable calendar. Editors validate before saving. */
 export function normalizeCalendar(cal: WorkingCalendar): WorkingCalendar {
   const validWeek = cal.workdays.length === 7 && cal.workdays.some(Boolean);
   const valid = validIntervals(shifts(cal));
-  if (valid && validWeek) return cal;
+  const byDay = cal.hoursByDay;
+  const validDays = !byDay || byDay.every(usable);
+  if (valid && validWeek && validDays) return cal;
   const legacy = [{ start: cal.dayStartMinutes, end: cal.dayEndMinutes }];
   const intervals = valid ? shifts(cal) : validIntervals(legacy) ? legacy : shifts(DEFAULT_CALENDAR);
   return {
     ...cal, intervals,
+    hoursByDay: validDays ? byDay : byDay.map(hours => usable(hours) ? hours : undefined),
     workdays: validWeek ? cal.workdays : [true, true, true, true, true, true, true],
     dayStartMinutes: intervals[0]!.start,
     dayEndMinutes: intervals[intervals.length - 1]!.end
   };
 }
 
-/** Nominal size of a workday, used for duration labels and float. */
+const length = (hours: readonly WorkInterval[]) => hours.reduce((total, { start, end }) => total + end - start, 0);
+
+/** Open minutes of each weekday, from Sunday. Zero for a day off. */
+function dayLengths(cal: WorkingCalendar): number[] {
+  return cal.workdays.map((open, day) => open ? length(shifts(cal, day)) : 0);
+}
+
+export function weekMinutes(cal: WorkingCalendar): number {
+  return dayLengths(cal).reduce((total, minutes) => total + minutes, 0);
+}
+
+/** Whether "a day" means a different amount of work from one weekday to another. */
+export function dayLengthsVary(cal: WorkingCalendar): boolean {
+  return !!cal.hoursByDay && new Set(dayLengths(cal).filter(Boolean)).size > 1;
+}
+
+/** The hours of every open weekday, or null when they all keep the same ones. */
+export function weekHours(cal: WorkingCalendar): (readonly WorkInterval[] | null)[] | null {
+  if (!cal.hoursByDay) return null;
+  const week = cal.workdays.map((open, day) => open ? shifts(cal, day) : null);
+  const spans = (hours: readonly WorkInterval[]) => hours.map(({ start, end }) => `${start}-${end}`).join();
+  return new Set(week.flatMap(hours => hours ? [spans(hours)] : [])).size > 1 ? week : null;
+}
+
+/**
+ * Put a new calendar into its simplest form. A week that turns out to have one set of hours
+ * becomes an ordinary calendar. Otherwise the usual hours are ones that some day really keeps,
+ * because reports show them next to the hours of each day.
+ */
+export function settleHours(cal: WorkingCalendar): WorkingCalendar {
+  if (!cal.hoursByDay) return cal;
+  const { hoursByDay, ...rest } = cal;
+  const first = [1, 2, 3, 4, 5, 6, 0].find(day => cal.workdays[day]);
+  if (first === undefined || !cal.workdays.some((open, day) => open && hoursByDay[day])) return rest;
+  const varied = weekHours(cal);
+  if (varied && cal.workdays.some((open, day) => open && !hoursByDay[day])) return cal;
+  const intervals = shifts(cal, first);
+  const settled = { ...rest, intervals, dayStartMinutes: intervals[0]!.start, dayEndMinutes: intervals[intervals.length - 1]!.end };
+  return varied ? { ...settled, hoursByDay } : settled;
+}
+
 /** Equal for calendars with the same hours and days off, whatever they are called. */
-export function calendarKey(cal: WorkingCalendar): string {
-  const { workdays, holidays } = normalizeCalendar(cal);
-  const text = JSON.stringify([workdays, shifts(cal).map(({ start, end }) => [start, end]), [...holidays].sort()]);
+export function calendarKey(calendar: WorkingCalendar): string {
+  const cal = normalizeCalendar(calendar);
+  const { workdays, holidays } = cal;
+  const spans = (hours: readonly WorkInterval[]) => hours.map(({ start, end }) => [start, end]);
+  // One set of hours keeps the text it has always had. Checked plans carry the result.
+  const hours = weekHours(cal)?.map(day => day && spans(day)) ?? spans(shifts(cal, workdays.indexOf(true)));
+  const text = JSON.stringify([workdays, hours, [...holidays].sort()]);
   let hash = 0x811c9dc5;
   for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
   return (hash >>> 0).toString(16).padStart(8, '0');
 }
 
+/** The length of a working day, or the average when they differ. Use `workDaysBetween`
+ * to count days, because an average would not make one Saturday one day. */
 export function minutesPerDay(cal: WorkingCalendar): number {
-  return shifts(cal).reduce((total, shift) => total + shift.end - shift.start, 0);
+  return cal.hoursByDay ? weekMinutes(cal) / (cal.workdays.filter(Boolean).length || 1) : length(shifts(cal));
+}
+
+/** How much work a task carries when it moves: working minutes, or whole days. */
+export type WorkLength = number | { days: number };
+
+/**
+ * The length a task keeps on another date. A task with times keeps its hours. An all-day
+ * task keeps its days, which is the same thing unless the days have different lengths.
+ */
+export function workLength(cal: WorkingCalendar, bar: Pick<Bar, 'startMs' | 'endMs' | 'days'>): WorkLength {
+  return bar.days ? { days: bar.days } : workMinutesBetween(cal, bar.startMs, bar.endMs);
+}
+
+/** One working day, for a task that says nothing about its own length. */
+export function oneDay(cal: WorkingCalendar): WorkLength {
+  return dayLengthsVary(cal) ? { days: 1 } : minutesPerDay(cal);
+}
+
+/** Round in the direction of the constraint. A date-only start cannot mean after lunch. */
+export function firstOpening(cal: WorkingCalendar, ms: number): number {
+  const open = snapForward(cal, ms);
+  const start = startOfWorkday(cal, open);
+  return start >= ms ? start : snapForward(cal, startOfNextDay(open));
+}
+
+export function lastClosing(cal: WorkingCalendar, ms: number): number {
+  const close = snapBackward(cal, ms);
+  const end = endOfWorkday(cal, close - 1);
+  return end <= ms ? end : snapBackward(cal, startOfDay(close - 1));
+}
+
+/**
+ * The other end of a length of work that starts at `fromMs`, or finishes there.
+ *
+ * Whole days run from an opening to a closing, because that is all their saved dates can say.
+ * A start in the middle of a day therefore waits for the next one.
+ */
+export function addWork(cal: WorkingCalendar, fromMs: number, work: WorkLength, direction: 1 | -1 = 1): number {
+  if (typeof work === 'number') return addWorkMinutes(cal, fromMs, direction * work);
+  let day = startOfDay(direction > 0 ? firstOpening(cal, fromMs) : lastClosing(cal, fromMs) - 1);
+  for (let count = 1; count < work.days; count++) {
+    day = startOfDay(direction > 0 ? snapForward(cal, startOfNextDay(day)) : snapBackward(cal, day) - 1);
+  }
+  return direction > 0 ? endOfWorkday(cal, day) : startOfWorkday(cal, day);
 }
 
 export function isWorkday(cal: WorkingCalendar, ms: number): boolean {
@@ -137,14 +237,14 @@ export function localMinute(ms: number, minutes: number): number {
  * A closed date still keeps its authored day, with the nominal endpoints. */
 export function startOfWorkday(cal: WorkingCalendar, ms: number): number {
   return workWindows(cal, ms)[0]?.startMs ??
-    localMinute(ms, cal.intervals?.[0]?.start ?? cal.dayStartMinutes);
+    localMinute(ms, shifts(cal, new Date(ms).getDay())[0]?.start ?? cal.dayStartMinutes);
 }
 
 export function endOfWorkday(cal: WorkingCalendar, ms: number): number {
   const windows = workWindows(cal, ms);
-  const hours = cal.intervals;
+  const hours = shifts(cal, new Date(ms).getDay());
   return windows[windows.length - 1]?.endMs ??
-    localMinute(ms, hours?.[hours.length - 1]?.end ?? cal.dayEndMinutes);
+    localMinute(ms, hours[hours.length - 1]?.end ?? cal.dayEndMinutes);
 }
 
 /**
@@ -156,7 +256,7 @@ export function workWindows(cal: WorkingCalendar, ms: number): WorkWindow[] {
   const day = startOfDay(ms);
   const end = startOfNextDay(day);
   const windows: WorkWindow[] = [];
-  const hours = shifts(cal);
+  const hours = shifts(cal, new Date(day).getDay());
   const append = (from: number, to: number) => {
     const clock = new Date(from);
     const zero = from - (clock.getHours() * 60 + clock.getMinutes()) * MINUTE_MS;
@@ -263,7 +363,23 @@ export function workMinutesBetween(cal: WorkingCalendar, fromMs: number, toMs: n
   return total;
 }
 
-/** Whole working days spanned, for display as "3d" rather than "1440m". */
+/**
+ * Working days spanned, for display as "3d" rather than "1440m".
+ *
+ * A full working day is one day, however long it is. So a span adds up the share of each
+ * day it uses: half of a long Saturday and half of a short evening are both half a day.
+ */
 export function workDaysBetween(cal: WorkingCalendar, fromMs: number, toMs: number): number {
-  return workMinutesBetween(cal, fromMs, toMs) / minutesPerDay(normalizeCalendar(cal));
+  const c = normalizeCalendar(cal);
+  if (!c.hoursByDay) return workMinutesBetween(c, fromMs, toMs) / minutesPerDay(c);
+  if (toMs < fromMs) return -workDaysBetween(c, toMs, fromMs);
+  let total = 0;
+  let day = startOfDay(fromMs);
+  for (let i = 0; i < MAX_DAY_STEPS && day < toMs; i++) {
+    const minutes = workMinutesOnDay(c, day, fromMs, toMs);
+    const next = startOfNextDay(day);
+    if (minutes) total += minutes / workMinutesOnDay(c, day, day, next);
+    day = next;
+  }
+  return total;
 }

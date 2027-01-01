@@ -1,4 +1,5 @@
-import { normalizeCalendar, validIntervals, type WorkInterval, type WorkingCalendar } from '../model/calendar';
+import { normalizeCalendar, settleHours, validIntervals, type WorkInterval, type WorkingCalendar } from '../model/calendar';
+import { WEEK } from '../model/calendar-input';
 import type { GroupBy, SortKey } from '../render/layout';
 import { ZOOM_LEVELS, type ZoomLevel } from '../render/timescale';
 import { DEFAULT_PROGRESS_ORDER, PROGRESS_SOURCES, type ProgressSource } from '../model/progress';
@@ -23,6 +24,8 @@ export interface GanttSettings {
   dayEndMinutes: number;
   /** Empty preserves the legacy single working window. */
   workingHours: WorkInterval[];
+  /** Weekdays with hours of their own, keyed as `MO` to `SU`. Every other day uses the ones above. */
+  hoursByDay: Record<string, WorkInterval[]>;
   /** Non-working dates as `YYYY-MM-DD`. */
   holidays: string[];
   holidayNames: Record<string, string>;
@@ -102,6 +105,7 @@ export const DEFAULT_SETTINGS: GanttSettings = {
   dayStartMinutes: 9 * 60,
   dayEndMinutes: 17 * 60,
   workingHours: [],
+  hoursByDay: {},
   holidays: [],
   holidayNames: {},
   workingDayScheduling: false,
@@ -177,6 +181,8 @@ export function mergeSettings(stored: unknown): GanttSettings {
       merged.dayEndMinutes = DEFAULT_SETTINGS.dayEndMinutes;
     }
   }
+  merged.hoursByDay = Object.fromEntries(Object.entries(merged.hoursByDay)
+    .filter(([day, hours]) => WEEK.includes(day) && Array.isArray(hours) && validIntervals(hours)));
   merged.holidays = Array.isArray(merged.holidays) ? merged.holidays.filter(d => typeof d === 'string') : [];
   merged.holidayNames = Object.fromEntries(Object.entries(merged.holidayNames)
     .filter(([date, name]) => merged.holidays.includes(date) && typeof name === 'string'));
@@ -252,12 +258,13 @@ export function calendarFrom(settings: GanttSettings): WorkingCalendar {
 }
 
 export function localCalendarFrom(settings: GanttSettings): WorkingCalendar {
-  return normalizeCalendar({
+  return settleHours(normalizeCalendar({
     workdays: settings.workdays,
     dayStartMinutes: settings.dayStartMinutes,
     dayEndMinutes: settings.dayEndMinutes,
     intervals: settings.workingHours.length ? settings.workingHours : undefined,
+    ...(Object.keys(settings.hoursByDay).length ? { hoursByDay: WEEK.map(day => settings.hoursByDay[day]) } : {}),
     holidays: new Set(settings.holidays),
     holidayNames: new Map(Object.entries(settings.holidayNames))
-  });
+  }));
 }
