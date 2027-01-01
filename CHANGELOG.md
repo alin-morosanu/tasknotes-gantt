@@ -17,7 +17,7 @@ the release whose tag matches `manifest.json` exactly.
   working time follows them. Existing calendars give the same results as before.
 - A full working day counts as one day, however long it is. Tooltips, the brief
   and the CSV export add hours when the days of a calendar differ.
-- Try it with the [side project calendar](https://github.com/alin-morosanu/tasknotes-gantt/blob/main/docs/examples/Side-projects.md).
+- Try it with the [side project calendar](https://github.com/alin-morosanu/tasknotes-gantt/blob/0.3.8/docs/examples/Side-projects.md).
 
 ### Changed
 
