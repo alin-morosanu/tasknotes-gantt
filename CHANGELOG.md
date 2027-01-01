@@ -9,6 +9,8 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.8] - 2027-01-01
+
 ### Added
 
 - Set different working hours for some days, such as short weekday evenings and
@@ -17,7 +19,7 @@ the release whose tag matches `manifest.json` exactly.
   working time follows them. Existing calendars give the same results as before.
 - A full working day counts as one day, however long it is. Tooltips, the brief
   and the CSV export add hours when the days of a calendar differ.
-- Try it with the [side project calendar](https://github.com/alin-morosanu/tasknotes-gantt/blob/main/docs/examples/Side-projects.md).
+- Try it with the [side project calendar](https://github.com/alin-morosanu/tasknotes-gantt/blob/0.3.8/docs/examples/Side-projects.md).
 
 ### Changed
 
@@ -276,7 +278,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.7...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.8...HEAD
+[0.3.8]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.7...0.3.8
 [0.3.7]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.6...0.3.7
 [0.3.6]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.5...0.3.6
 [0.3.5]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.4...0.3.5
