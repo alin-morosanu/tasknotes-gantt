@@ -9,6 +9,8 @@ the release whose tag matches `manifest.json` exactly.
 
 ## [Unreleased]
 
+## [0.3.10] - 2027-01-01
+
 ### Fixed
 
 - The first drag, resize or link on a Bases chart works right after you use a note.
@@ -293,7 +295,8 @@ First public release.
   the MCP server is bound to one vault and never writes outside it.
 - User guide, agent guide, tools reference, and architecture and development docs.
 
-[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.9...HEAD
+[unreleased]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.10...HEAD
+[0.3.10]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.9...0.3.10
 [0.3.9]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.8...0.3.9
 [0.3.8]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.7...0.3.8
 [0.3.7]: https://github.com/alin-morosanu/tasknotes-gantt/compare/0.3.6...0.3.7
