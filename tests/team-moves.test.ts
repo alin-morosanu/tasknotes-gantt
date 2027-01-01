@@ -111,6 +111,21 @@ describe('repairing a handoff between teams', () => {
     }
   });
 
+  it.each([false, true])('pushes only onto days the team works, whatever the setting (working time %s)', workingDayScheduling => {
+    const follow = (calendar: TaskCalendar | undefined, start: string | null, due: string | null, estimate = 480) => dates(repair([
+      work('Design', studio, '2027-01-08', '2027-01-08'),
+      { ...work('Next', studio, start, due, [['Design']], { timeEstimate: estimate }), calendar }
+    ], { workingDayScheduling }).changes)['Next'];
+    expect(follow(studio, '2027-01-08', '2027-01-08')).toEqual(['2027-01-11', '2027-01-11']);
+    expect(follow(shop, '2027-01-08', '2027-01-08')).toEqual(['2027-01-09', '2027-01-09']);
+    expect(follow(evenings, '2027-01-07T18:00', '2027-01-07T21:00', 180)).toEqual(['2027-01-11T18:00', '2027-01-11T21:00']);
+    // Two working days from Friday to Monday stay two working days. A shift by dates would make them four.
+    expect(follow(studio, '2027-01-08', '2027-01-11')).toEqual(['2027-01-11', '2027-01-12']);
+    // Without assigned calendars the setting decides, as it always has.
+    expect(follow(undefined, '2027-01-08', '2027-01-08')).toEqual(
+      workingDayScheduling ? ['2027-01-11', '2027-01-11'] : ['2027-01-09', '2027-01-09']);
+  });
+
   it('previews each date with its reason', () => {
     const tasks = handoff(shop);
     const { edges } = buildEdges(tasks);

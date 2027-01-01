@@ -227,7 +227,8 @@ export function planPush(
   const inferredBound = bounds.some(bound => bound.field === 'start'
     ? !task.scheduled && bar.startMs < bound.ms
     : !task.due && bar.endMs < bound.ms);
-  const scheduled = options.workingDayScheduling || (precise && inferredBound);
+  // The setting only covers the vault default. A task given its own calendar keeps its hours.
+  const scheduled = options.workingDayScheduling || !!task.calendar || (precise && inferredBound);
   const minutes = isMilestone(task) ? 0 : inferredBound
     ? task.timeEstimate ?? options.defaultDurationMinutes ?? 480
     : workMinutesBetween(cal, bar.startMs, bar.endMs) || task.timeEstimate || minutesPerDay(cal);

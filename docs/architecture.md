@@ -292,7 +292,9 @@ index. Renames, deletions and settings changes drop everything. Pointer movement
 Bars, durations and baseline variance use the task's own calendar through `calendarOf`.
 A change of calendar can move an inferred end or the opening of an all-day date on the
 chart. It never rewrites a saved date. Moves, cascades, repairs and generated plans
-place each task on its own calendar too. Capacity still counts with the vault default.
+place each task on its own calendar too. `workingDayScheduling` only covers the vault
+default. A push always keeps a task that has its own calendar inside that calendar's hours.
+Capacity still counts with the vault default.
 
 ### Rows differ, the date axis does not
 
