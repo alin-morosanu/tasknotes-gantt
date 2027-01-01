@@ -1,8 +1,8 @@
-import type { Bar, GanttTask, RelType, TaskPath } from '../types';
+import type { Bar, Edge, GanttTask, RelType, TaskPath } from '../types';
 import { addDays, daysBetween, formatEditTime, formatTaskDate, parseTaskDate, startOfDay, startOfNextDay } from './dates';
-import { forwardBound, resolveEarlyStart, type Bound } from './constraints';
+import { forwardBound, linkRule, resolveEarlyStart, type Bound } from './constraints';
 import { topologicalOrder, type Adjacency } from './graph';
-import { minutesPerDay, workMinutesBetween, type WorkingCalendar } from './calendar';
+import { calendarOf, minutesPerDay, workMinutesBetween, type WorkingCalendar, type WorkWindow } from './calendar';
 import { computeBar, isMilestone } from './geometry';
 import { datesForPlacement, placeWork, timedEdge, withinBounds } from './placement';
 
@@ -181,6 +181,7 @@ export function planSelection(
 }
 
 export interface PlacementOptions {
+  /** The vault default. A task with its own calendar is always placed on that one. */
   calendar: WorkingCalendar;
   workingDayScheduling?: boolean;
   dueDateInclusive?: boolean;
@@ -203,13 +204,16 @@ export function barAfterPatch(
   });
 }
 
+/** A closure can outlast a weekend. Stop after a year rather than search forever. */
+const MAX_CLOSED_DAYS = 400;
+
 /** Shared by automatic moves. Check the actual round trip before moving another task. */
 export function planPush(
   task: GanttTask, bar: Bar, bounds: readonly Bound[], options: PlacementOptions
 ): { change: ReversiblePatch; bar: Bar } | null {
   if (withinBounds(bar, bounds) || task.completed || bar.kind === 'invalid' ||
       (isMilestone(task) && (task.scheduled || task.due))) return null;
-  const cal = options.calendar;
+  const cal = calendarOf(task, options.calendar);
   const inclusive = options.dueDateInclusive ?? true;
   const hasTime = task.scheduled?.dateOnly === false || task.due?.dateOnly === false;
   // Minute offsets vanish when serialized to an all-day field. Advance the
@@ -223,7 +227,8 @@ export function planPush(
   const inferredBound = bounds.some(bound => bound.field === 'start'
     ? !task.scheduled && bar.startMs < bound.ms
     : !task.due && bar.endMs < bound.ms);
-  const scheduled = options.workingDayScheduling || (precise && inferredBound);
+  // The setting only covers the vault default. A task given its own calendar keeps its hours.
+  const scheduled = options.workingDayScheduling || !!task.calendar || (precise && inferredBound);
   const minutes = isMilestone(task) ? 0 : inferredBound
     ? task.timeEstimate ?? options.defaultDurationMinutes ?? 480
     : workMinutesBetween(cal, bar.startMs, bar.endMs) || task.timeEstimate || minutesPerDay(cal);
@@ -237,7 +242,8 @@ export function planPush(
   }
   // If a finish bound falls in closed time, walking backward and forward can land
   // at the preceding close. Advance once more and check the serialized span again.
-  for (let attempt = 0; attempt < 4; attempt++) {
+  const attempts = scheduled || precise ? 4 : MAX_CLOSED_DAYS;
+  for (let attempt = 0; attempt < attempts; attempt++) {
     let change: ReversiblePatch | null;
     if (scheduled || precise) {
       const proposed = scheduled
@@ -258,11 +264,84 @@ export function planPush(
   return null;
 }
 
+/**
+ * Tasks that automatic planning has to leave where they are.
+ *
+ * A task in a loop has no earliest start. A task without a settled calendar is drawn
+ * with a fallback, and pushing it into those hours would write dates nobody chose.
+ */
+export function automaticExclusions(
+  cycles: readonly (readonly TaskPath[])[], tasks: readonly GanttTask[]
+): Set<TaskPath> {
+  const excluded = new Set(cycles.flat());
+  for (const task of tasks) if (task.calendar?.problem) excluded.add(task.path);
+  return excluded;
+}
+
+/**
+ * Why a move cannot be saved until the task has a calendar, or null when it can.
+ *
+ * Moving a task with one saved date also saves the other, worked out from its estimate
+ * and its calendar. With a fallback calendar that second date would be a guess.
+ */
+export function calendarNeeded(task: GanttTask, patch?: TaskDatePatch): string | null {
+  if (!task.calendar?.problem) return null;
+  if (patch && !(['scheduled', 'due'] as const).some(field => patch[field] && !task[field])) return null;
+  return `Choose a calendar for ${task.title} first. ${task.calendar.problem}`;
+}
+
 export interface PushContext extends PlacementOptions {
   tasks: ReadonlyMap<TaskPath, GanttTask>;
   bars: ReadonlyMap<TaskPath, Bar>;
   adjacency: Adjacency;
+  /** Tasks no automatic change may move. See `automaticExclusions`. */
   excluded: ReadonlySet<TaskPath>;
+}
+
+/** What one link asks of the task that waits, kept with the link that asks it. */
+export type LinkBound = Bound & { edge: Edge };
+
+/** A task's incoming links as bounds, with any delay counted on that task's calendar. */
+export function incomingBounds(
+  path: TaskPath, spans: ReadonlyMap<TaskPath, WorkWindow>, context: PushContext,
+  follows: (from: TaskPath) => boolean
+): LinkBound[] {
+  const cal = calendarOf(context.tasks.get(path), context.calendar);
+  const bounds: LinkBound[] = [];
+  for (const edge of context.adjacency.predecessors.get(path) ?? []) {
+    const pred = follows(edge.from) ? spans.get(edge.from) : undefined;
+    if (pred) bounds.push({ ...forwardBound(edge, pred.startMs, pred.endMs, cal), edge });
+  }
+  return bounds;
+}
+
+/** Say which link moved a task, and whose hours it follows. The furthest bound decides. */
+export function withReason(
+  change: ReversiblePatch, bar: Bar, bounds: readonly LinkBound[], context: PushContext
+): ReversiblePatch {
+  const short = (bound: Bound) => bound.ms - (bound.field === 'start' ? bar.startMs : bar.endMs);
+  const [cause] = [...bounds].sort((a, b) => short(b) - short(a));
+  if (!cause) return change;
+  const rule = linkRule(cause.edge, path => context.tasks.get(path)?.title ?? path);
+  const calendar = context.tasks.get(change.patch.path)?.calendar?.name;
+  return { ...change, description: `${change.description}. It ${rule}.${calendar ? ` Its calendar is ${calendar}.` : ''}` };
+}
+
+/**
+ * Tasks these moves would have to push, if only they had a settled calendar.
+ *
+ * Nothing may place them on a fallback, so moving the work before them would only pass
+ * the conflict on.
+ */
+export function strandedTasks(
+  moved: ReadonlySet<TaskPath>, spans: ReadonlyMap<TaskPath, WorkWindow>, context: PushContext
+): GanttTask[] {
+  return [...context.excluded].flatMap(path => {
+    const task = context.tasks.get(path);
+    const bar = context.bars.get(path);
+    if (!task?.calendar?.problem || !bar || task.completed || task.archived) return [];
+    return withinBounds(bar, incomingBounds(path, spans, context, from => moved.has(from))) ? [] : [task];
+  });
 }
 
 /** Plan a drag that also pushes everything downstream.
@@ -279,7 +358,7 @@ export function planCascade(
   primary: ReversiblePatch | readonly ReversiblePatch[],
   context: PushContext
 ): ReversiblePatch[] {
-  const { tasks, bars, adjacency, calendar: cal, excluded } = context;
+  const { tasks, bars, adjacency, excluded } = context;
   const patches = 'patch' in primary ? [primary] : [...primary];
 
   // Working copy of each task's span, updated as the cascade propagates so that a
@@ -297,6 +376,7 @@ export function planCascade(
     if (task && bar) spans.set(path, barAfterPatch(task, change.patch, context, bar.startMs));
     moved.add(path);
   }
+  const selected = new Set(moved);
 
   const { order } = topologicalOrder([...tasks.keys()], adjacency, new Set(excluded));
   for (const path of order) {
@@ -304,24 +384,29 @@ export function planCascade(
     const task = tasks.get(path);
     const bar = bars.get(path);
     if (!task || !bar) continue;
-    const bounds: Bound[] = [];
-    for (const edge of adjacency.predecessors.get(path) ?? []) {
-      if (!moved.has(edge.from)) continue;
-      const pred = spans.get(edge.from);
-      if (pred) bounds.push(forwardBound(edge, pred.startMs, pred.endMs, cal));
+    let bounds = incomingBounds(path, spans, context, from => moved.has(from));
+    if (withinBounds(bar, bounds)) continue;
+    let next = planPush(task, bar, bounds, context);
+    // It has to move, so do not stop where another task it waits for is still unfinished.
+    const all = incomingBounds(path, spans, context, from => moved.has(from) || !excluded.has(from));
+    const further = next && !withinBounds(next.bar, all) ? planPush(task, bar, all, context) : null;
+    if (further) {
+      bounds = all;
+      next = further;
     }
-    const next = planPush(task, bar, bounds, context);
     if (!next) {
-      if (context.precise && !withinBounds(bar, bounds) && !task.completed &&
+      if (context.precise && !task.completed &&
           !(isMilestone(task) && (task.scheduled || task.due))) {
         throw new Error(`Could not move ${task.title} to satisfy its dependencies. Check the task dates.`);
       }
       continue;
     }
     spans.set(path, next.bar);
-    patches.push(next.change);
+    patches.push(withReason(next.change, bar, bounds, context));
     moved.add(path);
   }
 
+  const stranded = strandedTasks(moved, spans, context).find(task => !selected.has(task.path));
+  if (stranded) throw new Error(calendarNeeded(stranded) ?? undefined);
   return patches;
 }

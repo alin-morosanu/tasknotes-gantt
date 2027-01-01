@@ -142,6 +142,7 @@ describe('plugin lifecycle', () => {
     const groups = new GanttSettingTab(app, plugin).getSettingDefinitions();
     const names = groups.flatMap((group) => group.items.map((item) => item.name));
     expect(names).toEqual(expect.arrayContaining(['Safe mode', 'Monday', 'Sunday', 'Row height',
-      'Baseline properties', 'Show archived tasks']));
+      'Baseline properties', 'Show archived tasks', 'Project and task calendars', 'Project calendars',
+      'Task calendar property']));
   });
 });

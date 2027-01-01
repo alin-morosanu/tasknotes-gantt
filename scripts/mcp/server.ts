@@ -9,18 +9,22 @@ import { writePlan } from '../cli/apply';
 import {
   applyScope,
   evaluateProposal,
+  isStale,
   onlyCycleErrors,
   planFor,
   renderUnreadable,
+  scheduleFor,
   snapshotFor,
   touchedKeys,
+  type Evaluation,
   type Scope,
   type ScopeOptions
 } from '../cli/session';
 import { renderBrief } from '../../src/agent/brief';
 import { renderReport } from '../../src/agent/diff';
 import { parseTaskDate } from '../../src/model/dates';
-import { autoschedule, buildScheduleProposal } from '../../src/agent/autoschedule';
+import type { PlanBasis } from '../../src/agent/basis';
+import type { ParsedProposal } from '../../src/agent/proposal';
 
 /**
  * The Gantt chart's scheduling brain, over MCP.
@@ -58,7 +62,11 @@ const PROPOSAL_SHAPE = z
   .object({
     version: z.literal(1).optional(),
     rationale: z.string().optional().describe('Why this change. Carried into the report.'),
-    operations: z.array(z.record(z.string(), z.unknown()))
+    operations: z.array(z.record(z.string(), z.unknown())),
+    basis: z
+      .record(z.string(), z.unknown())
+      .optional()
+      .describe('What gantt_schedule checked this plan against. Pass it back unchanged, or leave it out after editing the operations.')
   })
   .describe(
     'A change set. Each operation names one task by its short id and one intent: ' +
@@ -126,7 +134,25 @@ function scoped(options: ServerOptions, args: Record<string, unknown>): {
   return { vault, scope: applyScope(vault, scopeOptionsFrom(args)) };
 }
 
+/** How many checked proposals one session remembers. */
+const REMEMBERED = 50;
+
+const STALE = 'The plan is not what was checked any more. Call gantt_schedule again, or call gantt_validate without ' +
+  '`basis` and read the new result before applying.';
+
 export function createServer(options: ServerOptions): McpServer {
+  // The result each proposal last had when this session checked it. A plan is never
+  // answered from here. It is only compared, so apply can tell that the vault moved on.
+  const checked = new Map<string, PlanBasis>();
+  const keyOf = (vault: VaultData, { resolved }: ParsedProposal) => JSON.stringify([vault.vaultPath, resolved]);
+  const remember = (vault: VaultData, { parsed, basis, report }: Evaluation) => {
+    if (isStale(report)) return;
+    const key = keyOf(vault, parsed);
+    checked.delete(key);
+    if (basis) checked.set(key, basis);
+    const [oldest] = checked.keys();
+    if (checked.size > REMEMBERED && oldest !== undefined) checked.delete(oldest);
+  };
   const server = new McpServer(
     { name: manifest.id, version: manifest.version },
     { capabilities: { tools: {} } }
@@ -148,6 +174,10 @@ export function createServer(options: ServerOptions): McpServer {
         'incomplete: tasks with no estimate contribute nothing to capacity, dangling',
         'links point at notes that do not exist, and tasks inside a cycle are excluded',
         'from scheduling entirely.',
+        '',
+        'Tasks can follow calendars of their own. The snapshot then lists each calendar,',
+        'names the one every task follows, and says which tasks still need one. Durations,',
+        'float and load are counted in the hours of that task, not the vault default.',
         '',
         'Tasks are named by short stable ids (BEL-0002, TASK-0610). Use those ids in',
         'every proposal; they are shorter than paths and far harder to get subtly wrong.'
@@ -201,6 +231,10 @@ export function createServer(options: ServerOptions): McpServer {
         'judge: conflicts introduced, capacity breached, the end of the plan pushed out.',
         'IMPROVEMENTS are what it fixes.',
         '',
+        'If tasks follow their own calendars, the session remembers this result.',
+        'gantt_apply refuses the proposal if a calendar, a link or a date has changed it',
+        'since, and says how.',
+        '',
         'Every error names the operation it came from, so fix them by index. Run this',
         'before gantt_apply; apply refuses a proposal that does not validate anyway.',
         '',
@@ -213,8 +247,10 @@ export function createServer(options: ServerOptions): McpServer {
     (args) => {
       try {
         const { vault, scope } = scoped(options, args);
-        const { report } = evaluateProposal(vault, scope, args.proposal);
-        return text(renderReport(report));
+        const evaluation = evaluateProposal(vault, scope, args.proposal);
+        remember(vault, evaluation);
+        const { report } = evaluation;
+        return text([renderReport(report), ...(isStale(report) ? [STALE] : [])].join('\n'));
       } catch (error) {
         return failure(error);
       }
@@ -254,7 +290,10 @@ export function createServer(options: ServerOptions): McpServer {
     (args) => {
       try {
         const { vault, scope } = scoped(options, args);
-        const evaluation = evaluateProposal(vault, scope, args.proposal);
+        // A dry run is a fresh check. Only a write has to match the check before it.
+        const evaluation = evaluateProposal(vault, scope, args.proposal, args.write === true
+          ? { previous: (parsed) => checked.get(keyOf(vault, parsed)) } : {});
+        if (args.write !== true) remember(vault, evaluation);
         const { report } = evaluation;
         const plan = planFor(vault, scope, evaluation);
         const lines = [renderReport(report)];
@@ -263,6 +302,7 @@ export function createServer(options: ServerOptions): McpServer {
           const cyclesOnly = onlyCycleErrors(report);
           if (!(cyclesOnly && args.allowCycles === true)) {
             lines.push('Nothing was written: fix the errors above and call again.');
+            if (isStale(report)) lines.push(STALE);
             if (cyclesOnly) {
               lines.push(
                 'Every error above is a circular dependency this change would restore. If ' +
@@ -369,42 +409,17 @@ export function createServer(options: ServerOptions): McpServer {
           throw new Error(`Nothing to schedule: no task matches ${scope.description}.`);
         }
 
-        const result = autoschedule({
-          tasks: scope.tasks,
-          settings: vault.settings,
-          catalog: vault.catalog,
-          now: Date.now(),
-          ...(start === null ? {} : { startMs: start.ms }),
-          ...(deadline === null ? {} : { deadlineMs: deadline.ms }),
-          level: args.level === true,
-          ...(args.resource === undefined ? {} : { resourceField: args.resource }),
-          ...(args.rounds === undefined ? {} : { levellingRounds: args.rounds })
+        const { proposal, notes, direction } = scheduleFor(vault, scope, {
+          start, deadline, level: args.level === true, resource: args.resource, rounds: args.rounds
         });
-
-        const operations = buildScheduleProposal(
-          scope.tasks,
-          result,
-          // Ids come from the same scope the caller will validate against.
-          evaluateProposal(vault, scope, { version: 1, operations: [] }).ids,
-          vault.settings
-        );
-        const direction =
-          start === null ? `backward from ${deadline?.raw}` : `forward from ${start.raw}`;
-        const proposal = {
-          version: 1,
-          rationale: `Scheduled ${scope.description} ${direction}${
-            args.level === true ? ', levelled against resource capacity' : ''
-          }.`,
-          operations
-        };
 
         const lines = [
           `# Schedule — ${scope.description}, ${direction}`,
           '',
-          `${operations.length} of ${scope.tasks.length} task(s) would move.`,
+          `${proposal.operations.length} of ${scope.tasks.length} task(s) would move.`,
           ''
         ];
-        for (const note of result.notes) lines.push(`- ${note}`);
+        for (const note of notes) lines.push(`- ${note}`);
         lines.push('');
         lines.push('```json');
         lines.push(JSON.stringify(proposal, null, 2));

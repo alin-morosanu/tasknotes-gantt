@@ -3,8 +3,10 @@ import type { StatusDef } from '../types';
 import type { Row } from '../render/layout';
 import { visibleRows } from '../render/layout';
 import { hourRange } from '../render/bar-label';
+import { isOver } from '../model/capacity';
 import { barDurationDays } from '../model/geometry';
-import type { WorkingCalendar } from '../model/calendar';
+import { calendarOf, type WorkingCalendar } from '../model/calendar';
+import { calendarDetail } from '../render/calendar-label';
 
 /**
  * The task list beside the chart.
@@ -245,11 +247,11 @@ export class TaskGrid {
       setIcon(icon, 'bar-chart-3');
       name.createSpan({ cls: 'tng-grid-label', text: row.label });
       if (load) {
-        const hours = (m: number) => `${(m / 60).toFixed(1)}h`;
+        const hours = (m: number) => Number.isFinite(m) ? `${(m / 60).toFixed(1)}h` : 'no limit';
         const peak = el.createDiv({ cls: 'tng-grid-cell tng-grid-date' });
         peak.setText(hours(load.peakMinutes));
         peak.title = `Peak load per day (capacity ${hours(load.capacity)})`;
-        if (load.peakMinutes > load.capacity) peak.addClass('is-over');
+        if (isOver(load.peakMinutes, load.capacity)) peak.addClass('is-over');
 
         const over = el.createDiv({ cls: 'tng-grid-cell tng-grid-date' });
         over.setText(load.overDays > 0 ? `${load.overDays}d` : '');
@@ -296,6 +298,12 @@ export class TaskGrid {
       setIcon(warn, 'alert-triangle');
       warn.title = 'This project note does not exist in the vault.';
     }
+    const calendar = row.task?.calendar;
+    if (calendar?.problem) {
+      const warn = name.createSpan({ cls: 'tng-grid-warn' });
+      setIcon(warn, 'calendar-x');
+      warn.title = calendarDetail(calendar);
+    }
     if (row.alsoElsewhere) {
       const link = name.createSpan({ cls: 'tng-grid-linked' });
       setIcon(link, 'link');
@@ -326,13 +334,13 @@ export class TaskGrid {
         start.setText('');
         end.addClass('is-milestone');
       }
-      const days = barDurationDays(bar, this.host.calendar());
+      const days = barDurationDays(bar, calendarOf(row.task, this.host.calendar()));
       const range = this.host.hourly() && row.task ? hourRange(row.task, bar) : startText + ' to ' + endText;
       el.title = `${row.label}\n${range}${
         bar.kind === 'milestone' ? ' (milestone)' : ` — ${days.toFixed(days < 10 ? 1 : 0)}d`
       }${inferred ? '\nDates partly inferred from the estimate.' : ''}${
         bar.problem ? `\n${bar.problem}` : ''
-      }`;
+      }${calendar ? `\n${calendarDetail(calendar)}` : ''}`;
     }
 
     if (this.host.showFloat()) {
@@ -347,6 +355,7 @@ export class TaskGrid {
           cell.setText(days < 0.05 ? '0' : days.toFixed(days < 10 ? 1 : 0));
           if (days < 0.05) cell.addClass('is-critical');
         }
+        if (days !== null && calendar) cell.title = `Counted in working days on ${calendar.name}`;
       }
     }
 
@@ -364,6 +373,7 @@ export class TaskGrid {
           cell.setText(`${days > 0 ? '+' : '−'}${Math.abs(days).toFixed(days < 10 ? 1 : 0)}`);
           cell.addClass(days > 0 ? 'is-over' : 'is-ahead');
         }
+        if (days !== null && calendar) cell.title = `Counted in working days on ${calendar.name}`;
       }
     }
 

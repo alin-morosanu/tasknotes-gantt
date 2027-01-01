@@ -1,7 +1,8 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
 import { resourceValuesOf } from './resource';
-import { startOfDay, startOfNextDay } from './dates';
+import { addDays, formatTaskDate, startOfDay, startOfNextDay } from './dates';
 import {
+  calendarOf,
   normalizeCalendar,
   workMinutesOnDay,
   type WorkingCalendar
@@ -11,14 +12,24 @@ import {
  * How much work each resource is carrying, day by day.
  *
  * A task's estimate is spread across the working days its bar covers, in proportion to
- * the working minutes available on each. That is the only defensible reading of a
- * `timeEstimate` with no per-day breakdown behind it.
+ * the working minutes its own calendar has on each. That is the only defensible reading
+ * of a `timeEstimate` with no per-day breakdown behind it. The daily limit belongs to the
+ * person, so it applies once however many calendars their tasks follow.
  */
 
 /** The bucket for tasks with no value in the resource field. */
 export const UNASSIGNED = '';
 
+/** Estimated work that the dates of its tasks cannot hold. */
+export interface Misfit {
+  /** No working time between the dates at all, so no day can count it. */
+  unallocatedMinutes: number;
+  /** More than the working time between the dates. The days still count all of it. */
+  excessMinutes: number;
+}
+
 export interface CapacityOptions {
+  /** The vault default. A task with its own calendar is always spread over that one. */
   calendar: WorkingCalendar;
   /** Frontmatter property naming the resource, e.g. `assignee`. */
   resourceField: string;
@@ -40,7 +51,7 @@ export interface DayLoad {
   over: number;
 }
 
-export interface ResourceLoad {
+export interface ResourceLoad extends Misfit {
   key: string;
   label: string;
   capacity: number;
@@ -69,7 +80,8 @@ export interface ResourceLoad {
   unestimatedCount: number;
 }
 
-export interface CapacityResult {
+/** The misfit here counts a shared task once, whoever works on it. */
+export interface CapacityResult extends Misfit {
   resources: Map<string, ResourceLoad>;
   /** Every day any resource is loaded on, sorted ascending. */
   dayRange: number[];
@@ -81,14 +93,20 @@ export interface CapacityResult {
   consideredTasks: number;
 }
 
+/** Shares of an estimate rarely add up to a whole minute. Half of one is not an overload. */
+export function isOver(minutes: number, capacity: number): boolean {
+  return minutes - capacity > 0.5;
+}
+
 /**
  * The resource lanes a task belongs to, with the unassigned bucket for none.
  *
- * A task naming two people belongs to both lanes: each of them owes that work.
+ * A task naming two people belongs to both lanes: each of them owes that work. Naming
+ * one of them twice does not double it.
  */
 export function resourceValues(task: GanttTask, field: string): string[] {
-  const values = resourceValuesOf(task, field);
-  return values.length > 0 ? values : [UNASSIGNED];
+  const values = new Set(resourceValuesOf(task, field));
+  return values.size > 0 ? [...values] : [UNASSIGNED];
 }
 
 /**
@@ -119,17 +137,27 @@ export function spanByDay(
   return result;
 }
 
-/** Allocate an estimate once, even when several people share the same task. */
-function estimateByDay(bar: Bar, cal: WorkingCalendar, estimate: number): Map<number, number> {
-  const days = spanByDay(bar, cal);
-  let total = 0;
-  for (const minutes of days.values()) total += minutes;
+/**
+ * Spread a task's estimate over the days its own calendar is open between its dates.
+ *
+ * What does not fit is only reported once the task has been given a calendar, so a
+ * vault that never assigned one sees exactly what it saw before.
+ */
+export function allocate(
+  task: GanttTask, bar: Bar, standard: WorkingCalendar
+): Misfit & { days: Map<number, number> } {
+  const estimate = Math.max(0, task.timeEstimate ?? 0);
+  const days = spanByDay(bar, normalizeCalendar(calendarOf(task, standard)));
+  let open = 0;
+  for (const minutes of days.values()) open += minutes;
   // spanByDay only returns positive overlaps. Partial days get a smaller share.
-  for (const [day, minutes] of days) days.set(day, estimate * (minutes / total));
-  return days;
+  for (const [day, minutes] of days) days.set(day, estimate * (minutes / open));
+  const unallocatedMinutes = task.calendar && !open ? estimate : 0;
+  const excessMinutes = task.calendar && open ? Math.max(0, estimate - open) : 0;
+  return { days, unallocatedMinutes, excessMinutes };
 }
 
-export interface DailyLoad {
+export interface DailyLoad extends Misfit {
   /** Local midnight to allocated working minutes. */
   days: ReadonlyMap<number, number>;
   capacity: number;
@@ -143,20 +171,25 @@ export function computeDailyLoad(
   calendar: WorkingCalendar,
   capacity: number
 ): DailyLoad {
-  const cal = normalizeCalendar(calendar);
   const days = new Map<number, number>();
   let peakMinutes = 0;
-  for (const task of tasks) {
+  let unallocatedMinutes = 0;
+  let excessMinutes = 0;
+  // A note that links the same project twice is still one task.
+  for (const task of new Set(tasks)) {
     if (task.archived || task.completed || task.timeEstimate === null || task.timeEstimate <= 0) continue;
     const bar = bars.get(task.path);
     if (!bar) continue;
-    for (const [day, share] of estimateByDay(bar, cal, task.timeEstimate)) {
+    const work = allocate(task, bar, calendar);
+    unallocatedMinutes += work.unallocatedMinutes;
+    excessMinutes += work.excessMinutes;
+    for (const [day, share] of work.days) {
       const minutes = (days.get(day) ?? 0) + share;
       days.set(day, minutes);
       peakMinutes = Math.max(peakMinutes, minutes);
     }
   }
-  return { days, capacity, peakMinutes };
+  return { days, capacity, peakMinutes, unallocatedMinutes, excessMinutes };
 }
 
 /**
@@ -171,12 +204,13 @@ export function computeCapacity(
   bars: ReadonlyMap<TaskPath, Bar>,
   options: CapacityOptions
 ): CapacityResult {
-  const cal = normalizeCalendar(options.calendar);
   const resources = new Map<string, ResourceLoad>();
   const allDays = new Set<number>();
   let unestimatedTotal = 0;
   let assignedTasks = 0;
   let consideredTasks = 0;
+  let unallocatedMinutes = 0;
+  let excessMinutes = 0;
 
   const laneFor = (key: string): ResourceLoad => {
     let lane = resources.get(key);
@@ -196,7 +230,9 @@ export function computeCapacity(
         overloadedDays: 0,
         peakMinutes: 0,
         taskCount: 0,
-        unestimatedCount: 0
+        unestimatedCount: 0,
+        unallocatedMinutes: 0,
+        excessMinutes: 0
       };
       resources.set(key, lane);
     }
@@ -212,21 +248,25 @@ export function computeCapacity(
 
     const keys = resourceValues(task, options.resourceField);
     const estimate = task.timeEstimate ?? 0;
-    const perDay = estimate > 0 ? estimateByDay(bar, cal, estimate) : null;
+    const work = estimate > 0 ? allocate(task, bar, options.calendar) : null;
     consideredTasks += 1;
-    if (!perDay) unestimatedTotal += 1;
+    if (!work) unestimatedTotal += 1;
+    unallocatedMinutes += work?.unallocatedMinutes ?? 0;
+    excessMinutes += work?.excessMinutes ?? 0;
     if (keys.some((k) => k !== UNASSIGNED)) assignedTasks += 1;
 
     for (const key of keys) {
       const lane = laneFor(key);
       lane.taskCount += 1;
-      if (!perDay) {
+      if (!work) {
         lane.unestimatedCount += 1;
         continue;
       }
 
-      if (perDay.size === 0) continue;
-      for (const [dayMs, share] of perDay) {
+      lane.unallocatedMinutes += work.unallocatedMinutes;
+      lane.excessMinutes += work.excessMinutes;
+      if (work.days.size === 0) continue;
+      for (const [dayMs, share] of work.days) {
         const existing = lane.days.get(dayMs);
         const next = (existing?.minutes ?? 0) + share;
         lane.days.set(dayMs, {
@@ -245,7 +285,7 @@ export function computeCapacity(
     let overloaded = 0;
     let peak = 0;
     for (const day of lane.days.values()) {
-      if (!lane.unlimited && day.over > 0.5) overloaded += 1;
+      if (!lane.unlimited && isOver(day.minutes, lane.capacity)) overloaded += 1;
       if (day.minutes > peak) peak = day.minutes;
     }
     lane.overloadedDays = overloaded;
@@ -257,7 +297,9 @@ export function computeCapacity(
     dayRange: [...allDays].sort((a, b) => a - b),
     unestimatedTotal,
     assignedTasks,
-    consideredTasks
+    consideredTasks,
+    unallocatedMinutes,
+    excessMinutes
   };
 }
 
@@ -293,14 +335,13 @@ export function planLevelling(
   bars: ReadonlyMap<TaskPath, Bar>,
   options: LevellingOptions
 ): LevellingProposal[] {
-  const cal = normalizeCalendar(options.calendar);
   const proposals = new Map<TaskPath, LevellingProposal>();
 
   const capacity = computeCapacity(tasks, bars, options);
 
   for (const lane of capacity.resources.values()) {
     const overloaded = [...lane.days.values()]
-      .filter((d) => d.over > 0.5)
+      .filter((d) => isOver(d.minutes, d.capacity))
       .sort((a, b) => a.dayMs - b.dayMs);
 
     for (const day of overloaded) {
@@ -312,7 +353,7 @@ export function planLevelling(
         if (task.timeEstimate === null || task.timeEstimate <= 0) return false;
         const bar = bars.get(task.path);
         if (!bar) return false;
-        return spanByDay(bar, cal, 3650).has(day.dayMs);
+        return spanByDay(bar, calendarOf(task, options.calendar)).has(day.dayMs);
       });
 
       if (candidates.length <= 1) continue;
@@ -333,21 +374,24 @@ export function planLevelling(
       const bar = bars.get(victim.path);
       if (!bar) continue;
 
-      // Push just past the end of the contiguous overload on this lane.
+      // Push just past the end of the contiguous overload on this lane. A day this lane
+      // has free is no use if the task's own team is closed on it.
+      const cal = victim.calendar && normalizeCalendar(victim.calendar.calendar);
+      const opens = (from: number) => !cal || workMinutesOnDay(cal, from, from, startOfNextDay(from)) > 0;
       let cursor = day.dayMs;
       let pushDays = 0;
       while (pushDays < options.maxPushDays) {
         cursor = startOfNextDay(cursor);
         pushDays += 1;
         const next = lane.days.get(cursor);
-        if (!next || next.over <= 0.5) break;
+        if ((!next || !isOver(next.minutes, next.capacity)) && opens(addDays(startOfDay(bar.startMs), pushDays))) break;
       }
 
       if (pushDays <= 0 || pushDays > options.maxPushDays) continue;
       proposals.set(victim.path, {
         path: victim.path,
         dayDelta: pushDays,
-        reason: `${lane.label} is over capacity on ${new Date(day.dayMs).toLocaleDateString()}`
+        reason: `${lane.label} is over the daily limit on ${formatTaskDate(day.dayMs, true)}`
       });
     }
   }

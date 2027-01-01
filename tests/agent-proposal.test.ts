@@ -464,7 +464,7 @@ describe('property: autofix output validates clean', () => {
       edges
     );
 
-    const patches = planConflictFixes({
+    const { changes: patches } = planConflictFixes({
       tasks: new Map(chain.map((t) => [t.path, t])),
       bars,
       adjacency,

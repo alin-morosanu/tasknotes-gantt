@@ -200,6 +200,35 @@ Two things to know about the write path:
 - Clearing a key blanks its value rather than deleting the line. `scheduled:` with
   nothing after it reads back as no date, which is exactly how TaskNotes writes one.
 
+### When tasks follow their own calendars
+
+A vault can give projects and tasks their own working hours. The snapshot then lists each
+calendar and adds a `calendar` column. Count a task's days in the hours of its own
+calendar. A four-hour task on a three-hour evening calendar takes two evenings.
+
+- `?` in that column means the task **needs a calendar**. The section on what the snapshot
+  does not know gives the reason and the remedy. Automatic scheduling leaves such a task
+  alone, and its dates are drawn on the vault default until someone fixes the link.
+- An estimate can be longer than the time between the dates, or sit on closed days only.
+  The Load section reports both. A validation report warns when a change adds to the work
+  that no day counts.
+- `set_field` can link a task to another calendar note. The report is then worked out on
+  the new one.
+
+**A plan is refused if its calendars have changed.** `schedule` adds a `basis` to the
+proposal, which records the result it was checked on. Pass it back unchanged. For a
+proposal you wrote yourself, `gantt_validate` remembers the result for the session. On the
+CLI, save it and apply that file:
+
+```
+tng validate --file /tmp/p.json --out /tmp/checked.json
+tng apply --file /tmp/checked.json --write --undo-out /tmp/undo.json
+```
+
+If apply says the plan is not what was checked any more, read what changed and schedule or
+validate again. After editing the operations of a generated plan, leave `basis` out and
+validate the result.
+
 ### The one error you may deliberately accept
 
 Undoing a change that broke a dependency cycle necessarily puts the cycle back, and a

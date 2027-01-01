@@ -1,7 +1,8 @@
-import type { Bar, Cycle, Edge, TaskPath } from '../types';
-import { forwardBound, type Bound } from './constraints';
-import { planPush, type PushContext, type ReversiblePatch } from './reschedule';
-import { topologicalOrder } from './graph';
+import type { Bar, Cycle, Edge, GanttTask, TaskPath } from '../types';
+import {
+  incomingBounds, planPush, strandedTasks, withReason, type PushContext, type ReversiblePatch
+} from './reschedule';
+import { connectedComponents, topologicalOrder } from './graph';
 
 /**
  * Proposals for the two problems the chart reports but cannot resolve on its own.
@@ -13,6 +14,12 @@ import { topologicalOrder } from './graph';
 
 export type AutofixContext = PushContext;
 
+export interface ConflictRepair {
+  changes: ReversiblePatch[];
+  /** Tasks that need a calendar before the work they follow can be repaired. */
+  waitingFor: GanttTask[];
+}
+
 /**
  * Push every task that starts before a dependency allows, until none do.
  *
@@ -22,9 +29,12 @@ export type AutofixContext = PushContext;
  * Tasks only ever move LATER. Pulling one earlier to close a gap would rewrite a date
  * chosen for reasons the dependency graph cannot see, and the conflict being reported
  * is that a task starts too EARLY.
+ *
+ * Linked work that would run into a task without a settled calendar waits as a whole.
+ * Nothing may push that task, so a partial repair would only pass the conflict on.
  */
-export function planConflictFixes(context: AutofixContext): ReversiblePatch[] {
-  const { tasks, bars, adjacency, calendar: cal, excluded } = context;
+export function planConflictFixes(context: AutofixContext): ConflictRepair {
+  const { tasks, bars, adjacency, excluded } = context;
 
   const spans = new Map<TaskPath, { startMs: number; endMs: number }>();
   for (const [path, bar] of bars) spans.set(path, { startMs: bar.startMs, endMs: bar.endMs });
@@ -39,19 +49,19 @@ export function planConflictFixes(context: AutofixContext): ReversiblePatch[] {
     // Archived tasks stay fixed. An inferred bar cannot restore an unparseable date on Undo.
     if (!task || !bar || !span || task.archived || task.invalidDates) continue;
 
-    const bounds: Bound[] = [];
-    for (const edge of adjacency.predecessors.get(path) ?? []) {
-      if (excluded.has(edge.from)) continue;
-      const pred = spans.get(edge.from);
-      if (pred) bounds.push(forwardBound(edge, pred.startMs, pred.endMs, cal));
-    }
+    const bounds = incomingBounds(path, spans, context, from => !excluded.has(from));
     const next = planPush(task, bar, bounds, context);
     if (!next) continue;
-    patches.push(next.change);
+    patches.push(withReason(next.change, bar, bounds, context));
     spans.set(path, next.bar);
   }
 
-  return patches;
+  const waitingFor = strandedTasks(new Set(patches.map(({ patch }) => patch.path)), spans, context);
+  if (!waitingFor.length) return { changes: patches, waitingFor };
+  const stranded = new Set(waitingFor.map(task => task.path));
+  const held = new Set(connectedComponents([...bars.keys()], adjacency)
+    .filter(component => component.some(path => stranded.has(path))).flat());
+  return { changes: patches.filter(({ patch }) => !held.has(patch.path)), waitingFor };
 }
 
 /** A dependency proposed for removal, to break a cycle. */

@@ -7,7 +7,7 @@ import { readPalette } from '../src/render/theme';
 import { addDays } from '../src/model/dates';
 
 const start = new Date(2027, 0, 6).getTime();
-const load = { days: new Map([[start, 515]]), capacity: 480, peakMinutes: 515 };
+const load = { days: new Map([[start, 515]]), capacity: 480, peakMinutes: 515, unallocatedMinutes: 0, excessMinutes: 0 };
 
 describe('planned time', () => {
   it('shows hours, minutes and short estimates split between days', () => {

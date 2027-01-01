@@ -46,6 +46,7 @@ src/
   data/
     normalize.ts        Raw frontmatter -> GanttTask. Pure.
     calendar-note.ts    Validate a selected calendar from the cache or CLI reader.
+    task-calendars.ts   Which calendar each task follows, and why one is unsettled.
     adapter-vault.ts    Reads from the metadata cache.
     adapter-bases.ts    Reads from Bases query results.
 
@@ -72,6 +73,9 @@ src/
   render/               Pure geometry plus one canvas painter.
     timescale.ts        Time <-> pixels, ruler ticks.
     working-axis.ts     Map collapsed closed periods to shared coordinates.
+    closures.ts         Closed time per row, shared between rows on one calendar.
+    calendar-label.ts   A task's calendar and its source in words.
+    handoff.ts          Why a linked task waits, and its first usable time.
     layout.ts           Tasks -> rows; virtualization.
     canvas.ts           The painter, hit-testing, edge routing.
     theme.ts            Obsidian CSS variables -> a concrete palette.
@@ -97,6 +101,7 @@ src/
     proposal.ts         Proposal parsing and reference resolution.
     simulate.ts         Apply a proposal to an in-memory copy. Writes nothing.
     diff.ts             Before/after: errors, regressions, improvements.
+    basis.ts            What a plan was checked against, and whether it still holds.
     autoschedule.ts     Lay out a schedule forward, backward, or levelled.
 
 scripts/cli/            Node only. Never imported by the plugin bundle.
@@ -129,6 +134,24 @@ vault on its own. When `apply` writes, it writes the very simulation whose conse
 The MCP server re-reads the vault on every call. A cache would be faster and would
 eventually answer from a plan that no longer exists on disk, which is the one failure
 this whole design exists to prevent. Reading 1361 notes costs about 0.2 seconds.
+
+### A plan is only good for the calendars it was checked on
+
+A proposal names dates, but calendar notes decide how much work fits between them, and
+anyone can edit those before the plan is applied. While tasks follow their own calendars,
+an evaluation therefore produces a `basis`: for each task it places, the calendar's hours,
+the start, the end and the working time, plus the conflicts left on them. `schedule` puts
+it in the proposal and `tng validate --out` saves it. The MCP server also remembers the
+last check of each proposal in the session, only to compare with it.
+
+Applying evaluates the vault again. If a task would start, finish or hold work differently,
+or a new conflict appears, the plan is refused and the differences are listed. A calendar
+that changed without moving anything is only mentioned. The chart does the same after its
+confirmation dialog, by comparing the hours before and after the question. Undo proposals
+carry no basis, because they put saved values back whatever the calendars say now.
+
+One evaluation uses one instant throughout. A task without dates is drawn at today, and
+midnight must not look like a change.
 
 ## The data pipeline
 
@@ -216,6 +239,25 @@ and a median float of 0.
 A task with no dependencies is never critical: trivially so in a network of one, which
 is noise rather than information.
 
+### A handoff counts on the receiving calendar
+
+A task's duration and float use its own calendar. A lead or lag uses the calendar of the
+task that waits, in both passes and in the conflict check. With one calendar, Monday's
+close and Tuesday's opening are the same moment of work. With two, another task may be
+open between them, so a component that mixes calendars follows three extra rules:
+
+- A start or finish sits inside the task's own hours. A first task planned outside them
+  counts from its next opening. Its saved date is untouched.
+- Each result is checked against its links. When closed time breaks one, the task moves
+  by a minute, as `placeWork` callers already do. A finish that waits for 17:00 on a
+  day that opens at 18:00 lands at 18:01.
+- `latestBound` lets a predecessor run on while the receiving team is shut, because a
+  lead does not count down in closed time. `backwardBound` would stop at their close.
+
+A component on a single calendar skips all three and keeps its earlier results. Free
+float runs the same reverse step against the successors' early dates. `handoff` puts
+the calendar and first usable time into words for the dependency inspector.
+
 ### Two different questions about the schedule
 
 The CPM passes answer *what does the dependency network imply*. The violation check
@@ -241,12 +283,56 @@ ordinary slack as an error.
 overlaps and empty weeks. `workWindows` resolves local shift boundaries into
 intervals of actual elapsed time, including clock changes. Walks are bounded.
 
-The active calendar comes from local settings or one validated Markdown note.
+The vault default comes from local settings or one validated Markdown note.
 The resolved note lives under a symbol on the in-memory settings object so
 JSON persistence retains only the source choice, path and local preferences.
 If the note fails validation, the plugin blocks writes and labels the local
 fallback. The headless tools fail the request. The two readers share the same
 calendar parser. They never treat a calendar as a task.
+
+### A task has one calendar, or a reason it does not
+
+`TaskCalendars` picks a calendar while a task is being normalized, before anything
+filters or groups it. The task's own link wins, then its projects, then the vault
+default. The plugin, Bases and headless readers share it, so a task in two project rows
+has one answer. While the feature is off, `task.calendar` is absent.
+
+Dependency links may settle for the nearest note with a matching name. Calendar links
+may not, because a guess would choose the hours a task is scheduled in. A broken or
+ambiguous link, or projects that disagree, returns the default with a `problem`. The
+default is then only for drawing. `automaticExclusions` keeps those tasks out of
+cascades, repairs and levelling, and `autoschedule` also leaves whatever it would place
+from them. `calendarNeeded` refuses a move that would save a date worked out from the
+fallback. A task with both dates saved can still be dragged.
+
+Calendar sources and the file name index are cached. An edit drops that source and the
+index. Renames, deletions and settings changes drop everything. Pointer movement never looks anything up.
+
+Bars, durations and baseline variance use the task's own calendar through `calendarOf`.
+A change of calendar can move an inferred end or the opening of an all-day date on the
+chart. It never rewrites a saved date. Moves, cascades, repairs and generated plans
+place each task on its own calendar too. `workingDayScheduling` only covers the vault
+default. A push always keeps a task that has its own calendar inside that calendar's hours.
+
+Capacity spreads each estimate over the open hours of its own task, then adds the days up
+per person, so one daily limit covers work from every project. An estimate with no open
+hours between its dates is reported as unallocated. One that is longer than its open hours
+still counts in full, and the part that does not fit is reported beside it. Neither figure
+appears while assignments are off.
+
+### Rows differ, the date axis does not
+
+An instant has one x coordinate on every row. `Timescale.calendars` holds every calendar
+followed by the tasks that pass the filters, including those inside collapsed groups, so
+folding a group or dragging a bar cannot shift the ruler. The ruler marks a day closed,
+and **Working hours only** hides time, when all of those calendars are closed. It names
+a holiday when they all have it.
+
+`Closures` shades each row from its own calendar. Rows on the same calendar share one
+list of bands, and canvas and SVG draw neighbouring rows with that list as one block. A
+group whose tasks follow several calendars shades only the time they are all closed.
+While a task's calendar is unsettled the chart keeps the full day, because collapsing
+could hide hours that task works.
 
 ### Group moves operate on unique task paths
 
@@ -254,12 +340,17 @@ Each chart keeps its own selection. Rebuilding the rows drops paths that no long
 have a selectable row. Scrolling only changes the painted slice and keeps the
 selection intact. Two rows for the same note share a single selection entry.
 
-`planMove` resolves a common day or minute offset at the anchor task. The
+`planMove` resolves a common day or minute offset at the anchor task. With snapping on,
+it counts that offset on the anchor's calendar and spends it on each task's own. The
 controller uses its preview for confirmation and the final write. With automatic
 cascading enabled, `planCascade` seeds all explicit moves before visiting successors
-in topological order. This keeps selected tasks together and gives each unselected
-successor the largest required shift across its moved predecessors. The writer
-receives a single batch for confirmation and undo.
+in topological order. This keeps selected tasks together. A successor moves only when a
+moved predecessor requires it, and then clears its other incoming links as well. The
+writer receives a single batch for confirmation and undo.
+
+Nothing may push a task whose calendar is unresolved. If a batch would have to,
+`planCascade` refuses it. `planConflictFixes` holds back that linked group, repairs the
+others and returns the tasks it is waiting for.
 
 ### Dependency arrows follow the same paths for drawing and inspection
 
@@ -304,6 +395,13 @@ run belongs to `planConflictFixes`, and fixing it here would mean a click labell
 "level resources" rewrote dates about something else. On the reference vault that
 distinction is the difference between moving 45 tasks and moving 11.
 
+A move has to leave the plan better off. A task goes to a day its own calendar is open,
+because work parked on a closed day only drops out of the count. If a push runs into a
+successor that cannot follow, such as a milestone or a task without a settled calendar,
+that round is taken back and the tasks behind it are held. The loop stops after a fixed
+number of rounds. With assigned calendars the lightest round is kept, so linked tasks that
+chase each other do not drift for months. The days still over the limit are always stated.
+
 Every patch is built against the task's **original** bar with a cumulative day delta,
 never composed from intermediate ones, or `inverse` would restore a position that never
 existed and undo would land somewhere the user has never seen.
@@ -327,6 +425,11 @@ inclusive `due` as its close. The default scheduler uses whole working days.
 When `workingDayScheduling` is on, `placeWork` can place timed endpoints within
 shifts. It still respects date-only endpoints. A date-only Tuesday finish
 must clear Tuesday's closing time before its finish-to-start successor begins.
+
+`autoschedule` therefore reads each proposed date back through `computeBar` and checks
+the links against that bar. If rounding broke one, it tries the next opening, or the
+previous one when it plans backwards. The span carries the dates that passed, and the
+proposal writes those.
 
 For the same reason `autoschedule` takes a task's duration from the working length of
 its **current bar**, exactly as `computeSchedule` does, rather than from `timeEstimate`.

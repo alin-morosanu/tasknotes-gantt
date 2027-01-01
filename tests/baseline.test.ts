@@ -4,6 +4,7 @@ import { DEFAULT_CALENDAR } from '../src/model/calendar';
 import { parseTaskDate } from '../src/model/dates';
 import { computeBar, type GeometryOptions } from '../src/model/geometry';
 import {
+  baselineExtent,
   computeVariance,
   DEFAULT_BASELINE_FIELDS,
   planBaseline,
@@ -12,6 +13,7 @@ import {
   summariseSlippage
 } from '../src/model/baseline';
 import { makeTask as task } from './fixtures/build';
+import { shop, studio } from './fixtures/teams';
 
 const at = (s: string) => parseTaskDate(s)!.ms;
 const cal = DEFAULT_CALENDAR;
@@ -175,5 +177,35 @@ describe('summariseSlippage', () => {
     const summary = summariseSlippage([t], bars, cal);
     expect(summary.baselined).toBe(0);
     expect(summary.worstPath).toBeNull();
+  });
+});
+
+describe('variance on different calendars', () => {
+  // Agreed for Friday 8 January, now finishing on Saturday 9 January.
+  const late = (calendar: typeof studio, name: string) => ({
+    ...baselined('2027-01-08', '2027-01-09', '2027-01-08', '2027-01-08'), path: name, calendar
+  });
+  const bars = (...tasks: ReturnType<typeof late>[]) =>
+    new Map(tasks.map(t => [t.path, computeBar(t, geometry)] as [TaskPath, Bar]));
+
+  it('counts a Saturday for the workshop and not for the studio', () => {
+    for (const [calendar, days] of [[shop, 1], [studio, 0]] as const) {
+      const t = late(calendar, 'T');
+      const variance = computeVariance(computeBar(t, geometry), readBaseline(t)!, calendar.calendar);
+      expect(variance).toMatchObject({ startDays: 0, endDays: days, slipped: days > 0 });
+    }
+  });
+
+  it('leaves the saved baseline and its marker where they were', () => {
+    const [a, b] = [readBaseline(late(shop, 'A'))!, readBaseline(late(studio, 'B'))!];
+    expect(a).toEqual(b);
+    expect(baselineExtent(a, true)).toEqual({ startMs: at('2027-01-08'), endMs: at('2027-01-09') });
+  });
+
+  it('summarises each task on its own calendar', () => {
+    const tasks = [late(shop, 'Cut'), late(studio, 'Draw')];
+    expect(summariseSlippage(tasks, bars(...tasks), cal)).toMatchObject({
+      baselined: 2, slipped: 1, onPlan: 1, worstDays: 1, worstPath: 'Cut'
+    });
   });
 });

@@ -98,7 +98,7 @@ describe('dependency warnings', () => {
     expect(banner?.action?.label).toBe('Reschedule 1 task');
     expect(apply).not.toHaveBeenCalled();
     banner?.action?.onClick();
-    expect(apply).toHaveBeenCalledWith(planConflictFixes(f));
+    expect(apply).toHaveBeenCalledWith(planConflictFixes(f).changes);
   });
 
   it('does not propose hidden archived work as part of an open task repair', () => {
@@ -107,7 +107,7 @@ describe('dependency warnings', () => {
     ], [edge('a', 'archive'), edge('archive', 'work')]);
     const conflicts = openConflicts(violationsAfter(f, []), f.tasks);
     expect([...conflicts.keys()]).toEqual(['work']);
-    expect(planConflictFixes(f).map(({ patch }) => patch.path)).toEqual(['work']);
+    expect(planConflictFixes(f).changes.map(({ patch }) => patch.path)).toEqual(['work']);
   });
 
   it('shows up to three distinct examples even when one task has several conflicts', () => {
@@ -131,7 +131,7 @@ describe('dependency warnings', () => {
       ['inverted', '2026-04-14', day],
       ['malformed', day, day, { due: null, invalidDates: { due: true } }]
     ], [edge('a', 'deadline'), edge('a', 'inverted'), edge('a', 'malformed')]);
-    expect(planConflictFixes(f)).toEqual([]);
+    expect(planConflictFixes(f).changes).toEqual([]);
     const conflicts = openConflicts(violationsAfter(f, []), f.tasks);
     const banner = conflictBanner(conflicts, { plan: () => planConflictFixes(f), apply: vi.fn() });
     expect(banner?.message).toContain('3 open tasks have dependency conflicts.');
@@ -150,7 +150,7 @@ describe('dependency warnings', () => {
     expect(banner?.message).toContain('1 task needs manual review.');
     expect(banner?.action?.label).toBe('Reschedule 2 tasks');
     banner?.action?.onClick();
-    const changes = planConflictFixes(f);
+    const changes = planConflictFixes(f).changes;
     expect(changes.map(({ patch }) => patch.path)).toEqual(['work', 'next']);
     expect(apply).toHaveBeenCalledWith(changes);
   });
@@ -177,7 +177,7 @@ describe('planConflictFixes', () => {
       ],
       [edge('a', 'b')]
     );
-    expect(planConflictFixes(f)).toEqual([]);
+    expect(planConflictFixes(f).changes).toEqual([]);
   });
 
   it('pushes a successor scheduled before its predecessor finishes', () => {
@@ -188,7 +188,7 @@ describe('planConflictFixes', () => {
       ],
       [edge('a', 'b')]
     );
-    const patches = planConflictFixes(f);
+    const patches = planConflictFixes(f).changes;
     expect(patches).toHaveLength(1);
     expect(patches[0]?.patch.path).toBe('b');
     expect(violationsAfter(f, patches)).toEqual([]);
@@ -204,7 +204,7 @@ describe('planConflictFixes', () => {
     );
     // The conflict is that b starts too early, so a must not be dragged backwards to
     // meet it — that would rewrite a date nobody complained about.
-    expect(planConflictFixes(f).map((p) => p.patch.path)).not.toContain('a');
+    expect(planConflictFixes(f).changes.map((p) => p.patch.path)).not.toContain('a');
   });
 
   it('preserves the task’s duration rather than squashing it', () => {
@@ -215,7 +215,7 @@ describe('planConflictFixes', () => {
       ],
       [edge('a', 'b')]
     );
-    const patch = planConflictFixes(f)[0]?.patch;
+    const patch = planConflictFixes(f).changes[0]?.patch;
     // Both ends move, so the span is unchanged.
     expect(patch?.scheduled).toBeDefined();
     expect(patch?.due).toBeDefined();
@@ -230,7 +230,7 @@ describe('planConflictFixes', () => {
       ],
       [edge('a', 'b'), edge('b', 'c')]
     );
-    const patches = planConflictFixes(f);
+    const patches = planConflictFixes(f).changes;
     expect(patches.map((p) => p.patch.path)).toEqual(['b', 'c']);
     expect(violationsAfter(f, patches)).toEqual([]);
   });
@@ -244,7 +244,7 @@ describe('planConflictFixes', () => {
       ],
       [edge('early', 'succ'), edge('late', 'succ')]
     );
-    expect(violationsAfter(f, planConflictFixes(f))).toEqual([]);
+    expect(violationsAfter(f, planConflictFixes(f).changes)).toEqual([]);
   });
 
   it('respects a lag on the edge', () => {
@@ -256,7 +256,7 @@ describe('planConflictFixes', () => {
       // Two working days must pass between a finishing and b starting.
       [edge('a', 'b', 'FINISHTOSTART', 960)]
     );
-    const patches = planConflictFixes(f);
+    const patches = planConflictFixes(f).changes;
     expect(patches).toHaveLength(1);
     expect(violationsAfter(f, patches)).toEqual([]);
   });
@@ -270,7 +270,7 @@ describe('planConflictFixes', () => {
         ],
         [edge('a', 'b', reltype)]
       );
-      expect(violationsAfter(f, planConflictFixes(f))).toEqual([]);
+      expect(violationsAfter(f, planConflictFixes(f).changes)).toEqual([]);
     }
   });
 
@@ -282,7 +282,7 @@ describe('planConflictFixes', () => {
       ],
       [edge('a', 'b'), edge('b', 'a')]
     );
-    expect(planConflictFixes(f)).toEqual([]);
+    expect(planConflictFixes(f).changes).toEqual([]);
   });
 
   it('leaves every patch reversible', () => {
@@ -293,7 +293,7 @@ describe('planConflictFixes', () => {
       ],
       [edge('a', 'b')]
     );
-    const patch = planConflictFixes(f)[0];
+    const patch = planConflictFixes(f).changes[0];
     expect(patch?.inverse.scheduled).toBe('2026-04-13');
     expect(patch?.inverse.due).toBe('2026-04-14');
     expect(patch?.description).toContain('b');
@@ -310,7 +310,7 @@ describe('planConflictFixes', () => {
       ],
       [edge('a', 'b'), edge('b', 'c'), edge('a', 'd'), edge('c', 'e'), edge('d', 'e')]
     );
-    expect(violationsAfter(f, planConflictFixes(f))).toEqual([]);
+    expect(violationsAfter(f, planConflictFixes(f).changes)).toEqual([]);
   });
 });
 

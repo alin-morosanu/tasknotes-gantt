@@ -10,7 +10,7 @@ import { at, calendar, geometry, work } from './fixtures/workshop';
 
 const holiday = at('2027-01-01');
 const saturday = at('2027-01-02');
-const scale = createTimescale(saturday, 'hour', undefined, calendar);
+const scale = createTimescale(saturday, 'hour', undefined, [calendar]);
 const task = work('Review', '2027-01-02T12:00', null, { timeEstimate: 120 });
 const bar = computeBar(task, { ...geometry, hourly: true });
 function svg(timeline: Timescale, days: number, todayMs = 0) {
@@ -24,7 +24,7 @@ function svg(timeline: Timescale, days: number, todayMs = 0) {
 
 describe('closed time', () => {
   it.each(['day', 'week', 'month'] as const)('shades Friday and Sunday but leaves Saturday open in %s', zoom => {
-    const timeline = createTimescale(holiday, zoom, undefined, calendar);
+    const timeline = createTimescale(holiday, zoom, undefined, [calendar]);
     const bands = nonWorkingBands(timeline, 0, 3 * timeline.pxPerDay);
     expect(bands.map(band => band.label)).toEqual(['Fri 1 Jan 2027 · New Year', 'Sun 3 Jan 2027 · Day off']);
     expect(bands.map(band => band.x)).toEqual([0, timeline.pxPerDay * 2]);
@@ -36,7 +36,7 @@ describe('closed time', () => {
 
   it('uses generic names for unnamed holidays and only shades a closed date once', () => {
     const cal = { ...calendar, holidays: new Set(['2027-01-03']) };
-    const timeline = createTimescale(holiday, 'day', undefined, cal);
+    const timeline = createTimescale(holiday, 'day', undefined, [cal]);
     const bands = nonWorkingBands(timeline, 0, 3 * timeline.pxPerDay);
     expect(bands).toHaveLength(1);
     expect(bands[0]).toMatchObject({ holiday: true, label: 'Sun 3 Jan 2027 · Day off' });
@@ -46,9 +46,9 @@ describe('closed time', () => {
 
   it('keeps named days off at quarter scale and escapes XML in holiday names', () => {
     const cal = { ...calendar, holidayNames: new Map([['2027-01-01', 'Tea & <rest>']]) };
-    const timeline = createTimescale(holiday, 'quarter', undefined, cal);
+    const timeline = createTimescale(holiday, 'quarter', undefined, [cal]);
     expect(nonWorkingBands(timeline, 0, 900)).toHaveLength(1);
-    const hour = createTimescale(holiday, 'hour', undefined, cal);
+    const hour = createTimescale(holiday, 'hour', undefined, [cal]);
     expect(majorTicks(hour, 0, 120)[0]?.label).toContain('Tea & <rest>');
     const output = svg(hour, 1);
     expect(output).not.toContain('<rest>');
@@ -78,7 +78,7 @@ describe('closed time', () => {
 
   it('uses real local midnight boundaries across the clock change', () => {
     const sunday = at('2027-03-28');
-    const spring = createTimescale(sunday, 'hour', undefined, calendar);
+    const spring = createTimescale(sunday, 'hour', undefined, [calendar]);
     const width = xOf(spring, at('2027-03-29'));
     expect(nonWorkingBands(spring, 0, width).map(b => b.width)).toEqual([width]);
   });

@@ -16,8 +16,10 @@ import { GanttSettingTab } from './settings/settings-tab';
 import { BaselineWriter } from './bridge/frontmatter';
 import { planBaseline, planClearBaseline, summariseSlippage } from './model/baseline';
 import { computeBars } from './model/geometry';
+import { calendarOf, type WorkingCalendar } from './model/calendar';
 import { calendarFrom, localCalendarFrom, NOTE_CALENDAR } from './settings/defaults';
 import { readCalendarNote, type CalendarNote } from './data/calendar-note';
+import { renameCalendarPaths, TaskCalendars } from './data/task-calendars';
 import releases from '../CHANGELOG.md';
 import { updateNotes, type Release } from './model/changelog';
 import { ChangelogModal } from './ui/changelog';
@@ -36,6 +38,11 @@ export default class TaskNotesGanttPlugin extends Plugin {
   settings: GanttSettings = { ...DEFAULT_SETTINGS };
 
   calendarProblem: string | null = null;
+  readonly calendars = new TaskCalendars({
+    settings: () => this.settings,
+    paths: () => this.app.vault.getMarkdownFiles().map(file => file.path),
+    read: path => this.previewCalendar(path)
+  });
   private unloaded = false;
   private events: TaskNotesEvents | null = null;
   private changelog?: ChangelogModal;
@@ -56,14 +63,13 @@ export default class TaskNotesGanttPlugin extends Plugin {
 
     if (this.unloaded) return;
     this.bridge = new TaskNotesBridge(this.app, this.manifest.version);
-    this.vaultAdapter = new VaultAdapter(this.app, this.bridge.catalog, this.bridge.resolveLink,
-      () => this.settings.calendarSource === 'note' ? this.settings.calendarNote : undefined);
+    this.vaultAdapter = new VaultAdapter(this.app, this.bridge.catalog, this.bridge.resolveLink, this.calendars);
     this.syncCalendar();
     this.writer = new GanttWriter({
       bridge: this.bridge,
       isSafeMode: () => this.settings.safeMode,
       calendarProblem: () => this.calendarProblem,
-      dateOptions: () => ({ calendar: calendarFrom(this.settings), dueDateInclusive: this.settings.dueDateInclusive }),
+      dateOptions: path => ({ calendar: this.calendarFor(path), dueDateInclusive: this.settings.dueDateInclusive }),
       confirmThreshold: () => this.settings.confirmThreshold,
       confirm: (label, descriptions) => confirmChanges(this.app, label, descriptions)
     });
@@ -232,7 +238,13 @@ export default class TaskNotesGanttPlugin extends Plugin {
   private async setBaseline(): Promise<void> {
     await this.ready;
     if (this.unloaded) return;
-    const tasks = this.readTasks().filter((t) => !t.archived);
+    const current = this.readTasks().filter((t) => !t.archived);
+    // A baseline can record dates the calendar worked out. Leave a task alone until its
+    // calendar is settled, so a fallback never becomes what was agreed.
+    const tasks = current.filter((t) => !t.calendar?.problem);
+    if (tasks.length < current.length) {
+      new Notice(`TaskNotes Gantt Planner: no baseline for ${current.length - tasks.length} tasks that need a calendar.`);
+    }
     const bars = computeBars(tasks, {
       calendar: calendarFrom(this.settings),
       dueDateInclusive: this.settings.dueDateInclusive,
@@ -330,7 +342,14 @@ export default class TaskNotesGanttPlugin extends Plugin {
     });
   }
 
+  /** An all-day date starts and ends with the task's own working day. */
+  private calendarFor(path: string): WorkingCalendar {
+    const file = this.settings.taskCalendars ? this.app.vault.getFileByPath(path) : null;
+    return calendarOf((file && this.vaultAdapter.readTask(file)) ?? undefined, calendarFrom(this.settings));
+  }
+
   private syncCalendar(): void {
+    this.calendars.clear();
     this.calendarProblem = null;
     this.settings[NOTE_CALENDAR] = undefined;
     if (this.settings.calendarSource !== 'note') return;
@@ -342,23 +361,30 @@ export default class TaskNotesGanttPlugin extends Plugin {
     }
   }
 
-  /** Only look up the selected calendar when it changes. Keep its exact path across renames. */
+  /** Only look up a calendar again when it changes. Keep assignments across renames. */
   private registerVaultListeners(): void {
     const onChange = (file: { path: string }) => {
       if (this.settings.calendarSource === 'note' && file.path === this.settings.calendarNote) this.syncCalendar();
+      else this.calendars.forget(file.path);
       this.refreshViews();
     };
+    // A folder can take several calendars with it, so drop everything that was cached.
+    const onMove = (file: { path: string }) => {
+      this.calendars.clear();
+      onChange(file);
+    };
     this.registerEvent(this.app.metadataCache.on('changed', onChange));
-    this.registerEvent(this.app.vault.on('delete', onChange));
+    this.registerEvent(this.app.vault.on('delete', onMove));
     this.registerEvent(this.app.metadataCache.on('resolved', () => {
-      if (!this.calendarProblem) return;
-      this.syncCalendar();
-      if (!this.calendarProblem) this.refreshAllViews();
+      let recovered = this.calendars.recover();
+      if (this.calendarProblem) {
+        this.syncCalendar();
+        recovered ||= !this.calendarProblem;
+      }
+      if (recovered) this.refreshAllViews();
     }));
     this.registerEvent(this.app.vault.on('rename', (file, oldPath) => {
-      const path = this.settings.calendarNote;
-      if (path && (oldPath === path || path.startsWith(oldPath + '/'))) {
-        this.settings.calendarNote = file.path + path.slice(oldPath.length);
+      if (renameCalendarPaths(this.settings, oldPath, file.path)) {
         // The metadata cache still has the old key during a rename event. Temporarily
         // block writes, then resolve again after Obsidian finishes moving the cache.
         void this.saveSettings().catch(() => {
@@ -371,7 +397,7 @@ export default class TaskNotesGanttPlugin extends Plugin {
         });
         return;
       }
-      onChange(file);
+      onMove(file);
     }));
   }
 

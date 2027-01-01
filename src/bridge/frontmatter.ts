@@ -22,24 +22,42 @@ export interface FrontmatterWriterHost {
   confirm: (label: string, descriptions: string[]) => Promise<boolean>;
 }
 
-/** Settings can repair one legacy name at a time. Writes always validate both. */
-export function baselineFieldError(
-  fields: BaselineFields, catalog: TaskNotesCatalog, editing?: keyof BaselineFields
-): string | null {
-  const names = editing ? [fields[editing]] : [fields.start, fields.end];
-  if (names.some((name) => !name || name !== name.trim() ||
-    /[:#[\]{}]/.test(name) || Array.from(name).some((ch) => ch.charCodeAt(0) < 32))) {
-    return 'Choose two non-empty, plain property names for baselines.';
-  }
-  const key = (name: string) => name.normalize().toLowerCase();
-  if (key(fields.start) === key(fields.end)) return 'Use different start and end properties.';
-  const reserved = new Set([
+const key = (name: string) => name.normalize().toLowerCase();
+
+function plainName(name: string): boolean {
+  return name !== '' && name === name.trim() && !/[:#[\]{}]/.test(name) &&
+    Array.from(name).every((ch) => ch.charCodeAt(0) >= 32);
+}
+
+/** Properties with a meaning of their own, to TaskNotes, Obsidian or this plugin. */
+function reservedNames(catalog: TaskNotesCatalog, more: readonly string[]): Set<string> {
+  return new Set([
     ...Object.keys(DEFAULT_FIELD_MAPPING), ...Object.values(DEFAULT_FIELD_MAPPING),
     ...Object.keys(catalog.fieldMapping), ...Object.values(catalog.fieldMapping),
-    ...catalog.userFields.map((field) => field.key), catalog.identification.propertyName,
+    catalog.identification.propertyName,
     'tags', 'tag', 'aliases', 'alias', 'cssclasses', 'cssclass', 'position',
-    'ganttMilestone', '__proto__', 'prototype', 'constructor'
+    'ganttMilestone', '__proto__', 'prototype', 'constructor', ...more
   ].map(key));
+}
+
+/** The property is only read, so a TaskNotes user field is welcome here. */
+export function calendarFieldError(
+  name: string, catalog: TaskNotesCatalog, baselines: BaselineFields
+): string | null {
+  if (!name) return null;
+  if (!plainName(name)) return 'Choose a plain property name for task calendars, or leave it empty.';
+  return reservedNames(catalog, ['tngantt', baselines.start, baselines.end]).has(key(name))
+    ? `The property “${name}” is reserved. Choose a different calendar property.` : null;
+}
+
+/** Settings can repair one legacy name at a time. Writes always validate both. */
+export function baselineFieldError(
+  fields: BaselineFields, catalog: TaskNotesCatalog, editing?: keyof BaselineFields, calendarField = ''
+): string | null {
+  const names = editing ? [fields[editing]] : [fields.start, fields.end];
+  if (!names.every(plainName)) return 'Choose two non-empty, plain property names for baselines.';
+  if (key(fields.start) === key(fields.end)) return 'Use different start and end properties.';
+  const reserved = reservedNames(catalog, [...catalog.userFields.map((field) => field.key), calendarField]);
   const collision = names.find((name) => reserved.has(key(name)));
   return collision ? 'The property “' + collision + '” is reserved. Choose a different baseline property.' : null;
 }

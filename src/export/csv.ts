@@ -2,7 +2,8 @@ import type { Bar, GanttTask, ScheduleNode, TaskPath } from '../types';
 import type { Row } from '../render/layout';
 import { formatTaskDate, startOfDay } from '../model/dates';
 import { barDurationDays } from '../model/geometry';
-import type { WorkingCalendar } from '../model/calendar';
+import { calendarOf, minutesPerDay, normalizeCalendar, type WorkingCalendar } from '../model/calendar';
+import { calendarSource } from '../render/calendar-label';
 import type { Variance } from '../model/baseline';
 
 /**
@@ -13,10 +14,10 @@ import type { Variance } from '../model/baseline';
  */
 
 export interface CsvOptions {
+  /** The vault default. Tasks with their own calendar are measured on that. */
   calendar: WorkingCalendar;
   scheduleFor: (path: TaskPath) => ScheduleNode | null;
   varianceFor: (path: TaskPath) => Variance | null;
-  minutesPerDay: number;
 }
 
 /** Quote a field for CSV, doubling any embedded quotes. */
@@ -61,7 +62,9 @@ export function exportCsv(
   bars: ReadonlyMap<TaskPath, Bar>,
   options: CsvOptions
 ): string {
-  const lines: string[] = [HEADERS.map(csvField).join(',')];
+  // Two working days can differ in length, so say which calendar a row was counted on.
+  const assigned = rows.some((row) => row.task?.calendar);
+  const lines: string[] = [[...HEADERS, ...(assigned ? ['Calendar', 'Calendar source'] : [])].map(csvField).join(',')];
   let group = '';
 
   for (const row of rows) {
@@ -75,6 +78,7 @@ export function exportCsv(
     const bar = bars.get(task.path);
     const node = options.scheduleFor(task.path);
     const variance = options.varianceFor(task.path);
+    const own = normalizeCalendar(calendarOf(task, options.calendar));
 
     lines.push(
       [
@@ -89,15 +93,16 @@ export function exportCsv(
         task.scheduled === null ? 'yes' : 'no',
         bar ? dateCell(bar.endMs) : '',
         task.due === null ? 'yes' : 'no',
-        bar ? barDurationDays(bar, options.calendar).toFixed(2) : '',
+        bar ? barDurationDays(bar, own).toFixed(2) : '',
         task.timeEstimate ?? '',
         task.progress === null ? '' : Math.round(task.progress * 100),
-        node ? (node.totalFloat / options.minutesPerDay).toFixed(2) : '',
+        node ? (node.totalFloat / minutesPerDay(own)).toFixed(2) : '',
         node ? (node.critical ? 'yes' : 'no') : '',
         (task.extra['ganttBaselineStart'] as string) ?? '',
         (task.extra['ganttBaselineEnd'] as string) ?? '',
         variance ? variance.endDays.toFixed(2) : '',
-        task.dependencies.map((d) => d.uid).join('; ')
+        task.dependencies.map((d) => d.uid).join('; '),
+        ...(assigned ? [task.calendar?.name, task.calendar && calendarSource(task.calendar)] : [])
       ]
         .map(csvField)
         .join(',')

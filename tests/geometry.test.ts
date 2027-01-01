@@ -10,6 +10,7 @@ import {
   type GeometryOptions
 } from '../src/model/geometry';
 import { makeTask as task } from './fixtures/build';
+import { evenings, shop, studio } from './fixtures/teams';
 
 const at = (s: string) => parseTaskDate(s)!.ms;
 const show = (ms: number) => {
@@ -228,5 +229,48 @@ describe('boundsOf', () => {
 
   it('returns null when there is nothing to bound', () => {
     expect(boundsOf([])).toBeNull();
+  });
+});
+
+describe('computeBar on a task with its own calendar', () => {
+  const bar = (calendar: typeof studio, scheduled: string | null, due: string | null, timeEstimate: number | null = 240) =>
+    computeBar(task({ scheduled: parseTaskDate(scheduled), due: parseTaskDate(due), timeEstimate, calendar }), options);
+  const span = (...args: Parameters<typeof bar>) => {
+    const { startMs, endMs } = bar(...args);
+    return [show(startMs), show(endMs)];
+  };
+
+  it('infers a missing end from the hours that task keeps', () => {
+    expect(span(studio, '2027-01-04T18:00', null)).toEqual(['2027-01-04 18:00', '2027-01-05 13:00']);
+    expect(span(evenings, '2027-01-04T18:00', null)).toEqual(['2027-01-04 18:00', '2027-01-05 19:00']);
+    // No estimate uses the default length. It is still only a drawing.
+    expect(span(evenings, '2027-01-04T18:00', null, null)).toEqual(['2027-01-04 18:00', '2027-01-06 20:00']);
+  });
+
+  it('infers a missing start, and places undated work, the same way', () => {
+    expect(span(evenings, null, '2027-01-05')).toEqual(['2027-01-04 20:00', '2027-01-05 21:00']);
+    expect(span(shop, null, '2027-01-04', 960)).toEqual(['2027-01-02 09:00', '2027-01-04 17:00']);
+    expect(span(studio, null, '2027-01-04', 960)).toEqual(['2026-12-31 09:00', '2027-01-04 17:00']);
+    expect(span(evenings, null, null)).toEqual(['2026-04-13 18:00', '2026-04-14 19:00']);
+  });
+
+  it('starts and ends an all-day date with that task’s working day', () => {
+    expect(span(studio, '2027-01-04', '2027-01-04')).toEqual(['2027-01-04 09:00', '2027-01-04 17:00']);
+    expect(span(evenings, '2027-01-04', '2027-01-04')).toEqual(['2027-01-04 18:00', '2027-01-04 21:00']);
+    // An evening task that is due at 17:00 on its first day has not started yet.
+    expect(bar(studio, '2027-01-04', '2027-01-04T17:00').kind).toBe('planned');
+    expect(bar(evenings, '2027-01-04', '2027-01-04T17:00').kind).toBe('invalid');
+  });
+
+  it('never moves a time the author wrote', () => {
+    for (const calendar of [studio, shop, evenings]) {
+      expect(span(calendar, '2027-01-02T07:15', '2027-01-03T23:45')).toEqual(['2027-01-02 07:15', '2027-01-03 23:45']);
+    }
+  });
+
+  it('counts a working Saturday only for the calendar that works it', () => {
+    const friday = ['2027-01-08', '2027-01-09'] as const;
+    expect(barDurationDays(bar(shop, ...friday), shop.calendar)).toBe(2);
+    expect(barDurationDays(bar(studio, ...friday), studio.calendar)).toBe(1);
   });
 });

@@ -1,11 +1,13 @@
 import type { Bar, GanttTask, TaskPath } from '../types';
 import { addDays, formatEditTime, formatTaskDate, parseTaskDate, startOfDay } from './dates';
-import { addWorkMinutes, startOfWorkday, workMinutesBetween, workWindows, type WorkingCalendar } from './calendar';
+import {
+  addWorkMinutes, calendarOf, startOfWorkday, workMinutesBetween, workWindows, type WorkingCalendar
+} from './calendar';
 import { dueDay, placeWork } from './placement';
 import { isMilestone } from './geometry';
 import { minutePlanner, type EditStep } from './minute-move';
 import {
-  barAfterPatch, planCascade, planDrag, reversible,
+  barAfterPatch, calendarNeeded, planCascade, planDrag, reversible,
   type DragMode, type PushContext, type ReversiblePatch, type TaskDatePatch
 } from './reschedule';
 
@@ -70,7 +72,7 @@ function anchorTime(task: GanttTask, bar: Bar, mode: DragMode): number {
 function snappedDay(
   task: GanttTask, bar: Bar, mode: DragMode, count: number, context: MoveContext
 ): ReversiblePatch | null {
-  const cal = context.calendar;
+  const cal = calendarOf(task, context.calendar);
   const milestone = isMilestone(task);
   if (milestone && mode !== 'move') return null;
   const shift = (ms: number) => shiftDate(cal, ms, count);
@@ -139,11 +141,21 @@ export function planMove(request: MoveRequest, context: MoveContext): MovePlan {
       if (bars.get(path)?.kind === 'invalid') {
         return { ...empty, problem: `${tasks.get(path)?.title ?? path} finishes before it starts. Correct its dates first.` };
       }
+      // Snapping and pushing both ask the calendar where to land, and a fallback must
+      // not answer for a task whose own calendar is unsettled.
+      const task = tasks.get(path);
+      const unsettled = task && calendarNeeded(task);
+      if (unsettled && (context.snapToWorkingDays ||
+        (context.cascadeDependents && context.adjacency.successors.get(path)?.length))) {
+        return { ...empty, problem: unsettled };
+      }
     }
     const minuteChange = step === 'day' ? null : minutePlanner(
       anchor, origin, mode, delta, step, context.calendar, context.snapToWorkingDays, context.workingHoursOnly);
+    // One working day for the bar in hand is one working day for the rest of the group,
+    // wherever their own weeks put it.
     const count = !minuteChange && context.snapToWorkingDays
-      ? openDayOffset(context.calendar, anchorTime(anchor, origin, mode), delta) : delta;
+      ? openDayOffset(calendarOf(anchor, context.calendar), anchorTime(anchor, origin, mode), delta) : delta;
     const primary: ReversiblePatch[] = [];
     for (const path of paths) {
       const task = tasks.get(path);
@@ -167,6 +179,9 @@ export function planMove(request: MoveRequest, context: MoveContext): MovePlan {
           result.confirmTimes = true;
         }
       }
+      // A resize only writes the edge that was dragged, so that date is the user's own.
+      const unsettled = mode === 'move' ? calendarNeeded(task, patch) : null;
+      if (unsettled) return { ...empty, problem: unsettled };
       const next = barAfterPatch(task, patch, context, bars.get(patch.path)!.startMs);
       if (next.kind === 'invalid') {
         return { ...empty, problem: `${task.title} would finish before it starts.` };

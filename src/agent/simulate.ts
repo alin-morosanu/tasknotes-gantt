@@ -1,8 +1,9 @@
 import type { GanttTask, TaskNotesCatalog, TaskPath } from '../types';
+import { calendarOf, type TaskCalendar } from '../model/calendar';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import { computeBars, invertedDates } from '../model/geometry';
 import { parseTaskDate } from '../model/dates';
-import { planDrag, type TaskDatePatch } from '../model/reschedule';
+import { calendarNeeded, planDrag, type TaskDatePatch } from '../model/reschedule';
 import type { ProposalIssue, ResolvedOperation } from './proposal';
 
 /**
@@ -21,22 +22,39 @@ export interface SimulationResult {
   touched: Set<TaskPath>;
 }
 
+function withField(extra: GanttTask['extra'], field: string, value: string | null): GanttTask['extra'] {
+  const next = { ...extra };
+  if (value === null) delete next[field];
+  else next[field] = value;
+  return next;
+}
+
 export function simulate(
   tasks: readonly GanttTask[],
   operations: readonly ResolvedOperation[],
   settings: GanttSettings,
   catalog: TaskNotesCatalog,
-  now = Date.now()
+  now = Date.now(),
+  calendarFor?: (task: GanttTask) => TaskCalendar | undefined
 ): SimulationResult {
-  const cal = calendarFrom(settings);
+  const standard = calendarFrom(settings);
   const byPath = new Map<TaskPath, GanttTask>(tasks.map((t) => [t.path, { ...t }]));
   const errors: ProposalIssue[] = [];
   const touched = new Set<TaskPath>();
 
+  // A new calendar link counts from the start, in whatever order the operations come. A
+  // shift may save a date worked out from the calendar, and that must be the new one.
+  for (const { op, path } of operations) {
+    const task = byPath.get(path);
+    if (op.op !== 'set_field' || op.field !== settings.calendarField || !task?.calendar || !calendarFor) continue;
+    const calendar = calendarFor({ ...task, extra: withField(task.extra, op.field, op.value) });
+    if (calendar) byPath.set(path, { ...task, calendar });
+  }
+
   // Bars from the ORIGINAL state, so a shift measures from where the chart shows the
   // task now rather than from a position an earlier operation moved it to.
   const bars = computeBars([...byPath.values()], {
-    calendar: cal,
+    calendar: standard,
     dueDateInclusive: settings.dueDateInclusive,
     defaultDurationMinutes: settings.defaultDurationMinutes,
     todayMs: now
@@ -49,6 +67,7 @@ export function simulate(
       continue;
     }
 
+    const cal = calendarOf(task, standard);
     switch (entry.op.op) {
       case 'shift':
       case 'set_dates': {
@@ -62,6 +81,11 @@ export function simulate(
           const planned = planDrag(task, bar, 'move', entry.op.days);
           if (!planned) {
             errors.push({ operation: entry.index, message: 'Shift would change nothing.' });
+            continue;
+          }
+          const unsettled = calendarNeeded(task, planned.patch);
+          if (unsettled) {
+            errors.push({ operation: entry.index, message: unsettled, hint: 'Or give both dates with set_dates.' });
             continue;
           }
           patch = planned.patch;
@@ -155,10 +179,7 @@ export function simulate(
       }
 
       case 'set_field': {
-        const extra = { ...task.extra };
-        if (entry.op.value === null) delete extra[entry.op.field];
-        else extra[entry.op.field] = entry.op.value;
-        byPath.set(entry.path, { ...task, extra });
+        byPath.set(entry.path, { ...task, extra: withField(task.extra, entry.op.field, entry.op.value) });
         touched.add(entry.path);
         break;
       }

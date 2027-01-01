@@ -40,6 +40,10 @@ vault-relative path on each read. If the selected file is missing, excluded
 or malformed, correct the reported problem or switch back to local settings
 before requesting a plan. Neither tool edits the calendar.
 
+If projects and tasks [follow their own calendars](user-guide.md#giving-projects-and-tasks-their-own-calendars),
+both tools use the same choices as the chart. A task whose calendar is unclear is
+reported and left out of generated plans. It does not stop the command.
+
 ```sh
 TNG_CONFIG_DIR=.obsidian-work node bin/tng.mjs snapshot --vault ~/vault
 ```
@@ -137,7 +141,8 @@ which only shape the markdown brief.
 
 Brief sections, in order — deliberately, so a truncated read still holds what matters:
 
-1. **Header** — scope, task count, timeline, working calendar.
+1. **Header** — scope, task count, timeline, working calendar, and each calendar in
+   use if projects and tasks follow their own.
 2. **Problems** — conflicts with magnitude, circular dependencies.
 3. **What this snapshot does not know** — inferred dates, missing estimates, dangling
    links. Read this before quoting any total.
@@ -163,6 +168,7 @@ task could not be parsed, matching `tng doctor`.
 | `!` after an id | On the critical path |
 | `◆` | A milestone (a task with a zero estimate) |
 | `float` | Working days it can slip before delaying the plan. `—` means it is in a cycle and not scheduled. |
+| `calendar` | The calendar a task follows. `?` means it needs one. The column appears only if projects and tasks follow their own calendars. |
 | `BLO-0002:SS` | A relation other than finish-to-start (`FS`, `SS`, `FF`, `SF`) |
 | `…booking page?` | The dependency does not resolve. Unresolved entries show the uid **as authored** — usually a path — because there is no task to give a short id to. |
 
@@ -186,6 +192,7 @@ What a proposal would change, break and fix. Writes nothing.
 | --- | --- | --- |
 | `--file F` | `proposal` | The proposal — a file path on the CLI, an inline object over MCP |
 | `--format json` | — | Full [`ValidationReport`](#validationreport) instead of markdown |
+| `--out F` | — | Save the checked proposal with its [basis](#a-plan-and-its-calendars). The MCP server remembers it for the session |
 
 `--proposal F` is accepted as a synonym for `--file F`.
 
@@ -222,6 +229,20 @@ What a write does and does not touch:
   in memory. One unwritable note stops the whole batch.
 - `dateModified` is not updated: the CLI runs outside Obsidian and edits the file
   directly. Obsidian's watcher re-indexes the change like any external edit.
+
+### A plan and its calendars
+
+Calendar notes can change between checking a plan and applying it. If tasks follow
+their own calendars, a plan therefore carries a `basis`. It records the hours, start,
+finish and working time each placed task was checked with. `schedule` adds it, and
+`validate --out` adds it to a proposal you wrote yourself.
+
+`apply` checks the plan again. If a result differs, it refuses to write and lists the
+old and new values. Schedule or validate again to get a plan that holds. A calendar
+change that moves nothing in the plan is only mentioned. Undo proposals have no basis.
+
+Treat `basis` as opaque and pass it back unchanged. Leave it out after editing the
+operations.
 
 ### `--allow-cycles`
 
@@ -316,12 +337,14 @@ The document you write. `version` is optional and must be `1` if present.
 `id` and `blockedBy` accept a short id (`BEL-0002`), a full vault path, or a bare
 filename. Case-insensitive.
 
+`basis` is optional. See [A plan and its calendars](#a-plan-and-its-calendars).
+
 `type` is `FINISHTOSTART` (the default), `STARTTOSTART`, `FINISHTOFINISH` or
 `STARTTOFINISH`. `lag` is an ISO-8601 duration, negative for a lead.
 
 > **Durations are working time.** `PT4H` is four working hours. `P2D` is 2,880 minutes
 > of working time — six working days on an eight-hour day, not two. Write `PT16H` for
-> two working days.
+> two working days. A lag counts in the working hours of the task that waits.
 
 ### `AgentSnapshot`
 
@@ -338,6 +361,7 @@ unknowns      SnapshotUnknowns
 criticalPath  string[]              task ids, in order
 resources     SnapshotResource[]
 tasks         SnapshotTask[]
+calendars     { name, note, source, … }[]   only if projects and tasks follow their own
 ```
 
 `workingHours` lists local intervals in order. For example, the Workshop
@@ -353,7 +377,7 @@ date and `holidayNames` maps named dates to their labels.
 | `path` | `string` | Vault-relative note path |
 | `title`, `status`, `priority` | `string` | |
 | `done` | `boolean` | Whether that status counts as complete |
-| `start`, `end` | `{ date, origin }` | Local date only. `origin` is `"authored"` or `"inferred"` |
+| `start`, `end` | `{ date, origin, time? }` | Local date. `origin` is `"authored"` or `"inferred"`. `time` is given for timed tasks if projects and tasks follow their own calendars |
 | `durationDays` | `number` | **Working** days the bar spans |
 | `durationMinutes` | `number` | Working minutes within the bar, excluding breaks and days off |
 | `estimateMinutes` | `number \| null` | |
@@ -365,6 +389,9 @@ date and `holidayNames` maps named dates to their labels.
 | `dependencies` | `{ blockedBy, type, lagMinutes?, unresolved? }[]` | |
 | `floatDays` | `number \| null` | Working days of slack; `null` when excluded from scheduling |
 | `critical` | `boolean` | |
+| `calendar` | `{ name, note, source, projects?, problem? }?` | The calendar the task follows. `source` is `"task"`, `"project"` or `"default"`. `problem` says why it needs one |
+| `unallocatedMinutes` | `number?` | Estimate with no working time between the dates |
+| `excessMinutes` | `number?` | Estimate beyond the working time between the dates |
 
 **`unknowns`**
 
@@ -376,13 +403,16 @@ date and `holidayNames` maps named dates to their labels.
 | `danglingDependencies` | `{ task, link }[]` |
 | `danglingProjects` | `{ project, taskCount }[]` |
 | `excludedFromScheduling` | `string[]` |
+| `unsettledCalendars` | `{ task, problem }[]?` |
 
 **`problems.conflicts[]`** — `{ task, blockedBy, type, overlapDays, message }`.
 `overlapDays` is in working days; `0` means the order is wrong but the overlap falls
 entirely on non-working days, so no actual work collides.
 
 **`resources[]`** — `{ name, taskCount, totalHours, capacityHoursPerDay, overloadedDays,
-overloads: { date, hours, capacityHours }[], unestimatedCount }`. A
+overloads: { date, hours, capacityHours }[], unestimatedCount, unallocatedHours?,
+excessHours? }`. `totalHours` leaves out `unallocatedHours`, the work with no working
+time between its dates. A
 `capacityHoursPerDay` of `null` marks an unlimited lane, which is what the unassigned
 pile is.
 
@@ -399,11 +429,14 @@ changes       { id, title, fields: { field, before, after }[] }[]
 summary       { tasksChanged, conflicts, cycles, overloadedDays, criticalTasks, projectEnd }
 ```
 
-Every entry in `summary` except `tasksChanged` is a `{ before, after }` pair.
+Every entry in `summary` except `tasksChanged` is a `{ before, after }` pair. If tasks
+follow their own calendars, `summary.unallocatedHours` counts work with no working time
+and the report can include the plan's `basis`.
 
 In `errors`, `operation` is the zero-based index of the offending operation, or `-1`
 for a problem with the proposal as a whole. `kind: "cycle"` marks the one error
-`--allow-cycles` may waive. Errors are ordered by operation, with document-level
+`--allow-cycles` may waive. `kind: "stale"` marks a plan whose calendars, links or dates
+have changed since it was checked. Errors are ordered by operation, with document-level
 problems last, so the list reads in the same sequence as the proposal.
 
 ---
@@ -420,6 +453,7 @@ problems last, so the list reads in the same sequence as the proposal.
 | `` `status` is managed by TaskNotes and cannot be set with set_field. `` | Use the dedicated operation: set_status, set_dates, set_estimate, add/remove_dependency |
 | `This server is bound to … and will not open another vault.` | Start a second MCP server with `--vault` for the other vault |
 | `This would create a circular dependency: …` | Blocking, unless this is an undo — see `--allow-cycles` |
+| `… would now finish D instead of E.` | The plan is out of date. Schedule or validate again and read the new dates |
 | `Nothing was written: fix the errors above and run again.` | `apply` refused; nothing changed |
 | `No vault found. Run inside an Obsidian vault, or pass --vault <path>.` | |
 | `TaskNotes settings not found at …` | The vault has no TaskNotes plugin data to read the catalog from |

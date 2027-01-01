@@ -1,12 +1,14 @@
-import type { Bar, GanttTask, TaskNotesCatalog, TaskPath } from '../types';
+import type { Bar, GanttTask, TaskDate, TaskNotesCatalog, TaskPath } from '../types';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import { computeBars } from '../model/geometry';
 import { buildEdges } from '../model/graph';
 import { computeSchedule } from '../model/schedule';
-import { computeCapacity, resourceValues, UNASSIGNED } from '../model/capacity';
+import { allocate, computeCapacity, resourceValues, UNASSIGNED } from '../model/capacity';
 import { withProgress } from '../model/progress';
 import { formatTaskDate, startOfDay } from '../model/dates';
 import {
+  calendarOf,
+  calendarsUsed,
   minutesPerDay,
   shifts,
   normalizeCalendar,
@@ -35,6 +37,30 @@ export type DateOrigin = 'authored' | 'inferred';
 export interface SnapshotDate {
   date: string;
   origin: DateOrigin;
+  /** Clock time as HH:MM for a timed task. Only given when tasks have their own calendars. */
+  time?: string;
+}
+
+/** Which calendar a task follows, and why. Absent while assignments are off. */
+export interface SnapshotTaskCalendar {
+  name: string;
+  /** Path of the calendar note. Null for the local settings. */
+  note: string | null;
+  source: 'task' | 'project' | 'default';
+  /** The project notes an inherited calendar came from. */
+  projects?: string[];
+  /** Why no calendar could be chosen, and the remedy. The named one is then a placeholder. */
+  problem?: string;
+}
+
+export interface SnapshotCalendar {
+  name: string;
+  note: string | null;
+  workdays: string[];
+  workingHours: string[];
+  hoursPerDay: number;
+  holidays: string[];
+  taskCount: number;
 }
 
 export interface SnapshotDependency {
@@ -73,6 +99,11 @@ export interface SnapshotTask {
   /** Working days of slack. Null for a task excluded from scheduling. */
   floatDays: number | null;
   critical: boolean;
+  calendar?: SnapshotTaskCalendar;
+  /** Estimated minutes with no working time between the dates, so no day counts them. */
+  unallocatedMinutes?: number;
+  /** Estimated minutes that do not fit between the dates. The days still count them. */
+  excessMinutes?: number;
 }
 
 export interface SnapshotConflict {
@@ -100,6 +131,10 @@ export interface SnapshotResource {
   overloads: SnapshotResourceDay[];
   /** Tasks in this lane with no estimate, which contribute nothing to the totals. */
   unestimatedCount: number;
+  /** Estimates with no working time between their dates. No day and no total counts them. */
+  unallocatedHours?: number;
+  /** Estimated hours that do not fit between their dates. The days still count them. */
+  excessHours?: number;
 }
 
 export interface SnapshotUnknowns {
@@ -110,6 +145,8 @@ export interface SnapshotUnknowns {
   danglingProjects: { project: string; taskCount: number }[];
   /** Tasks in a cycle have no earliest start, so they carry no float or criticality. */
   excludedFromScheduling: string[];
+  /** Tasks without one usable calendar. Their bars use the vault default as a placeholder. */
+  unsettledCalendars?: { task: string; problem: string }[];
 }
 
 export interface AgentSnapshot {
@@ -127,6 +164,8 @@ export interface AgentSnapshot {
     holidays: string[];
     dueDateInclusive: boolean;
   };
+  /** Every calendar these tasks follow. `calendar` above stays the vault default. */
+  calendars?: SnapshotCalendar[];
   vocabulary: {
     statuses: { value: string; label: string; done: boolean }[];
     priorities: { value: string; label: string; weight: number }[];
@@ -167,10 +206,32 @@ function dateOf(ms: number): string {
   return formatTaskDate(startOfDay(ms), true);
 }
 
-function snapshotDate(authored: { ms: number } | null, fallbackMs: number): SnapshotDate {
-  return authored === null
-    ? { date: dateOf(fallbackMs), origin: 'inferred' }
-    : { date: dateOf(authored.ms), origin: 'authored' };
+function snapshotDate(authored: TaskDate | null, fallbackMs: number, timed: boolean): SnapshotDate {
+  const ms = authored?.ms ?? fallbackMs;
+  return {
+    date: dateOf(ms), origin: authored === null ? 'inferred' : 'authored',
+    ...(timed && !authored?.dateOnly ? { time: formatTaskDate(ms, false).slice(11, 16) } : {})
+  };
+}
+
+const workdayNames = (cal: WorkingCalendar) => DAY_NAMES.filter((_, i) => cal.workdays[i] === true);
+const hourRanges = (cal: WorkingCalendar) =>
+  shifts(cal).map(({ start, end }) => timeOfDay(start) + '-' + timeOfDay(end));
+
+function calendarList(tasks: readonly GanttTask[]): SnapshotCalendar[] {
+  return calendarsUsed(tasks).map(({ calendar, name, note }) => {
+    const cal = normalizeCalendar(calendar);
+    return {
+      name, note, workdays: workdayNames(cal), workingHours: hourRanges(cal),
+      hoursPerDay: minutesPerDay(cal) / 60, holidays: [...cal.holidays].sort(),
+      taskCount: tasks.filter((t) => t.calendar?.note === note).length
+    };
+  });
+}
+
+/** `~` marks a date the chart inferred. */
+export function dateText({ date, origin, time }: SnapshotDate): string {
+  return (origin === 'inferred' ? '~' : '') + date + (time === undefined ? '' : ` ${time}`);
 }
 
 /** Build the snapshot. Pure: every input is supplied, nothing is read from the app. */
@@ -192,12 +253,15 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
   });
 
   const { edges, dangling } = buildEdges(tasks);
+  const byPath = new Map(tasks.map((t) => [t.path, t]));
+  const calendarFor = (path: TaskPath) => calendarOf(byPath.get(path), cal);
   const schedule = computeSchedule({
     bars,
     edges,
     calendar: cal,
+    calendarFor,
     workingDayScheduling: settings.workingDayScheduling,
-    labelFor: (path) => tasks.find((t) => t.path === path)?.title ?? path
+    labelFor: (path) => byPath.get(path)?.title ?? path
   });
 
   const capacity = computeCapacity(tasks, bars, {
@@ -211,8 +275,10 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
   const excluded = new Set<TaskPath>();
   for (const cycle of schedule.cycles) for (const m of cycle.members) excluded.add(m);
 
-  const snapshotTasks = buildTaskList(tasks, bars, schedule, ids, cal, perDay, settings, catalog);
+  const snapshotTasks = buildTaskList(tasks, bars, schedule, ids, cal, settings, catalog);
   const timeline = timelineOf(bars);
+  const calendars = calendarList(tasks.filter((t) => !t.calendar?.problem));
+  const unsettled = tasks.flatMap((t) => t.calendar?.problem ? [{ task: ref(t.path), problem: t.calendar.problem }] : []);
 
   return {
     generatedAt: new Date(now).toISOString(),
@@ -223,16 +289,17 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
       totalInVault: input.totalInVault
     },
     calendar: {
-      workdays: DAY_NAMES.filter((_, i) => cal.workdays[i] === true),
+      workdays: workdayNames(cal),
       dayStart: timeOfDay(cal.dayStartMinutes),
       dayEnd: timeOfDay(cal.dayEndMinutes),
       hoursPerDay: perDay / 60,
-      workingHours: shifts(cal).map(({ start, end }) => timeOfDay(start) + '-' + timeOfDay(end)),
+      workingHours: hourRanges(cal),
       holidayNames: Object.fromEntries(cal.holidayNames ?? []),
       workingDayScheduling: settings.workingDayScheduling,
       holidays: [...cal.holidays],
       dueDateInclusive: settings.dueDateInclusive
     },
+    ...(calendars.length > 0 ? { calendars } : {}),
     vocabulary: {
       statuses: catalog.statuses.map((s) => ({
         value: s.value,
@@ -252,7 +319,7 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
         task: ref(v.edge.to),
         blockedBy: ref(v.edge.from),
         type: v.edge.reltype,
-        overlapDays: round(v.overlapMinutes / perDay),
+        overlapDays: round(v.overlapMinutes / minutesPerDay(normalizeCalendar(calendarFor(v.edge.to)))),
         message: v.message
       })),
       cycles: schedule.cycles.map((c) => c.members.map(ref))
@@ -263,7 +330,8 @@ export function buildSnapshot(input: SnapshotInput): AgentSnapshot {
       tasksWithInferredDates: tasks.filter((t) => t.scheduled === null || t.due === null).length,
       danglingDependencies: dangling.map((d) => ({ task: ref(d.from), link: d.uid })),
       danglingProjects: danglingProjects(tasks),
-      excludedFromScheduling: [...excluded].map(ref)
+      excludedFromScheduling: [...excluded].map(ref),
+      ...(unsettled.length > 0 ? { unsettledCalendars: unsettled } : {})
     },
     criticalPath: criticalChain(snapshotTasks),
     resources: buildResources(capacity),
@@ -304,7 +372,6 @@ function buildTaskList(
   schedule: ReturnType<typeof computeSchedule>,
   ids: IdMap,
   cal: WorkingCalendar,
-  perDay: number,
   settings: GanttSettings,
   catalog: TaskNotesCatalog
 ): SnapshotTask[] {
@@ -315,7 +382,8 @@ function buildTaskList(
   return tasks
     .map((task): SnapshotTask => {
       const bar = bars.get(task.path);
-      const durationMinutes = bar ? workMinutesBetween(cal, bar.startMs, bar.endMs) : 0;
+      const own = normalizeCalendar(calendarOf(task, cal));
+      const durationMinutes = bar ? workMinutesBetween(own, bar.startMs, bar.endMs) : 0;
       const node = schedule.nodes.get(task.path);
 
       const fields: Record<string, string> = {};
@@ -328,6 +396,9 @@ function buildTaskList(
         (v) => v !== UNASSIGNED
       );
 
+      const follows = task.calendar;
+      const timed = !!follows && [task.scheduled, task.due].some((d) => d !== null && !d.dateOnly);
+
       const entry: SnapshotTask = {
         id: ref(task.path),
         path: task.path,
@@ -335,11 +406,11 @@ function buildTaskList(
         status: task.status,
         done: task.completed,
         priority: task.priority,
-        start: snapshotDate(task.scheduled, bar?.startMs ?? 0),
-        end: snapshotDate(task.due, bar?.endMs ?? 0),
+        start: snapshotDate(task.scheduled, bar?.startMs ?? 0, timed),
+        end: snapshotDate(task.due, bar?.endMs ?? 0, timed),
         // Working days, which is what the field claims. Elapsed time divided by the
         // length of a working day says a Saturday-to-Monday task takes seven of them.
-        durationDays: Number((durationMinutes / perDay).toFixed(2)),
+        durationDays: Number((durationMinutes / minutesPerDay(own)).toFixed(2)),
         durationMinutes,
         estimateMinutes: task.timeEstimate,
         projects: task.projects.map((p) => p.alias ?? p.target),
@@ -354,12 +425,24 @@ function buildTaskList(
           if (dep.path === null || !known.has(dep.path)) entry.unresolved = true;
           return entry;
         }),
-        floatDays: node ? Number((node.totalFloat / perDay).toFixed(2)) : null,
+        floatDays: node ? Number((node.totalFloat / minutesPerDay(own)).toFixed(2)) : null,
         critical: node?.critical ?? false
       };
 
       if (bar?.kind === 'milestone') entry.milestone = true;
       if (assignee.length > 0) entry.assignee = assignee.join(', ');
+      if (follows) {
+        entry.calendar = {
+          name: follows.name, note: follows.note, source: follows.source,
+          ...(follows.source === 'project' ? { projects: [...follows.projects] } : {}),
+          ...(follows.problem ? { problem: follows.problem } : {})
+        };
+        if (bar && !task.completed && !task.archived) {
+          const { unallocatedMinutes, excessMinutes } = allocate(task, bar, cal);
+          if (unallocatedMinutes > 0.5) entry.unallocatedMinutes = Math.round(unallocatedMinutes);
+          if (excessMinutes > 0.5) entry.excessMinutes = Math.round(excessMinutes);
+        }
+      }
       return entry;
     })
     .sort((a, b) => a.start.date.localeCompare(b.start.date) || a.id.localeCompare(b.id));
@@ -401,7 +484,9 @@ function buildResources(
       capacityHoursPerDay: lane.unlimited ? null : round(lane.capacity / 60),
       overloadedDays: lane.overloadedDays,
       overloads,
-      unestimatedCount: lane.unestimatedCount
+      unestimatedCount: lane.unestimatedCount,
+      ...(lane.unallocatedMinutes > 0 ? { unallocatedHours: round(lane.unallocatedMinutes / 60) } : {}),
+      ...(lane.excessMinutes > 0 ? { excessHours: round(lane.excessMinutes / 60) } : {})
     });
   }
 

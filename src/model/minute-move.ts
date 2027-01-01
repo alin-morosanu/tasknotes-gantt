@@ -1,5 +1,7 @@
 import type { Bar, GanttTask } from '../types';
-import { addWorkMinutes, snapBackward, snapForward, workMinutesBetween, type WorkingCalendar } from './calendar';
+import {
+  addWorkMinutes, calendarOf, snapBackward, snapForward, workMinutesBetween, type WorkingCalendar
+} from './calendar';
 import { formatEditTime, MINUTE_MS } from './dates';
 import { isMilestone, usesExactTime } from './geometry';
 import { reversible, type DragMode, type TaskDatePatch } from './reschedule';
@@ -61,19 +63,22 @@ function snap(
 }
 
 /** Resolve the pointer's elapsed movement once at the anchor, then translate
- * every selected member by the same elapsed or working-minute offset. */
+ * every selected member by the same elapsed or working-minute offset. Working minutes
+ * are measured on the anchor's calendar and spent on each member's own. */
 export function minutePlanner(
   anchor: GanttTask, origin: Bar, mode: DragMode, steps: number, step: MinuteStep,
-  calendar: WorkingCalendar, snapping: boolean, workingHoursOnly = false
+  standard: WorkingCalendar, snapping: boolean, workingHoursOnly = false
 ) {
+  const held = calendarOf(anchor, standard);
   const ref = editReference(anchor, origin, mode, workingHoursOnly);
   const delta = step * steps;
   const proposal = ref.ms + delta * MINUTE_MS;
-  const target = snapping ? snap(calendar, proposal, delta, ref.finish, step) : proposal;
-  const offset = snapping ? workMinutesBetween(calendar, ref.ms, target) : delta;
+  const target = snapping ? snap(held, proposal, delta, ref.finish, step) : proposal;
+  const offset = snapping ? workMinutesBetween(held, ref.ms, target) : delta;
 
   return (task: GanttTask, bar: Bar) => {
     if (isMilestone(task) && mode !== 'move') return null;
+    const calendar = calendarOf(task, standard);
     const { ms, finish } = editReference(task, bar, mode, workingHoursOnly);
     let next = target;
     if (task.path !== anchor.path) {

@@ -86,7 +86,8 @@ Resize an inferred edge to set that date explicitly. Review the preview before s
 - A **red vertical line** marks today. At **Hour** it follows the current minute.
 - **Month dividers** run from the ruler through the chart. A heavier line marks
   the start of each year. Both appear at every zoom level and in SVG and PNG exports.
-- **Days off** follow the working calendar. At Hour you also see breaks and
+- **Days off** follow the working calendar, or each row's own calendar if you
+  [assign them](#giving-projects-and-tasks-their-own-calendars). At Hour you also see breaks and
   closed hours. Hover over the ruler to read the holiday name or closed period.
   Quarter omits the repeating weekly shading to keep the chart legible.
 - At **Day** zoom the weekday sits above the date. **Planned time** below the
@@ -97,7 +98,9 @@ Resize an inferred edge to set that date explicitly. Review the preview before s
 - A task shared by two projects counts once in this total. Filtering or switching
   off a group updates the total. Collapsing a group keeps its work in the plan.
   Multi-day estimates are split by working time. Archived tasks and tasks without
-  estimates add nothing. For separate limits per person, use [Capacity](#capacity).
+  estimates add nothing. The row adds up everyone's work, so a day can pass the
+  limit when nobody is overloaded. For separate limits per person, use
+  [Capacity](#capacity).
 - **Group rows** carry a grey summary bar spanning everything inside them.
 - A task belonging to two projects appears under both, with a **link icon** so the
   repetition reads as one task shown twice.
@@ -126,7 +129,8 @@ hour in the middle is lunch. The team has two hours of work to do.
 ![Full-day timeline showing the 09:15–10:45 review and the 13:00–14:00 break during assembly.](images/workshop-full.png)
 
 **Working hours only** appears at Hour. Turn it on to collapse closed periods
-in this chart. A task entirely inside a break still has a marker. Click it to
+in this chart. If tasks follow different calendars, only time closed to all of
+them collapses. A task entirely inside a break still has a marker. Click it to
 reveal the full day. If an edit needs a time hidden by the break, the chart
 reveals that time so you can try again. Click **Working hours only** again or
 zoom out to return to a continuous timeline.
@@ -146,7 +150,8 @@ groupBy: none
 
 Open **Settings → TaskNotes Gantt Planner → Working calendar**. One calendar
 applies to the vault. Switching calendars recalculates the chart without
-rescheduling existing tasks. Project and task calendar overrides are unavailable.
+rescheduling existing tasks. Projects and tasks can also
+[follow their own calendars](#giving-projects-and-tasks-their-own-calendars).
 
 ### Using local settings
 
@@ -215,6 +220,80 @@ Both controls start off and can be used independently.
 Upgrading preserves an existing single working interval, weekday selection
 and unnamed holidays. Previously the chart shaded Saturday and Sunday even
 when you worked those days. It now shades your actual days off.
+
+### Giving projects and tasks their own calendars
+
+Teams can keep different weeks, and a side project can run in the evenings.
+Write one [calendar note](#using-a-markdown-calendar) for each set of hours. This
+one covers Monday to Thursday evenings.
+
+```yaml
+---
+tngantt: calendar
+description: Evenings
+pattern: "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH"
+working_hours:
+  - "18:00-21:00"
+---
+```
+
+1. Under **Working calendar** in settings, turn on **Project and task calendars**.
+2. In **Project calendars**, click **Add project**. Enter the full path of the
+   project note, such as `Projects/Side project.md`, and of its calendar note,
+   such as `Calendars/Evenings.md`. Check the summary and click **Apply**.
+3. To allow exceptions, enter a property name such as `calendar` in **Task
+   calendar property**. Then link a calendar from any task that needs one.
+
+```yaml
+calendar: "[[Calendars/Evenings]]"
+```
+
+Each task follows one calendar. A link on the task comes first, then the calendar
+of its project, then the vault's working calendar. Hover over a bar or open the
+task menu to see which one applies and why. Shading, durations, dependencies,
+float, workload and exports all use it.
+
+**When a task needs a calendar.** A task in two projects with different calendars
+has no clear answer. The same goes for a link that is broken or matches several
+notes. The row gets a warning with the reason and the remedy. Until you fix it,
+the chart draws the task on the vault's calendar and automatic changes leave it
+alone. Linking a calendar from the task settles a disagreement between projects.
+
+**Saved dates stay put.** Assigning a calendar or editing its note never moves a
+task. If a task now sits on a closed day, drag it or ask for a new plan. If a
+calendar changes while the chart is waiting for you to confirm an edit, the chart
+writes nothing and asks you to check the new dates.
+
+**Delays belong to the task that waits.** They count in its working hours. Say
+Design ends on Monday at 17:00 and an evening task waits for it.
+
+| Delay | The evening task can start |
+| --- | --- |
+| none | Monday 18:00 |
+| `+2h` | Monday 20:00 |
+| `+3h` | Tuesday 18:00 |
+
+A delay stored as `P1D` always means 24 working hours. That is eight evenings on
+this calendar.
+
+**Going back to one calendar.** Turn off **Project and task calendars**. Every
+task follows the vault's calendar again. No note changes, and your choices are
+kept in case you turn it back on.
+
+Everyone shares the same time zone. Calendars describe working hours only. They
+create no events and do not block out time.
+
+#### Example with two teams
+
+The [two-team example](examples/two-teams/README.md) is a small made-up plan to
+copy into an empty vault. A studio hands over to a workshop that is open on
+Saturdays.
+
+![Six tasks for two teams. The studio's Design ends on Thursday 31 December. The workshop's Build follows on Saturday 2 January, while Delivery waits for Monday because it follows the studio.](images/two-teams.png)
+
+Design ends on Thursday and everyone is off on Friday. The workshop starts Build
+on Saturday. Delivery is workshop work too, but its own link to the studio's
+calendar moves it to Monday.
 
 ## Filtering and grouping
 
@@ -391,6 +470,10 @@ an August deadline it has nothing to do with would make float meaningless. A tas
 no dependencies at all is never called critical — being alone in a network of one is
 not information.
 
+If tasks [follow their own calendars](#giving-projects-and-tasks-their-own-calendars),
+float counts in the working days of each task. Three days on a three-hour evening
+calendar are nine hours. Hover over the value to see which calendar it uses.
+
 **Conflicts.** A red marker flags an open task whose dates conflict with a dependency.
 The banner counts that task once, even if several links conflict. Hover over the bar
 to see all the conflicts. Completed and archived tasks still constrain later work.
@@ -431,6 +514,15 @@ Load comes from `timeEstimate`, spread across the working days each bar covers i
 proportion to the hours available on each. **Tasks with no estimate contribute nothing**
 and are counted in a banner — inventing a number would make the chart look
 authoritative while being fiction.
+
+If tasks [follow their own calendars](#giving-projects-and-tasks-their-own-calendars),
+each one is spread over its own hours. A person's tasks still add up to one total.
+Eight hours in the day job and three in the evening make eleven, measured against
+the same limit. If one team is closed for a day, only its work drops out.
+
+The banner also lists work that does not fit. An estimate with no working time
+between its dates counts on no day. One that is longer than the time between its
+dates still counts in full.
 
 The **Unassigned** bucket is never flagged as over capacity. It holds every task nobody
 owns, and measuring that pile against one person's working day reports arithmetic, not
@@ -633,6 +725,9 @@ These options appear at the top of the tab.
 | Schedule in working time | off | Place automatically scheduled work in open periods |
 | Snap moves to working time | off | Skip closed periods in manual moves and resizes |
 | Hourly increment | 15 minutes | Choose 15 minutes, 30 minutes or 1 hour |
+| Project and task calendars | off | Let projects and tasks [follow their own calendars](#giving-projects-and-tasks-their-own-calendars) |
+| Project calendars | none | The calendar note for each project note |
+| Task calendar property | none | Property that links a calendar for one task, such as `calendar` |
 
 ### Dates and durations
 
@@ -720,6 +815,13 @@ work. Remove options one at a time to find which.
 **A task is missing.** Check that it carries your TaskNotes task tag (`#task` by
 default), is not in an excluded folder, and is not filtered out — the banner reports how
 many tasks the filter is hiding. Archived tasks are hidden unless you turn them on.
+
+**A task needs a calendar.** Hover over the warning on its row. Either its link does
+not lead to one valid calendar note, or its projects follow different calendars. Fix
+the link, or link one calendar from the task.
+
+**Working hours only will not stay on.** A task on this chart needs a calendar. The
+chart keeps the full day until it is fixed, so that no working time is hidden.
 
 **A task has a name but no bar.** Its bar is off screen. Look for the small arrow at the
 left or right edge of its row and click it.

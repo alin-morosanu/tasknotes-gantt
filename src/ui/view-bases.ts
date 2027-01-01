@@ -130,7 +130,7 @@ export class GanttBasesView extends BasesView {
     controller.refresh();
 
     const tasks = tasksFromEntries(this.data?.data ?? [], {
-      calendarPath: defaults.calendarSource === 'note' ? defaults.calendarNote : undefined,
+      calendars: this.plugin.calendars,
       catalog: this.plugin.bridge.catalog,
       resolveLink: this.plugin.bridge.resolveLink,
       getFrontmatter: (path) => {
@@ -166,6 +166,14 @@ export class GanttBasesView extends BasesView {
         'warn'
       );
     }
+    const notes = this.controller?.loadNotes;
+    if (notes) {
+      const misfit = !!capacity && (capacity.unallocatedMinutes > 0 || capacity.excessMinutes > 0);
+      buildBanner(this.bannersEl, `Load chart: ${notes}`, misfit ? 'warn' : 'info');
+    }
+
+    const unsettled = this.controller?.calendarWarning();
+    if (unsettled) buildBanner(this.bannersEl, unsettled, 'warn');
 
     const warning = this.controller?.dependencyWarning();
     if (warning) buildBanner(this.bannersEl, warning.message, 'warn');

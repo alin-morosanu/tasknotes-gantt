@@ -11,6 +11,12 @@ export interface GanttSettings {
   calendarSource: 'local' | 'note';
   calendarNote: string;
   [NOTE_CALENDAR]?: WorkingCalendar;
+  /** Let projects and tasks follow their own calendar notes. */
+  taskCalendars: boolean;
+  /** Calendar note for each project, keyed by project path. */
+  projectCalendars: Record<string, string>;
+  /** Task property that links one calendar. Empty turns task overrides off. */
+  calendarField: string;
   /** Weekly working pattern, indexed from Sunday. */
   workdays: boolean[];
   dayStartMinutes: number;
@@ -89,6 +95,9 @@ export interface GanttSettings {
 export const DEFAULT_SETTINGS: GanttSettings = {
   calendarSource: 'local',
   calendarNote: '',
+  taskCalendars: false,
+  projectCalendars: {},
+  calendarField: '',
   workdays: [false, true, true, true, true, true, false],
   dayStartMinutes: 9 * 60,
   dayEndMinutes: 17 * 60,
@@ -150,6 +159,9 @@ export function mergeSettings(stored: unknown): GanttSettings {
   for (const key of Object.keys(DEFAULT_SETTINGS) as (keyof GanttSettings)[]) restore(key);
 
   if (merged.calendarSource !== 'note') merged.calendarSource = 'local';
+  merged.projectCalendars = Object.fromEntries(Object.entries(merged.projectCalendars)
+    .filter(([project, note]) => project && typeof note === 'string' && note.trim()));
+  merged.calendarField = merged.calendarField.trim();
   // A seven-day pattern is assumed everywhere; a truncated array would silently make
   // some weekdays non-working.
   if (!Array.isArray(merged.workdays) || merged.workdays.length !== 7 ||

@@ -39,7 +39,7 @@ function run(tasks: GanttTask[], over: Partial<Parameters<typeof autoschedule>[0
 
 /** The scheduled span of one task, as the dates that would be written. */
 function dates(tasks: GanttTask[], result: ReturnType<typeof autoschedule>, id: string) {
-  const ops = buildScheduleProposal(tasks, result, buildIdMap(tasks), DEFAULT_SETTINGS);
+  const ops = buildScheduleProposal(tasks, result, buildIdMap(tasks));
   const op = ops.find((o) => o.id === id);
   return op !== undefined && op.op === 'set_dates' ? [op.scheduled, op.due] : null;
 }
@@ -166,7 +166,7 @@ describe('autoschedule: what it refuses to move', () => {
       'in a circular dependency, so it has no earliest start',
       'in a circular dependency, so it has no earliest start'
     ]);
-    expect(buildScheduleProposal(tasks, result, buildIdMap(tasks), DEFAULT_SETTINGS)).toEqual([]);
+    expect(buildScheduleProposal(tasks, result, buildIdMap(tasks))).toEqual([]);
   });
 
   it('emits nothing for a task already where it belongs', () => {
@@ -177,7 +177,7 @@ describe('autoschedule: what it refuses to move', () => {
         due: parseTaskDate('2026-05-04')
       })
     ];
-    expect(buildScheduleProposal(tasks, run(tasks), buildIdMap(tasks), DEFAULT_SETTINGS)).toEqual(
+    expect(buildScheduleProposal(tasks, run(tasks), buildIdMap(tasks))).toEqual(
       []
     );
   });
@@ -306,7 +306,7 @@ describe('property: a generated schedule validates clean', () => {
 
     const result = run(tasks);
     const ids = buildIdMap(tasks);
-    const operations = buildScheduleProposal(tasks, result, ids, DEFAULT_SETTINGS);
+    const operations = buildScheduleProposal(tasks, result, ids);
     expect(operations.length).toBeGreaterThan(0);
 
     const parsed = parseProposal({ version: 1, operations }, ids, CATALOG);

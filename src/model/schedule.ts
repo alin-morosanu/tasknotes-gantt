@@ -6,15 +6,18 @@ import {
   workMinutesBetween,
   type WorkingCalendar
 } from './calendar';
+import { MINUTE_MS } from './dates';
 import {
   backwardBound,
   checkEdge,
   forwardBound,
+  latestBound,
   resolveEarlyStart,
   resolveLateFinish,
   type Bound,
   type Violation
 } from './constraints';
+import { withinBounds } from './placement';
 import {
   buildAdjacency,
   connectedComponents,
@@ -42,6 +45,8 @@ export interface ScheduleInput {
   bars: ReadonlyMap<TaskPath, Bar>;
   edges: readonly Edge[];
   calendar: WorkingCalendar;
+  /** The calendar of one task, when tasks can differ. Defaults to `calendar`. */
+  calendarFor?: (path: TaskPath) => WorkingCalendar;
   workingDayScheduling?: boolean;
   /** Total float at or below which a task counts as critical, in working minutes. */
   criticalThresholdMinutes?: number;
@@ -76,9 +81,16 @@ function defaultLabel(path: TaskPath): string {
  * Tasks inside a dependency cycle are excluded from both passes rather than iterated
  * on — a cycle has no earliest start, and the reference vault contains a real one, so
  * this is a normal case rather than a defensive afterthought.
+ *
+ * Each task's length and float are counted on its own calendar, and a link's lead or lag
+ * on the calendar of the task that waits. Moments that are equal on one calendar, such as
+ * Monday's close and Tuesday's opening, are hours of work apart on another. So in a plan
+ * that mixes calendars, starts and finishes sit inside the task's own hours and every
+ * result is checked against its links. A plan on one calendar needs neither.
  */
 export function computeSchedule(input: ScheduleInput): FullScheduleResult {
-  const { bars, edges, calendar: cal } = input;
+  const { bars, edges } = input;
+  const calendarFor = input.calendarFor ?? (() => input.calendar);
   const threshold = input.criticalThresholdMinutes ?? 0;
   const labelFor = input.labelFor ?? defaultLabel;
 
@@ -93,10 +105,16 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
   const droppedEdges = edges.filter((e) => inCycle.has(e.from) || inCycle.has(e.to));
   const { order } = topologicalOrder(paths, adjacency, inCycle);
 
+  const components = connectedComponents(order, adjacency);
+  const mixed = new Set<TaskPath>();
+  for (const component of components) {
+    if (new Set(component.map(calendarFor)).size > 1) for (const path of component) mixed.add(path);
+  }
+
   const duration = new Map<TaskPath, number>();
   for (const path of order) {
     const bar = bars.get(path);
-    duration.set(path, bar ? Math.max(0, workMinutesBetween(cal, bar.startMs, bar.endMs)) : 0);
+    duration.set(path, bar ? Math.max(0, workMinutesBetween(calendarFor(path), bar.startMs, bar.endMs)) : 0);
   }
 
   const es = new Map<TaskPath, number>();
@@ -104,29 +122,38 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
 
   // Forward pass. A task with no predecessors is anchored at its own planned start:
   // the network cannot say when work with nothing before it should begin, so the
-  // user's date is the only meaningful answer.
+  // user's date is the only meaningful answer. In a mixed plan that is the first moment
+  // it can be worked on, because a linked task may be open during the wait.
   for (const path of order) {
     const bar = bars.get(path);
     if (!bar) continue;
+    const cal = calendarFor(path);
+    const minutes = duration.get(path) ?? 0;
     const preds = (adjacency.predecessors.get(path) ?? []).filter((e) => !inCycle.has(e.from));
+    const bounds: Bound[] = [];
 
     let start: number;
     if (preds.length === 0) {
       start = bar.startMs;
     } else {
-      const bounds: Bound[] = [];
       for (const edge of preds) {
         const predStart = es.get(edge.from);
         const predFinish = ef.get(edge.from);
         if (predStart === undefined || predFinish === undefined) continue;
         bounds.push(forwardBound(edge, predStart, predFinish, cal));
       }
-      start = resolveEarlyStart(bounds, duration.get(path) ?? 0, cal) ?? bar.startMs;
+      start = resolveEarlyStart(bounds, minutes, cal) ?? bar.startMs;
     }
 
-    if (input.workingDayScheduling && preds.length && duration.get(path)) start = snapForward(cal, start);
+    if (minutes && (mixed.has(path) || (input.workingDayScheduling && preds.length))) start = snapForward(cal, start);
+    let finish = addWorkMinutes(cal, start, minutes);
+    if (minutes && mixed.has(path) && !withinBounds({ startMs: start, endMs: finish }, bounds)) {
+      // The finish it waits for falls in this task's closed time. Work on past reopening.
+      start = snapForward(cal, start + MINUTE_MS);
+      finish = addWorkMinutes(cal, start, minutes);
+    }
     es.set(path, start);
-    ef.set(path, addWorkMinutes(cal, start, duration.get(path) ?? 0));
+    ef.set(path, finish);
   }
 
   const projectStartMs = order.length > 0 ? Math.min(...order.map((p) => es.get(p) ?? 0)) : 0;
@@ -136,7 +163,7 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
   // `connectedComponents` for why a single global end date is the wrong answer here.
   const componentEnd = new Map<TaskPath, number>();
   const componentSize = new Map<TaskPath, number>();
-  for (const component of connectedComponents(order, adjacency)) {
+  for (const component of components) {
     let end = Number.NEGATIVE_INFINITY;
     for (const path of component) end = Math.max(end, ef.get(path) ?? Number.NEGATIVE_INFINITY);
     if (!Number.isFinite(end)) end = projectEndMs;
@@ -149,34 +176,39 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
   const ls = new Map<TaskPath, number>();
   const lf = new Map<TaskPath, number>();
 
+  /** The latest `path` can run if its successors must hold the given dates. */
+  const latest = (
+    path: TaskPath, starts: ReadonlyMap<TaskPath, number>, finishes: ReadonlyMap<TaskPath, number>
+  ): { startMs: number; endMs: number } => {
+    const cal = calendarFor(path);
+    const minutes = duration.get(path) ?? 0;
+    const bounds: Bound[] = [];
+    for (const edge of adjacency.successors.get(path) ?? []) {
+      const succStart = starts.get(edge.to);
+      const succFinish = finishes.get(edge.to);
+      if (inCycle.has(edge.to) || succStart === undefined || succFinish === undefined) continue;
+      bounds.push((mixed.has(path) ? latestBound : backwardBound)(edge, succStart, succFinish, calendarFor(edge.to)));
+    }
+    let endMs = resolveLateFinish(bounds, minutes, cal) ?? componentEnd.get(path) ?? projectEndMs;
+    if (minutes && (input.workingDayScheduling || mixed.has(path))) endMs = snapBackward(cal, endMs);
+    let startMs = addWorkMinutes(cal, endMs, -minutes);
+    if (minutes && mixed.has(path) && !withinBounds({ startMs, endMs }, bounds, -1)) {
+      // The start it must not pass falls in this task's closed time. Begin before closing.
+      endMs = snapBackward(cal, endMs - MINUTE_MS);
+      startMs = addWorkMinutes(cal, endMs, -minutes);
+    }
+    return { startMs, endMs };
+  };
+
   // Backward pass, in reverse topological order. A task with no successors is capped
   // at the end of ITS OWN component, so float measures slack against the plan the task
   // actually belongs to.
   for (let i = order.length - 1; i >= 0; i -= 1) {
     const path = order[i];
     if (path === undefined) continue;
-    const succs = (adjacency.successors.get(path) ?? []).filter((e) => !inCycle.has(e.to));
-
-    let finish: number;
-    if (succs.length === 0) {
-      finish = componentEnd.get(path) ?? projectEndMs;
-    } else {
-      const bounds: Bound[] = [];
-      for (const edge of succs) {
-        const succStart = ls.get(edge.to);
-        const succFinish = lf.get(edge.to);
-        if (succStart === undefined || succFinish === undefined) continue;
-        bounds.push(backwardBound(edge, succStart, succFinish, cal));
-      }
-      finish =
-        resolveLateFinish(bounds, duration.get(path) ?? 0, cal) ??
-        componentEnd.get(path) ??
-        projectEndMs;
-    }
-
-    if (input.workingDayScheduling && duration.get(path)) finish = snapBackward(cal, finish);
-    lf.set(path, finish);
-    ls.set(path, addWorkMinutes(cal, finish, -(duration.get(path) ?? 0)));
+    const { startMs, endMs } = latest(path, ls, lf);
+    ls.set(path, startMs);
+    lf.set(path, endMs);
   }
 
   const nodes = new Map<TaskPath, ScheduleNode>();
@@ -196,20 +228,14 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
       continue;
     }
 
+    const cal = calendarFor(path);
     const totalFloat = workMinutesBetween(cal, nodeEs, nodeLs);
 
-    // Free float: how far this task can slip before it delays any successor.
+    // Free float: how far this task can slip before any successor leaves its early dates.
     const succs = (adjacency.successors.get(path) ?? []).filter((e) => !inCycle.has(e.to));
-    let freeFloat = totalFloat;
-    for (const edge of succs) {
-      const succEs = es.get(edge.to);
-      const succEf = ef.get(edge.to);
-      if (succEs === undefined || succEf === undefined) continue;
-      const bound = forwardBound(edge, nodeEs, nodeEf, cal);
-      const actual = bound.field === 'start' ? succEs : succEf;
-      const slack = workMinutesBetween(cal, bound.ms, actual);
-      if (slack < freeFloat) freeFloat = slack;
-    }
+    const freeFloat = succs.length
+      ? Math.min(totalFloat, workMinutesBetween(cal, nodeEs, latest(path, es, ef).startMs))
+      : totalFloat;
 
     // A task with no dependencies at all is trivially "critical" in its own
     // one-task component, which is noise rather than information.
@@ -242,7 +268,7 @@ export function computeSchedule(input: ScheduleInput): FullScheduleResult {
       pred.endMs,
       succ.startMs,
       succ.endMs,
-      cal,
+      calendarFor(edge.to),
       labelFor
     );
     if (violation) violations.push(violation);

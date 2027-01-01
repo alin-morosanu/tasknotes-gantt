@@ -8,6 +8,7 @@ import type {
 } from '../types';
 import { DEFAULT_REL_TYPE, REL_TYPES } from '../types';
 import { parseTaskDate } from '../model/dates';
+import type { CalendarResolver } from './task-calendars';
 
 /** A task as it arrives from any adapter, before normalization. */
 export interface RawTaskRecord {
@@ -21,6 +22,7 @@ export interface NormalizeContext {
   catalog: TaskNotesCatalog;
   /** Resolve a link target relative to a source note. Returns null when dangling. */
   resolveLink: (target: string, sourcePath: string) => string | null;
+  calendars?: CalendarResolver;
 }
 
 const WIKILINK = /^\[\[([^\]]+)\]\]$/;
@@ -216,6 +218,7 @@ export function normalizeTask(record: RawTaskRecord, ctx: NormalizeContext): Gan
     if (!known.has(key)) extra[key] = value;
   }
 
+  const calendar = ctx.calendars?.resolve(record.path, fm, projects);
   const sortOrderValue = fm[map.sortOrder];
   let blankDates: GanttTask['blankDates'];
   let invalidDates: GanttTask['invalidDates'];
@@ -249,6 +252,7 @@ export function normalizeTask(record: RawTaskRecord, ctx: NormalizeContext): Gan
     checklist: record.checklist ?? null,
     progress: null,
     extra,
-    sortOrder: typeof sortOrderValue === 'string' ? sortOrderValue : null
+    sortOrder: typeof sortOrderValue === 'string' ? sortOrderValue : null,
+    ...(calendar && { calendar })
   };
 }

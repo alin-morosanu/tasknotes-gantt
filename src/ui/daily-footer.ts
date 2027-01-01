@@ -13,7 +13,7 @@ export class DailyFooter {
     this.el = root.createDiv({ cls: 'tng-daily-footer' });
   }
 
-  render(load: DailyLoad, scale: Timescale, left: number, width: number, inset: number): void {
+  render(load: DailyLoad, scale: Timescale, left: number, width: number, inset: number, note = ''): void {
     const last = this.previous;
     if (last?.load === load && last.scale === scale && last.left === left &&
         last.width === width && last.inset === inset) {
@@ -23,7 +23,7 @@ export class DailyFooter {
     this.el.empty();
     const heading = this.el.createDiv({ cls: 'tng-time-heading', text: timeHeading(load) });
     heading.style.width = `${inset}px`;
-    heading.title = 'Estimates for unfinished tasks, counted once across the selected groups';
+    heading.title = `Estimates for unfinished tasks, counted once across the selected groups${note && `. ${note}`}`;
     const cells = this.el.createDiv({ cls: 'tng-time-cells' });
     for (const tick of minorTicks(scale, left, left + width)) {
       if (!tick.day || tick.x >= left + width) continue;

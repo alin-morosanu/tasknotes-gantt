@@ -32,6 +32,34 @@ export interface WorkingCalendar {
   holidays: ReadonlySet<string>;
 }
 
+/** The calendar one task follows, where it came from and whether it can be relied on. */
+export interface TaskCalendar {
+  calendar: WorkingCalendar;
+  source: 'task' | 'project' | 'default';
+  /** Path of the calendar note. Null for the local settings. */
+  note: string | null;
+  name: string;
+  /** The project notes an inherited calendar came from, in path order. */
+  projects: readonly string[];
+  /**
+   * Why the links did not settle on one usable calendar, and what to do about it.
+   * `calendar` is then only a fallback to draw with. Automatic edits must not use it.
+   */
+  problem?: string;
+}
+
+/** What a task's hours are measured on. The vault default until assignments are on. */
+export function calendarOf(task: { calendar?: TaskCalendar } | undefined, standard: WorkingCalendar): WorkingCalendar {
+  return task?.calendar?.calendar ?? standard;
+}
+
+/** Each calendar these tasks follow, once, by name. Empty while assignments are off. */
+export function calendarsUsed(tasks: Iterable<{ calendar?: TaskCalendar }>): TaskCalendar[] {
+  const found = new Map<string | null, TaskCalendar>();
+  for (const { calendar } of tasks) if (calendar && !found.has(calendar.note)) found.set(calendar.note, calendar);
+  return [...found.values()].sort((a, b) => a.name.localeCompare(b.name) || (a.note ?? '').localeCompare(b.note ?? ''));
+}
+
 export const DEFAULT_CALENDAR: WorkingCalendar = {
   workdays: [false, true, true, true, true, true, false],
   dayStartMinutes: 9 * 60,
@@ -79,6 +107,15 @@ export function normalizeCalendar(cal: WorkingCalendar): WorkingCalendar {
 }
 
 /** Nominal size of a workday, used for duration labels and float. */
+/** Equal for calendars with the same hours and days off, whatever they are called. */
+export function calendarKey(cal: WorkingCalendar): string {
+  const { workdays, holidays } = normalizeCalendar(cal);
+  const text = JSON.stringify([workdays, shifts(cal).map(({ start, end }) => [start, end]), [...holidays].sort()]);
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193);
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 export function minutesPerDay(cal: WorkingCalendar): number {
   return shifts(cal).reduce((total, shift) => total + shift.end - shift.start, 0);
 }
@@ -147,6 +184,24 @@ export function workWindows(cal: WorkingCalendar, ms: number): WorkWindow[] {
     append(high, end);
   }
   return windows;
+}
+
+/** Time open on at least one calendar. Several calendars can share one timeline this way. */
+export function openWindows(calendars: readonly WorkingCalendar[], ms: number): WorkWindow[] {
+  const windows = calendars.flatMap(cal => workWindows(cal, ms)).sort((a, b) => a.startMs - b.startMs);
+  const open: WorkWindow[] = [];
+  for (const { startMs, endMs } of windows) {
+    const last = open[open.length - 1];
+    if (last && startMs <= last.endMs) last.endMs = Math.max(last.endMs, endMs);
+    else open.push({ startMs, endMs });
+  }
+  return open;
+}
+
+/** A name only when every calendar agrees on it. One team's holiday is not everyone's. */
+export function dayOffName(calendars: readonly WorkingCalendar[], date: string): string {
+  const names = new Set(calendars.map(cal => cal.holidayNames?.get(date) || 'Day off'));
+  return names.size === 1 ? [...names][0]! : 'Day off';
 }
 
 /** Walk in either direction. The day cursor is separate from the instant:

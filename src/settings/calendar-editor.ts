@@ -3,6 +3,7 @@ import { clockLabel, parseHolidays, parseWorkingHours } from '../model/calendar-
 import { minutesPerDay, shifts, type WorkingCalendar } from '../model/calendar';
 import { formatTime } from '../render/daily-time';
 import type { CalendarNote } from '../data/calendar-note';
+import { basename } from '../data/normalize';
 import { applyWorkingHours, localCalendarFrom, type GanttSettings } from './defaults';
 
 type Pair = [string, string];
@@ -33,8 +34,7 @@ export function editCalendarSource(
     try {
       const preview = note ? read(path.getValue().trim()) : undefined;
       const calendar = preview?.calendar ?? localCalendarFrom(settings);
-      message.setText([preview?.description, weekSummary(calendar),
-        `${calendar.holidays.size} holidays`].filter(Boolean).join(' · '));
+      message.setText(calendarSummary({ description: preview?.description, calendar }));
       message.removeClass('mod-warning');
       apply.setDisabled(settings.calendarSource === source.getValue() &&
         (!note || path.getValue().trim() === settings.calendarNote));
@@ -58,37 +58,102 @@ export function editCalendarSource(
   validate();
 }
 
+export function calendarSummary(note: CalendarNote): string {
+  const closed = note.calendar.holidays.size;
+  return [note.description, weekSummary(note.calendar), `${closed} ${closed === 1 ? 'holiday' : 'holidays'}`]
+    .filter(Boolean).join(' · ');
+}
+
+/** Check every pair before any of them is saved. Both paths must already exist. */
+export function parseProjectCalendars(
+  rows: readonly Pair[], exists: (path: string) => boolean, read: (path: string) => CalendarNote
+): { assigned: Record<string, string>; summary: string } {
+  const assigned: Record<string, string> = {};
+  const lines = rows.map(([projectText, noteText], i) => {
+    const project = projectText.trim();
+    const note = noteText.trim();
+    if (!project || !note) throw new Error(`Row ${i + 1} needs a project note and a calendar note.`);
+    if (!exists(project)) throw new Error(`${project}: project note not found. Enter its full path, such as Projects/Website.md.`);
+    if (assigned[project]) throw new Error(`${project} appears more than once.`);
+    assigned[project] = note;
+    return `${basename(project)} — ${calendarSummary(read(note))}`;
+  });
+  return { assigned, summary: lines.join('\n') || 'No project calendars' };
+}
+
+interface RowEditor {
+  rows: Pair[];
+  labels: Pair;
+  hints: Pair;
+  noun: string;
+  /** Refuse to remove the last row. */
+  required?: boolean;
+  /** Validate the draft. Returns what to show, and how to keep it. */
+  parse: () => { summary: string; commit: () => void };
+}
+
 /** Keep partially typed times and dates out of the live chart until the user applies them. */
 export function editCalendarRows(
   setting: Setting, kind: 'hours' | 'holidays', settings: GanttSettings, save: () => Promise<void>
 ): void {
-  const hours = kind === 'hours';
   const local = localCalendarFrom(settings);
-  const rows: Pair[] = hours
-    ? shifts(local).map(span => [clockLabel(span.start), clockLabel(span.end)])
-    : settings.holidays.map(date => [date, settings.holidayNames[date] ?? '']);
-  const labels = hours ? ['Start time', 'End time'] : ['Holiday date', 'Holiday name'];
-  const hints = hours ? ['08:00', '13:00'] : ['YYYY-MM-DD', 'Name (optional)'];
-  const noun = hours ? 'interval' : 'holiday';
+  if (kind === 'hours') {
+    const rows = shifts(local).map((span): Pair => [clockLabel(span.start), clockLabel(span.end)]);
+    editRows(setting, {
+      rows, labels: ['Start time', 'End time'], hints: ['08:00', '13:00'], noun: 'interval', required: true,
+      parse: () => {
+        const intervals = parseWorkingHours(rows.map(([start, end]) => start + '-' + end));
+        return {
+          summary: `${formatTime(minutesPerDay({ ...local, intervals }))} per working day`,
+          commit: () => applyWorkingHours(settings, intervals)
+        };
+      }
+    }, save);
+    return;
+  }
+  const rows = settings.holidays.map((date): Pair => [date, settings.holidayNames[date] ?? '']);
+  editRows(setting, {
+    rows, labels: ['Holiday date', 'Holiday name'], hints: ['YYYY-MM-DD', 'Name (optional)'], noun: 'holiday',
+    parse: () => {
+      const holidays = parseHolidays(rows.map(([date, name]) => ({ date: date.trim(), name })));
+      return {
+        summary: rows.length ? `${rows.length} ${rows.length === 1 ? 'holiday' : 'holidays'}` : 'No holidays',
+        commit: () => Object.assign(settings, holidays)
+      };
+    }
+  }, save);
+}
+
+export function editProjectCalendars(
+  setting: Setting, settings: GanttSettings, exists: (path: string) => boolean,
+  read: (path: string) => CalendarNote, save: () => Promise<void>
+): void {
+  const rows: Pair[] = Object.entries(settings.projectCalendars);
+  // Two vault paths side by side need the whole width to stay readable.
+  setting.settingEl.addClass('tng-setting-stacked');
+  editRows(setting, {
+    rows, labels: ['Project note path', 'Calendar note path'],
+    hints: ['Projects/Website.md', 'Calendars/Team.md'], noun: 'project',
+    parse: () => {
+      const { assigned, summary } = parseProjectCalendars(rows, exists, read);
+      return { summary, commit: () => { settings.projectCalendars = assigned; } };
+    }
+  }, save);
+}
+
+function editRows(setting: Setting, editor: RowEditor, save: () => Promise<void>): void {
+  const { rows, labels, hints, noun } = editor;
   const root = setting.controlEl.createDiv({ cls: 'tng-calendar-editor' });
   const list = root.createDiv();
   const message = root.createDiv({ cls: 'tng-calendar-message', attr: { role: 'status' } });
   const actions = root.createDiv({ cls: 'tng-calendar-actions' });
-  const add = new ButtonComponent(actions).setButtonText(hours ? 'Add interval' : 'Add holiday');
+  const add = new ButtonComponent(actions).setButtonText(`Add ${noun}`);
   const apply = new ButtonComponent(actions).setButtonText('Apply').setCta().setDisabled(true);
 
   function validate(): (() => void) | null {
     try {
-      let commit: () => void;
-      if (hours) {
-        const intervals = parseWorkingHours(rows.map(([start, end]) => start + '-' + end));
-        commit = () => applyWorkingHours(settings, intervals);
-        message.setText(`${formatTime(minutesPerDay({ ...local, intervals }))} per working day`);
-      } else {
-        const holidays = parseHolidays(rows.map(([date, name]) => ({ date: date.trim(), name })));
-        commit = () => Object.assign(settings, holidays);
-        message.setText(rows.length ? `${rows.length} ${rows.length === 1 ? 'holiday' : 'holidays'}` : 'No holidays');
-      }
+      const { summary, commit } = editor.parse();
+      message.setText(summary);
       message.removeClass('mod-warning');
       apply.setDisabled(false);
       return commit;
@@ -105,7 +170,7 @@ export function editCalendarRows(
     rows.forEach((pair, i) => {
       const row = list.createDiv({ cls: 'tng-calendar-row' });
       for (const col of [0, 1] as const) {
-        const input = new TextComponent(row).setValue(pair[col]).setPlaceholder(hints[col]!)
+        const input = new TextComponent(row).setValue(pair[col]).setPlaceholder(hints[col])
           .onChange(value => {
             pair[col] = value;
             validate();
@@ -113,7 +178,7 @@ export function editCalendarRows(
         input.inputEl.setAttribute('aria-label', `${labels[col]} ${i + 1}`);
       }
       new ButtonComponent(row).setIcon('x').setTooltip(`Remove ${noun} ${i + 1}`)
-        .setDisabled(hours && rows.length === 1).onClick(() => {
+        .setDisabled(editor.required === true && rows.length === 1).onClick(() => {
           rows.splice(i, 1);
           render();
           validate();

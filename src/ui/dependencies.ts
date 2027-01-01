@@ -45,7 +45,10 @@ export class DependencyInspector {
   readonly active = new Set<Edge>();
   selected: Edge | null = null;
 
-  constructor(private root: HTMLElement, private highlight: (paths: Set<string>) => void) {
+  constructor(
+    private root: HTMLElement, private highlight: (paths: Set<string>) => void,
+    private explain: (edge: Edge, labels: ReadonlyMap<string, string>) => string | null = () => null
+  ) {
     this.card = root.createDiv({ cls: 'tng-dependency-card', attr: { role: 'tooltip' } });
     this.card.hide();
   }
@@ -71,6 +74,11 @@ export class DependencyInspector {
     return `${connectionText(edge, this.labels)} · ${relationship(edge.reltype, edge.gap)}`;
   }
 
+  /** When calendars are assigned, which hours the link is counted in and where that leads. */
+  reason(edge: Edge): string | null {
+    return this.explain(edge, this.labels);
+  }
+
   pin(edge: Edge): void {
     this.clear(true);
     this.selected = edge;
@@ -82,6 +90,8 @@ export class DependencyInspector {
     this.card.createDiv({ cls: 'tng-dependency-names', text: connectionText(edge, this.labels) });
     this.card.createDiv({ cls: 'tng-dependency-kind',
       text: `${relationship(edge.reltype, edge.gap)} · Enter for details · Esc to clear` });
+    const reason = this.reason(edge);
+    if (reason) this.card.createDiv({ cls: 'tng-dependency-reason', text: reason });
     this.card.show();
   }
 
@@ -145,6 +155,8 @@ export class DependencyInspector {
       const row = new Setting(modal.contentEl)
         .setName(connectionText(edge, this.labels))
         .setDesc(relationship(edge.reltype, edge.gap));
+      const reason = this.reason(edge);
+      if (reason) row.descEl.createDiv({ cls: 'tng-dependency-reason', text: reason });
       row.addButton(button => button.setButtonText('Select').onClick(() => {
         modal.close();
         actions.select(edge);

@@ -3,15 +3,20 @@ import type { Bar, Edge, GanttTask, RelType, ScheduleNode, TaskNotesCatalog, Tas
 import { dependencyLink, sameEdge, type DependencyLink } from '../model/dependencies';
 import { buildAdjacency, buildEdges, detectCycles, linkPreviewGraph, wouldCreateCycle } from '../model/graph';
 import { hourRange } from '../render/bar-label';
+import { calendarDetail, calendarLabel } from '../render/calendar-label';
+import { Closures } from '../render/closures';
+import { handoff } from '../render/handoff';
 import { computeBars, projectBar, type GeometryOptions } from '../model/geometry';
 import { boundsOf } from '../model/geometry';
-import { minutesPerDay } from '../model/calendar';
+import { calendarOf, calendarsUsed, minutesPerDay, normalizeCalendar, type TaskCalendar } from '../model/calendar';
 import { editReference, editStep, dragSteps, dragThreshold, type EditStep } from '../model/minute-move';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import {
   buildRows,
   groupBar,
+  isShown,
   makeComparator,
+  UNGROUPED,
   visibleRows,
   type Row
 } from '../render/layout';
@@ -38,10 +43,10 @@ import {
   createTimescale,
   elapsedSteps,
   msOf,
-  nonWorkingBands,
   timeAt,
   workingScale,
   xOf,
+  type ClosedBand,
   type Timescale,
   type ZoomLevel
 } from '../render/timescale';
@@ -52,16 +57,20 @@ import { MinuteClock } from './minute-clock';
 import { DependencyInspector } from './dependencies';
 import { selectablePaths, selectionRect, tasksInBox, type Point } from './selection';
 import { Menu, Notice } from 'obsidian';
-import { relTypeFor, type DragMode, type ReversiblePatch } from '../model/reschedule';
+import { automaticExclusions, relTypeFor, type DragMode, type ReversiblePatch } from '../model/reschedule';
 import { planMove, type MovePlan } from '../model/move';
 import { computeSchedule, criticalEdges } from '../model/schedule';
 import { conflictBanner, openConflicts, type OpenConflicts } from './conflicts';
+import { calendarBanner } from './calendars';
 import { planConflictFixes, planCycleBreaks, type CycleBreak } from '../model/autofix';
 import {
   computeCapacity,
   computeDailyLoad,
+  isOver,
+  UNASSIGNED,
   type CapacityResult,
-  type DailyLoad
+  type DailyLoad,
+  type Misfit
 } from '../model/capacity';
 import { planLevellingRun } from '../model/levelling';
 import { withProgress } from '../model/progress';
@@ -78,7 +87,7 @@ import {
   type BaselineFields,
   type Variance
 } from '../model/baseline';
-import { showDailyTime } from '../render/daily-time';
+import { fitDetail, loadNotes, showDailyTime } from '../render/daily-time';
 import { DailyFooter } from './daily-footer';
 import type { FullScheduleResult } from '../model/schedule';
 import type { GanttWriter } from '../bridge/writer';
@@ -193,6 +202,9 @@ export class GanttController {
   private variances: Map<TaskPath, Variance> = new Map();
 
   private scale: Timescale;
+  /** Every calendar the shown tasks follow. Empty while assignments are off. */
+  private calendars: TaskCalendar[] = [];
+  private unsettled = 0;
   private fitted = false;
   private includeToday = false;
   readonly zoomControl: TimelineZoom;
@@ -235,7 +247,7 @@ export class GanttController {
     private containerEl: HTMLElement
   ) {
     this.metrics = { ...DEFAULT_METRICS, rowHeight: host.settings.rowHeight };
-    this.scale = createTimescale(startOfDay(Date.now()), host.settings.zoom, undefined, calendarFrom(host.settings));
+    this.scale = createTimescale(startOfDay(Date.now()), host.settings.zoom, undefined, [calendarFrom(host.settings)]);
     this.hiddenGroups = new Set(host.settings.hiddenGroups);
 
     // The chart gets its own absolutely-positioned wrapper rather than restyling the
@@ -267,7 +279,7 @@ export class GanttController {
           return {
             peakMinutes: data.peakMinutes,
             capacity: data.capacity,
-            overDays: [...data.days.values()].filter((m) => m > data.capacity).length
+            overDays: [...data.days.values()].filter((m) => isOver(m, data.capacity)).length
           };
         },
         showFloat: () => this.host.settings.showCriticalPath,
@@ -281,7 +293,7 @@ export class GanttController {
     this.inspector = new DependencyInspector(this.rootEl, (paths) => {
       this.grid.setConnected(paths);
       this.requestRender();
-    });
+    }, (edge, labels) => this.explainLink(edge, labels));
     this.footer = new DailyFooter(this.rootEl);
     this.canvas = this.timelineEl.createEl('canvas', { cls: 'tng-canvas' });
     this.resizeObserver = new ResizeObserver(() => this.requestRender());
@@ -300,7 +312,7 @@ export class GanttController {
       const changeProjection = (this.zoom === 'hour') !== (zoom === 'hour');
       this.scale = zoom === 'hour' && this.workingHoursOnly
         ? { ...this.scale, pxPerDay: width }
-        : createTimescale(this.scale.originMs, zoom, width, this.scale.calendar);
+        : createTimescale(this.scale.originMs, zoom, width, this.scale.calendars);
       this.host.settings.zoom = zoom;
       this.compactAnchor = undefined;
       this.syncHoursButton();
@@ -582,7 +594,8 @@ export class GanttController {
     button.setAttribute('aria-pressed', String(this.workingHoursOnly));
     button.title = this.workingHoursOnly
       ? 'Show the full day, including breaks and days off'
-      : 'Collapse breaks and days off on this chart';
+      : this.calendars.length > 1 ? 'Collapse time when every calendar on this chart is closed'
+        : 'Collapse breaks and days off on this chart';
   }
 
   /** A view preference only. Keep the instant beneath the pivot pixel in place. */
@@ -697,7 +710,7 @@ export class GanttController {
       if (bar) {
         this.variances.set(
           task.path,
-          computeVariance(bar, baseline, cal, this.host.settings.dueDateInclusive)
+          computeVariance(bar, baseline, calendarOf(task, cal), this.host.settings.dueDateInclusive)
         );
       }
     }
@@ -770,16 +783,17 @@ export class GanttController {
       this.host.settings.progressOrder
     );
     tasks = this.tasks;
+    this.syncCalendars();
     this.bars = computeBars(tasks, this.geometry);
     this.rebuildBaselines();
 
     const built = buildEdges(tasks);
     this.edges = built.edges;
-    this.inspector.setTasks(tasks, this.edges);
 
     const paths = tasks.map((t) => t.path);
     this.adjacency = buildAdjacency(paths, this.edges);
     this.cycles = detectCycles(paths, this.adjacency).map((c) => c.members);
+    this.inspector.setTasks(tasks, this.edges);
 
     this.runSchedule();
     this.rebuildRows();
@@ -795,7 +809,7 @@ export class GanttController {
    * different timescales.
    */
   refresh(): void {
-    this.scale.calendar = calendarFrom(this.host.settings);
+    this.syncCalendars();
     this.metrics = { ...this.metrics, rowHeight: this.host.settings.rowHeight };
     if (this.host.settings.zoom !== this.scale.zoom) {
       this.zoomControl.select(this.host.settings.zoom, false);
@@ -812,6 +826,20 @@ export class GanttController {
     if (this.workingHoursOnly) this.fitScaleToData();
     else this.updateSpacer();
     this.requestRender();
+  }
+
+  /**
+   * Which calendars share this timeline, from the tasks the filters let through.
+   *
+   * Collapsed groups and rows out of view still count, so the ruler stays put while the
+   * user scrolls, folds a group or drags a bar.
+   */
+  private syncCalendars(): void {
+    const shown = this.tasks.filter(task => isShown(task, this.host.settings));
+    this.calendars = calendarsUsed(shown);
+    this.unsettled = shown.filter(task => task.calendar?.problem).length;
+    this.scale.calendars = this.calendars.length
+      ? this.calendars.map(entry => entry.calendar) : [calendarFrom(this.host.settings)];
   }
 
   private rebuildRows(): void {
@@ -869,10 +897,12 @@ export class GanttController {
    */
   private runSchedule(): void {
     const tasks = new Map(this.tasks.map(t => [t.path, t]));
+    const standard = calendarFrom(this.host.settings);
     const result = computeSchedule({
       bars: this.bars,
       edges: this.edges,
-      calendar: calendarFrom(this.host.settings),
+      calendar: standard,
+      calendarFor: path => calendarOf(tasks.get(path), standard),
       workingDayScheduling: this.host.settings.workingDayScheduling,
       labelFor: path => tasks.get(path)?.title ?? path
     });
@@ -884,18 +914,46 @@ export class GanttController {
       : new Map();
   }
 
+  /** Explain a link between tasks on their own calendars. A loop has no earliest date. */
+  private explainLink(edge: Edge, labels: ReadonlyMap<string, string>): string | null {
+    if (this.cycles.some(cycle => cycle.includes(edge.from) || cycle.includes(edge.to))) return null;
+    const end = (path: TaskPath) => {
+      const task = this.tasks.find(t => t.path === path);
+      const bar = this.bars.get(path);
+      return task && bar ? { task, bar, label: labels.get(path) ?? task.title } : null;
+    };
+    const from = end(edge.from);
+    const to = end(edge.to);
+    return from && to ? handoff(edge, from, to, this.geometry) : null;
+  }
+
   get capacityResult(): CapacityResult | null {
     return this.capacity;
   }
 
-  private get excludedByCycle(): Set<TaskPath> {
-    const excluded = new Set<TaskPath>();
-    for (const cycle of this.cycles) for (const member of cycle) excluded.add(member);
-    return excluded;
+  /** What the load chart leaves out. Empty until tasks have calendars of their own. */
+  get loadNotes(): string {
+    return this.capacity ? this.notesFor(this.capacity) : '';
+  }
+
+  private notesFor(load: Misfit): string {
+    return this.calendars.length ? loadNotes(load, this.filtered) : '';
+  }
+
+  private get filtered(): boolean {
+    return this.tasks.length < this.unfiltered.length;
+  }
+
+  private get excluded(): Set<TaskPath> {
+    return automaticExclusions(this.cycles, this.tasks);
   }
 
   private label(path: TaskPath): string {
     return this.tasks.find((t) => t.path === path)?.title ?? path;
+  }
+
+  calendarWarning(): string | null {
+    return calendarBanner(this.tasks.filter(task => isShown(task, this.host.settings)));
   }
 
   dependencyWarning(allowRepair = false) {
@@ -908,7 +966,7 @@ export class GanttController {
         adjacency: this.adjacency,
         ...this.geometry,
         workingDayScheduling: this.host.settings.workingDayScheduling,
-        excluded: this.excludedByCycle
+        excluded: this.excluded
       }),
       apply: changes => {
         // Ignore clicks from a banner replaced by a refresh or filter change.
@@ -956,7 +1014,7 @@ export class GanttController {
       floatMinutes: (path) => this.schedule?.nodes.get(path)?.totalFloat ?? null,
       maxPushDays: 60,
       adjacency: this.adjacency,
-      excluded: this.excludedByCycle
+      excluded: this.excluded
     });
 
     // Levelling against a field nobody fills in silently does nothing: every task
@@ -970,8 +1028,12 @@ export class GanttController {
       return;
     }
 
+    const scope = this.calendars.length && this.filtered ? ' Only tasks that match the filters were counted.' : '';
+    const left = run.overloadedDays === 0 ? ''
+      : ` ${run.overloadedDays} day${run.overloadedDays === 1 ? ' is' : 's are'} still above capacity.` +
+        (run.waitingFor.length ? ` First choose a calendar for ${run.waitingFor.map(t => t.title).join(', ')}.` : '');
     if (run.patches.length === 0) {
-      new Notice('TaskNotes Gantt Planner: no resource is over capacity.');
+      new Notice(`TaskNotes Gantt Planner: ${left ? `nothing can move to level the load.${left}` : 'no resource is over capacity.'}${scope}`);
       return;
     }
 
@@ -980,10 +1042,7 @@ export class GanttController {
     });
     if (result.written === 0) return;
 
-    const settled = run.settled
-      ? ''
-      : ` ${run.remaining} still sit on an over-capacity day after ${run.rounds} rounds.`;
-    new Notice(`TaskNotes Gantt Planner: levelled ${result.written} tasks.${settled}`);
+    new Notice(`TaskNotes Gantt Planner: levelled ${result.written} task${result.written === 1 ? '' : 's'}.${left}${scope}`);
     this.host.onChanged?.();
   }
 
@@ -1082,9 +1141,11 @@ export class GanttController {
     for (const row of this.rows) {
       if (row.kind !== 'capacity' || !row.members) continue;
       const groupKey = row.id.slice('capacity:'.length);
-      const override = settings.capacityOverrides[groupKey];
+      // The pile nobody owns has no daily limit, here as in the totals above.
+      const nobody = settings.groupBy === 'assignee' && groupKey === UNGROUPED;
+      const override = settings.capacityOverrides[nobody ? UNASSIGNED : groupKey];
       this.loads.set(row.id, computeDailyLoad(
-        row.members, this.bars, shared.calendar, override ?? shared.defaultCapacityMinutes
+        row.members, this.bars, shared.calendar, override ?? (nobody ? Infinity : shared.defaultCapacityMinutes)
       ));
     }
   }
@@ -1102,11 +1163,12 @@ export class GanttController {
     this.rootEl.style.setProperty('--tng-tasks-end', `${end}px`);
   }
 
-  /** Total float in working days, for the grid column. */
+  /** Total float in the task's own working days, for the grid column. */
   floatDaysFor(path: TaskPath): number | null {
     const node = this.schedule?.nodes.get(path);
     if (!node) return null;
-    const perDay = minutesPerDay(this.geometry.calendar);
+    const task = this.tasks.find(t => t.path === path);
+    const perDay = minutesPerDay(normalizeCalendar(calendarOf(task, this.geometry.calendar)));
     return perDay > 0 ? node.totalFloat / perDay : null;
   }
 
@@ -1116,8 +1178,12 @@ export class GanttController {
     const origin = bounds?.startMs ?? startOfDay(Date.now());
     const oldLeft = msOf(this.scale, this.scrollEl.scrollLeft);
     this.scale = createTimescale(this.includeToday ? Math.min(origin, startOfDay(Date.now())) : origin,
-      this.scale.zoom, this.scale.pxPerDay, calendarFrom(this.host.settings));
-    if (compact) {
+      this.scale.zoom, this.scale.pxPerDay, this.scale.calendars);
+    if (compact && this.unsettled) {
+      // The missing hours are unknown, so collapsing could hide exactly when that work is open.
+      new Notice(`${this.unsettled} ${this.unsettled === 1 ? 'task needs' : 'tasks need'} a calendar before closed hours ` +
+        'can be collapsed. Showing the full day.');
+    } else if (compact) {
       const end = bounds?.endMs ?? addDays(origin, 1);
       const candidate = workingScale(this.scale, this.includeToday ? Math.max(end, addDays(Date.now(), 1)) : end);
       let first = Infinity;
@@ -1240,7 +1306,8 @@ export class GanttController {
       ? `Select tasks. Space toggles a task. Left and right move the selection. ${selectionStep} Escape exits.`
       : 'Gantt chart. Use arrow keys to move between tasks.');
     this.selectionStatus.setText(this.inspector.selected
-      ? `Selected dependency. ${this.inspector.describe(this.inspector.selected)}`
+      ? [`Selected dependency. ${this.inspector.describe(this.inspector.selected)}`,
+        this.inspector.reason(this.inspector.selected)].filter(Boolean).join('. ')
       : this.selecting ? `${label}. ${this.selectedIds.size} selected.` : label);
     this.requestRender();
   }
@@ -1525,7 +1592,8 @@ export class GanttController {
     const cursor = dot ? 'crosshair' : edges.length && !this.selecting
       ? 'pointer' : this.cursorFor(hit, event.shiftKey);
     this.scrollEl.style.cursor = cursor;
-    const time = timeAt(this.scale, this.timelineX(event.clientX));
+    const time = timeAt(this.scale, this.timelineX(event.clientX),
+      hit?.row.calendars?.map(entry => entry.calendar));
     this.scrollEl.title = dot ? `Drag from the ${dot} to link another task`
       : cursor === 'ew-resize' && hit ? `Drag to resize the ${hit.zone}\n${this.describeRow(hit.row)}\n${time}`
       : edges.length ? '' : hit ? this.describeRow(hit.row) + '\n' + time : time;
@@ -1637,7 +1705,7 @@ export class GanttController {
       anchor: anchor ?? (focused && paths.has(focused) ? focused : paths.values().next().value ?? '')
     }, {
       ...this.geometry, tasks: new Map(this.tasks.map(task => [task.path, task])),
-      bars: this.bars, adjacency: this.adjacency, excluded: this.excludedByCycle,
+      bars: this.bars, adjacency: this.adjacency, excluded: this.excluded,
       workingHoursOnly: this.workingHoursOnly,
       snapToWorkingDays: settings.snapToWorkingDays,
       workingDayScheduling: settings.workingDayScheduling,
@@ -1819,6 +1887,17 @@ export class GanttController {
     const currentIndex = () => this.rows.findIndex(r => r.id === row.id);
     menu.addItem(item => item.setTitle('Open task note').setIcon('file-text')
       .onClick(() => this.host.onOpenTask(row.id)));
+    const calendar = row.task?.calendar;
+    if (calendar) {
+      // Tooltips need a pointer. The menu also opens from the keyboard.
+      menu.addItem(item => item.setTitle(calendar.problem ? 'Needs a calendar' : calendarLabel(calendar))
+        .setIcon(calendar.problem ? 'calendar-x' : 'calendar-clock')
+        .setDisabled(!calendar.problem && !calendar.note)
+        .onClick(() => {
+          if (calendar.problem) new Notice(`${row.label}: ${calendar.problem}`, 10_000);
+          else if (calendar.note) this.host.onOpenTask(calendar.note);
+        }));
+    }
     menu.addItem(item => item.setTitle('Show on timeline').setIcon('locate-fixed')
       .setDisabled(!row.bar).onClick(() => {
         const i = currentIndex();
@@ -1924,14 +2003,21 @@ export class GanttController {
       const data = this.loads.get(row.id);
       if (!data) return row.label;
       const hours = (m: number) => `${(m / 60).toFixed(1)}h`;
-      const over = [...data.days.values()].filter((m) => m > data.capacity).length;
-      return `${row.label} — peak ${hours(data.peakMinutes)}/day, capacity ${hours(
-        data.capacity
-      )}/day${over > 0 ? `, over on ${over} day${over === 1 ? '' : 's'}` : ''}`;
+      const limit = Number.isFinite(data.capacity) ? `capacity ${hours(data.capacity)}/day` : 'no daily limit';
+      const over = [...data.days.values()].filter((m) => isOver(m, data.capacity)).length;
+      const notes = this.calendars.length ? [
+        this.notesFor(data),
+        ...(this.host.settings.groupBy === 'assignee' ? []
+          : ['Counts this group only. A person’s daily limit covers all their tasks.'])
+      ].filter(Boolean).map(note => `\n${note}`).join('') : '';
+      return `${row.label} — peak ${hours(data.peakMinutes)}/day, ${limit}${
+        over > 0 ? `, over on ${over} day${over === 1 ? '' : 's'}` : ''}${notes}`;
     }
     if (row.kind === 'group') {
       const suffix = row.unresolved ? ' (unresolved project)' : '';
-      return `${row.label} — ${row.count ?? 0} tasks${suffix}`;
+      const calendars = row.calendars && row.calendars.length > 1
+        ? `\nCalendars: ${row.calendars.map(entry => entry.name).join(', ')}` : '';
+      return `${row.label} — ${row.count ?? 0} tasks${suffix}${calendars}`;
     }
     const bar = row.bar;
     if (!bar) return row.label;
@@ -1950,6 +2036,10 @@ export class GanttController {
         : `${row.label} — ${fmt(bar.startMs)} to ${fmt(bar.endMs)}${kind}`;
 
     const extras: string[] = [];
+    const calendar = row.task?.calendar;
+    if (calendar) extras.push(calendarDetail(calendar));
+    const fit = calendar && row.task ? fitDetail(row.task, bar, this.geometry.calendar) : null;
+    if (fit) extras.push(fit);
     if (insideBreak(bar, this.scale)) extras.push('Outside working hours. Click the marker to show the full day.');
     if (this.host.settings.showDependencies) {
       const incoming = this.adjacency.predecessors.get(row.id);
@@ -1969,18 +2059,19 @@ export class GanttController {
       extras.push(
         node.critical
           ? 'On the critical path'
-          : `Float: ${days === null ? '?' : days.toFixed(1)} days`
+          : `Float: ${days === null ? '?' : days.toFixed(1)} days${calendar ? ` (${calendar.name})` : ''}`
       );
     }
     const variance = this.variances.get(row.id);
     if (variance) {
       const days = Math.abs(variance.endDays).toFixed(1);
+      const measured = calendar ? ` (${calendar.name})` : '';
       extras.push(
-        variance.slipped
+        (variance.slipped
           ? `${days} working days later than baseline`
           : variance.endDays < -0.5
             ? `${days} working days ahead of baseline`
-            : 'On baseline'
+            : 'On baseline') + measured
       );
     }
 
@@ -2041,6 +2132,16 @@ export class GanttController {
     this.previewEl.toggle(Boolean(text));
   }
 
+  /** Closed time in view, in words. Name the calendar when only some rows are closed. */
+  private closedDetails(closures: Closures): string[] {
+    const labels = (bands: readonly ClosedBand[]) =>
+      bands.filter(band => this.zoom === 'hour' || band.holiday).map(band => band.label);
+    const shared = labels(closures.shared);
+    if (this.calendars.length < 2) return shared;
+    return shared.concat(this.calendars.flatMap(entry => labels(closures.of([entry]))
+      .filter(label => !shared.includes(label)).map(label => `${entry.name}: ${label}`)));
+  }
+
   private rowsForRender(): readonly Row[] {
     return this.drag?.rows ?? this.rows;
   }
@@ -2071,8 +2172,8 @@ export class GanttController {
     if (!ctx) return;
 
     const left = this.scrollEl.scrollLeft;
-    const closures = nonWorkingBands(this.scale, left, left + width);
-    const details = closures.filter(band => this.zoom === 'hour' || band.holiday).map(band => band.label);
+    const closures = new Closures(this.scale, left, left + width);
+    const details = this.closedDetails(closures);
     const now = Date.now();
     if (this.scale.axis?.closedAt(now)) details.unshift('Current time is in closed hours. Use Today to reveal it.');
     this.scrollEl.setAttribute('aria-description', details.join('. '));
@@ -2120,7 +2221,8 @@ export class GanttController {
     });
 
     if (this.dailyLoad && showDailyTime(this.scale)) {
-      this.footer.render(this.dailyLoad, this.scale, this.scrollEl.scrollLeft, width, this.timelineEl.offsetLeft);
+      this.footer.render(this.dailyLoad, this.scale, this.scrollEl.scrollLeft, width, this.timelineEl.offsetLeft,
+        this.notesFor(this.dailyLoad));
     }
     this.grid.render();
     this.updateAccessibleRows();

@@ -3,16 +3,16 @@ import process from 'node:process';
 import { findVault, readVault, type VaultData } from './vault';
 import { renderBrief } from '../../src/agent/brief';
 import { parseTaskDate } from '../../src/model/dates';
-import { buildIdMap } from '../../src/agent/ids';
 import { renderReport } from '../../src/agent/diff';
-import { autoschedule, buildScheduleProposal } from '../../src/agent/autoschedule';
 import { writePlan } from './apply';
 import {
   applyScope,
   evaluateProposal,
+  isStale,
   onlyCycleErrors,
   planFor,
   renderUnreadable,
+  scheduleFor,
   snapshotFor,
   touchedKeys,
   type Scope
@@ -115,7 +115,7 @@ function commandDoctor(args: Args): string {
  * `validate` and `apply` go through the same call, so what `apply` writes is derived
  * from the very simulation whose consequences `validate` printed.
  */
-function readAndEvaluate(args: Args, command: string) {
+function readAndEvaluate(args: Args, command: string, refresh = false) {
   const file = args.flags.get('file') ?? args.flags.get('proposal');
   if (file === undefined) {
     throw new Error(`Give the proposal to read: tng ${command} --file proposal.json`);
@@ -132,15 +132,30 @@ function readAndEvaluate(args: Args, command: string) {
 
   const vault = loadVault(args);
   const scope: Scope = applyScope(vault, scopeFrom(args));
-  return { vault, scope, ...evaluateProposal(vault, scope, raw) };
+  return { vault, scope, ...evaluateProposal(vault, scope, raw, { refresh }) };
 }
 
+const STALE = 'The plan is not what was checked any more. Run `tng schedule` again, or read the result above and ' +
+  'save a new check with `tng validate --file proposal.json --out checked.json`.';
+
 function commandValidate(args: Args): { output: string; ok: boolean } {
-  const { report } = readAndEvaluate(args, 'validate');
+  const out = args.flags.get('out');
+  const { report, parsed, basis } = readAndEvaluate(args, 'validate', out !== undefined);
+  if (out !== undefined && report.ok) {
+    const { basis: _, ...proposal } = parsed.proposal;
+    fs.writeFileSync(out, `${JSON.stringify({ ...proposal, ...(basis ? { basis } : {}) }, null, 2)}\n`, 'utf8');
+  }
   if (args.flags.get('format') === 'json') {
     return { output: JSON.stringify(report, null, 2), ok: report.ok };
   }
-  return { output: renderReport(report), ok: report.ok };
+  const lines = [renderReport(report)];
+  if (isStale(report)) lines.push(STALE);
+  else if (out !== undefined) {
+    lines.push(report.ok ? `Checked proposal written to \`${out}\`. Apply that file.` : 'The proposal was not saved: fix the errors above.');
+  } else if (basis && !parsed.proposal.basis) {
+    lines.push('Save this check with `--out checked.json` and apply that file. Apply can then tell if a calendar changed.');
+  }
+  return { output: lines.join('\n'), ok: report.ok };
 }
 
 /**
@@ -163,6 +178,7 @@ function commandApply(args: Args): { output: string; ok: boolean } {
     const onlyCycles = onlyCycleErrors(report);
     if (!(onlyCycles && args.booleans.has('allow-cycles'))) {
       lines.push('Nothing was written: fix the errors above and run again.');
+      if (isStale(report)) lines.push(STALE);
       if (onlyCycles) {
         lines.push(
           'Every error above is a circular dependency this change would restore. If you ' +
@@ -236,31 +252,12 @@ function commandSchedule(args: Args): string {
     throw new Error(`Nothing to schedule: no task matches ${scope.description}.`);
   }
 
-  const result = autoschedule({
-    tasks: scope.tasks,
-    settings: vault.settings,
-    catalog: vault.catalog,
-    now: Date.now(),
-    ...(start === null ? {} : { startMs: start.ms }),
-    ...(deadline === null ? {} : { deadlineMs: deadline.ms }),
-    level: args.booleans.has('level'),
-    ...(args.flags.get('rounds') === undefined
-      ? {}
-      : { levellingRounds: Number(args.flags.get('rounds')) }),
-    resourceField: args.flags.get('resource')
+  const rounds = args.flags.get('rounds');
+  const { proposal, notes, direction } = scheduleFor(vault, scope, {
+    start, deadline, level: args.booleans.has('level'), resource: args.flags.get('resource'),
+    rounds: rounds === undefined ? undefined : Number(rounds)
   });
-
-  const ids = buildIdMap(scope.tasks);
-  const operations = buildScheduleProposal(scope.tasks, result, ids, vault.settings);
-  const direction =
-    start === null ? `backward from ${deadline?.raw}` : `forward from ${start.raw}`;
-  const proposal = {
-    version: 1,
-    rationale: `Scheduled ${scope.description} ${direction}${
-      args.booleans.has('level') ? ', levelled against resource capacity' : ''
-    }.`,
-    operations
-  };
+  const { operations } = proposal;
 
   const out = args.flags.get('out');
   if (out !== undefined) {
@@ -277,8 +274,8 @@ function commandSchedule(args: Args): string {
     `${operations.length} of ${scope.tasks.length} task(s) would move.`,
     ''
   ];
-  for (const note of result.notes) lines.push(`- ${note}`);
-  if (result.notes.length > 0) lines.push('');
+  for (const note of notes) lines.push(`- ${note}`);
+  if (notes.length > 0) lines.push('');
 
   if (operations.length > 0) {
     lines.push('| task | start | due |');
@@ -326,11 +323,16 @@ Schedule
 
 Validate and apply
   --file F          The proposal, as JSON
+  --out F           validate only: save the proposal with the result it was checked on
   --write           apply only: edit the notes. Refused if validation found an error.
   --undo-out F      apply only: write the proposal that puts everything back.
   --allow-cycles    apply only: write even though the change restores a circular
                     dependency. Only an undo file should routinely need this.
   Use the same scope flags you used for the snapshot it was written against.
+
+  When tasks follow their own calendars, a proposal from schedule or validate --out
+  carries a \`basis\`: the dates and working time it was checked with. Both commands
+  refuse it if a calendar, a link or a date has changed the result since.
 
   Writes edit only the keys the proposal names, in place. They go through the file
   rather than through TaskNotes, so dateModified is not updated; Obsidian's watcher

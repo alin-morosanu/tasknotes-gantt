@@ -15,7 +15,6 @@ import {
 import { exportSvg, graphicSizeProblem } from '../export/svg';
 import { exportCsv } from '../export/csv';
 import { exportMermaid, mermaidCodeBlock } from '../export/mermaid';
-import { minutesPerDay } from '../model/calendar';
 import { calendarFrom } from '../settings/defaults';
 import { Notice } from 'obsidian';
 import type { GanttSettings } from '../settings/defaults';
@@ -192,8 +191,7 @@ export class GanttStandaloneView extends ItemView {
           exportCsv(snapshot.rows, snapshot.bars, {
             calendar: calendarFrom(settings),
             scheduleFor: snapshot.scheduleFor,
-            varianceFor: snapshot.varianceFor,
-            minutesPerDay: minutesPerDay(calendarFrom(settings))
+            varianceFor: snapshot.varianceFor
           })
         );
         break;
@@ -260,11 +258,12 @@ export class GanttStandaloneView extends ItemView {
           capacity.unestimatedTotal > 0
             ? ` ${capacity.unestimatedTotal} have no time estimate and contribute nothing to it.`
             : '';
+        const notes = controller.loadNotes;
         buildBanner(
           host,
           `Load chart: measuring "${field}" — ${capacity.assignedTasks} of ` +
-            `${capacity.consideredTasks} tasks carry one.${missing}`,
-          capacity.unestimatedTotal > 0 ? 'warn' : 'info'
+            `${capacity.consideredTasks} tasks carry one.${missing}${notes && ` ${notes}`}`,
+          capacity.unestimatedTotal > 0 || capacity.unallocatedMinutes > 0 || capacity.excessMinutes > 0 ? 'warn' : 'info'
         );
       }
     }
@@ -289,6 +288,9 @@ export class GanttStandaloneView extends ItemView {
           : undefined
       );
     }
+
+    const unsettled = controller.calendarWarning();
+    if (unsettled) buildBanner(host, unsettled, 'warn');
 
     const warning = controller.dependencyWarning(true);
     if (warning) buildBanner(host, warning.message, 'warn', warning.action);

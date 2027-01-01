@@ -1,8 +1,9 @@
 import type { Bar, Edge, GanttTask, TaskNotesCatalog, TaskPath } from '../types';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
-import { addDays, formatTaskDate, startOfDay, startOfNextDay } from '../model/dates';
+import { addDays, formatTaskDate, MINUTE_MS, parseTaskDate, startOfDay, startOfNextDay } from '../model/dates';
 import {
   addWorkMinutes,
+  calendarOf,
   endOfWorkday,
   normalizeCalendar,
   snapBackward,
@@ -13,12 +14,14 @@ import {
   workMinutesBetween,
   type WorkingCalendar
 } from '../model/calendar';
-import { datesForPlacement, placeWork, withinBounds } from '../model/placement';
-import { backwardBound, forwardBound, resolveEarlyStart, resolveLateFinish } from '../model/constraints';
+import { datesForPlacement, placeWork, timedEdge, withinBounds } from '../model/placement';
+import {
+  backwardBound, forwardBound, latestBound, resolveEarlyStart, resolveLateFinish, type Bound
+} from '../model/constraints';
 import { buildAdjacency, buildEdges, detectCycles, topologicalOrder } from '../model/graph';
-import { computeBars, invertedDates, isMilestone } from '../model/geometry';
+import { computeBar, computeBars, invertedDates, isMilestone, type GeometryOptions } from '../model/geometry';
 import { computeSchedule } from '../model/schedule';
-import { computeCapacity, planLevelling } from '../model/capacity';
+import { computeCapacity, isOver, planLevelling } from '../model/capacity';
 import type { Operation } from './proposal';
 import { idFor, type IdMap } from './ids';
 
@@ -81,6 +84,8 @@ export interface AutoscheduleInput {
 export interface ScheduledSpan {
   startMs: number;
   endMs: number;
+  /** The dates to save, already read back as this span. Absent for work left in place. */
+  dates?: { scheduled?: string; due?: string };
 }
 
 export interface AutoscheduleResult {
@@ -94,7 +99,11 @@ export interface AutoscheduleResult {
 
 interface Prepared {
   settings: GanttSettings;
+  /** The vault default. Capacity is measured on it. */
   cal: WorkingCalendar;
+  /** The hours each task keeps. Work is placed, and delays counted, on these. */
+  calendarFor: (path: TaskPath) => WorkingCalendar;
+  geometry: GeometryOptions;
   edges: Edge[];
   adjacency: ReturnType<typeof buildAdjacency>;
   order: TaskPath[];
@@ -107,6 +116,8 @@ interface Prepared {
   guessed: number;
   /** Tasks whose authored span falls entirely on non-working days. */
   nonWorking: number;
+  /** Tasks left alone because a calendar they rely on is not settled. */
+  unsettled: TaskPath[];
 }
 
 function prepare(input: AutoscheduleInput): Prepared {
@@ -114,12 +125,14 @@ function prepare(input: AutoscheduleInput): Prepared {
   const cal = normalizeCalendar(calendarFrom(settings));
   const byPath = new Map(tasks.map((t) => [t.path, t]));
 
-  const bars = computeBars([...tasks], {
+  const calendarFor = (path: TaskPath) => normalizeCalendar(calendarOf(byPath.get(path), cal));
+  const geometry: GeometryOptions = {
     calendar: cal,
     dueDateInclusive: settings.dueDateInclusive,
     defaultDurationMinutes: settings.defaultDurationMinutes,
     todayMs: input.now
-  });
+  };
+  const bars = computeBars([...tasks], geometry);
 
   const { edges } = buildEdges([...tasks]);
   const paths = tasks.map((t) => t.path);
@@ -143,13 +156,25 @@ function prepare(input: AutoscheduleInput): Prepared {
   // work actually happened, and its successors are better constrained by where it
   // really ran than by where a plan would have put it.
   const fixed = new Map<TaskPath, ScheduledSpan>();
-  for (const path of order) {
+  const unsettled = new Set<TaskPath>();
+  const backward = input.deadlineMs !== undefined && input.startMs === undefined;
+  for (const path of backward ? [...order].reverse() : order) {
     const task = byPath.get(path);
     const bar = bars.get(path);
     if (task === undefined || bar === undefined) continue;
     const fixedPoint = settings.workingDayScheduling && isMilestone(task) && (task.scheduled || task.due);
-    const unsafe = task.invalidDates || invertedDates(task.scheduled, task.due, cal, settings.dueDateInclusive);
-    if (!task.completed && !fixedPoint && !unsafe) continue;
+    const unsafe = task.invalidDates || invertedDates(task.scheduled, task.due, calendarFor(path), settings.dueDateInclusive);
+    if (!task.completed && !fixedPoint && !unsafe) {
+      // A task placed after one on a fallback calendar would inherit the same guess, so
+      // the whole chain waits. Visit it in the direction this pass places work.
+      const links = (backward ? adjacency.successors : adjacency.predecessors).get(path) ?? [];
+      const waits = links.some(edge => unsettled.has(backward ? edge.to : edge.from));
+      if (!task.calendar?.problem && !waits) continue;
+      unsettled.add(path);
+      fixed.set(path, { startMs: bar.startMs, endMs: bar.endMs });
+      skipped.push({ path, reason: task.calendar?.problem ? 'needs a calendar' : 'linked to a task that needs a calendar' });
+      continue;
+    }
     fixed.set(path, { startMs: bar.startMs, endMs: bar.endMs });
     skipped.push({ path, reason: task.completed ? 'already done' : unsafe ? 'check task dates' : 'fixed milestone' });
   }
@@ -178,7 +203,7 @@ function prepare(input: AutoscheduleInput): Prepared {
     const anchored = task.timeEstimate !== null || (task.scheduled !== null && task.due !== null);
     if (!anchored) guessed += 1;
 
-    const spanMinutes = Math.max(0, workMinutesBetween(cal, bar.startMs, bar.endMs));
+    const spanMinutes = Math.max(0, workMinutesBetween(calendarFor(path), bar.startMs, bar.endMs));
     if (isMilestone(task)) {
       duration.set(path, 0);
       continue;
@@ -192,90 +217,170 @@ function prepare(input: AutoscheduleInput): Prepared {
   }
 
   return {
-    settings, cal, edges, adjacency, order, byPath, bars, duration, fixed, skipped, guessed, nonWorking
+    settings, cal, calendarFor, geometry, edges, adjacency, order, byPath, bars, duration, fixed, skipped, guessed, nonWorking,
+    unsettled: [...unsettled]
   };
 }
 
-/** One forward pass. `floor` is the earliest anything may start; `pinned` overrides it. */
+/** The dates a placement would save. */
+function datesFor(
+  task: GanttTask, span: ScheduledSpan, settings: GanttSettings
+): NonNullable<ScheduledSpan['dates']> {
+  if (settings.workingDayScheduling) return datesForPlacement(task, span, settings.dueDateInclusive);
+  const point = span.endMs === span.startMs;
+  const dueMs = point || settings.dueDateInclusive ? span.endMs - 1 : startOfNextDay(span.endMs - 1);
+  return {
+    scheduled: formatTaskDate(point ? span.endMs - 1 : span.startMs, true),
+    due: formatTaskDate(dueMs, true)
+  };
+}
+
+/**
+ * Where a placement sits once its dates are saved and read again.
+ *
+ * Another task can be open during the hours an all-day date rounds over, so what follows
+ * has to be placed from this and not from the minute the work was calculated to end.
+ */
+function readBack(p: Prepared, task: GanttTask, span: ScheduledSpan): ScheduledSpan {
+  const dates = datesFor(task, span, p.settings);
+  const { startMs, endMs } = computeBar({
+    ...task,
+    scheduled: dates.scheduled === undefined ? task.scheduled : parseTaskDate(dates.scheduled),
+    due: dates.due === undefined ? task.due : parseTaskDate(dates.due)
+  }, p.geometry);
+  return { startMs, endMs, dates };
+}
+
+/** Rounding can cross a bound more than once, for example at a close and then a day off. */
+const PLACEMENT_ATTEMPTS = 8;
+
+/**
+ * Place work from `anchor` in the given direction, moving on until the dates it would
+ * save hold every link. Each step is the next minute or day this task can use.
+ */
+function place(
+  p: Prepared, task: GanttTask, anchor: number, minutes: number, direction: 1 | -1,
+  holds: (saved: ScheduledSpan, attempt: number) => boolean
+): ScheduledSpan {
+  const cal = p.calendarFor(task.path);
+  const { workingDayScheduling, dueDateInclusive } = p.settings;
+  const placed = (from: number): ScheduledSpan => {
+    if (workingDayScheduling) return placeWork(cal, from, minutes, direction, task, dueDateInclusive);
+    if (direction < 0) {
+      const endMs = dayEnd(cal, from);
+      return { startMs: minutes === 0 ? endMs : dayStart(cal, subWorkMinutes(cal, endMs, minutes)), endMs };
+    }
+    const startMs = dayStart(cal, from);
+    const endMs = minutes === 0 ? endOfWorkday(cal, startMs) : dayEnd(cal, addWorkMinutes(cal, startMs, minutes));
+    return { startMs: minutes === 0 ? endMs : startMs, endMs };
+  };
+  const onward = ({ startMs, endMs }: ScheduledSpan, attempt: number): number => {
+    if (!workingDayScheduling) return direction > 0 ? startOfNextDay(startMs) : startOfDay(endMs - 1);
+    if (direction > 0) return startMs + MINUTE_MS;
+    // An exclusive due date ends at an opening. After a close at midnight, a minute back
+    // rounds up to the same opening, so the next step is the whole day.
+    return (attempt === 1 || timedEdge(task, 'due') || dueDateInclusive ? endMs : startOfDay(endMs)) - MINUTE_MS;
+  };
+  let span = placed(anchor);
+  let saved = readBack(p, task, span);
+  for (let attempt = 1; attempt < PLACEMENT_ATTEMPTS && !holds(saved, attempt); attempt += 1) {
+    span = placed(onward(span, attempt));
+    saved = readBack(p, task, span);
+  }
+  return saved;
+}
+
+/** One forward pass. `start` is the earliest anything may begin; `pinned` overrides it. */
 function forwardPass(
   p: Prepared,
-  floorMs: number,
+  startMs: number,
   pinned: ReadonlyMap<TaskPath, number>
 ): Map<TaskPath, ScheduledSpan> {
   const spans = new Map<TaskPath, ScheduledSpan>();
 
   for (const path of p.order) {
     const already = p.fixed.get(path);
-    if (already !== undefined) {
-      spans.set(path, already);
+    const task = p.byPath.get(path);
+    if (already !== undefined || task === undefined) {
+      if (already !== undefined) spans.set(path, already);
       continue;
     }
 
+    const cal = p.calendarFor(path);
     const minutes = p.duration.get(path) ?? 0;
-    const bounds = [];
+    const bounds: Bound[] = [];
     for (const edge of p.adjacency.predecessors.get(path) ?? []) {
       const pred = spans.get(edge.from);
       if (pred === undefined) continue;
-      bounds.push(forwardBound(edge, pred.startMs, pred.endMs, p.cal));
+      bounds.push(forwardBound(edge, pred.startMs, pred.endMs, cal));
     }
 
-    const fromNetwork = resolveEarlyStart(bounds, minutes, p.cal);
+    const floorMs = firstMoment(p, path, startMs);
+    const fromNetwork = resolveEarlyStart(bounds, minutes, cal);
     const earliest = Math.max(fromNetwork ?? floorMs, floorMs, pinned.get(path) ?? floorMs);
-    if (p.settings.workingDayScheduling) {
-      const task = p.byPath.get(path)!;
-      let span = placeWork(p.cal, earliest, minutes, 1, task, p.settings.dueDateInclusive);
-      if (!withinBounds(span, bounds)) {
-        // Finishing on a closure must not round back before a finish-to-finish bound.
-        span = placeWork(p.cal, span.startMs + 60_000, minutes, 1, task, p.settings.dueDateInclusive);
-      }
-      spans.set(path, span);
-      continue;
-    }
-    const startMs = dayStart(p.cal, earliest);
-    const endMs = minutes === 0 ? endOfWorkday(p.cal, startMs) : dayEnd(p.cal, addWorkMinutes(p.cal, startMs, minutes));
-    spans.set(path, { startMs: minutes === 0 ? endMs : startMs, endMs });
+    spans.set(path, place(p, task, earliest, minutes, 1, saved => withinBounds(saved, bounds)));
   }
 
   return spans;
 }
 
-/** One backward pass. Nothing finishes later than `ceilingMs`. */
-function backwardPass(p: Prepared, ceilingMs: number): Map<TaskPath, ScheduledSpan> {
+/** One backward pass. Nothing finishes later than the deadline. */
+function backwardPass(p: Prepared, deadlineMs: number): Map<TaskPath, ScheduledSpan> {
   const spans = new Map<TaskPath, ScheduledSpan>();
 
   for (const path of [...p.order].reverse()) {
     const already = p.fixed.get(path);
-    if (already !== undefined) {
-      spans.set(path, already);
+    const task = p.byPath.get(path);
+    if (already !== undefined || task === undefined) {
+      if (already !== undefined) spans.set(path, already);
       continue;
     }
 
+    const cal = p.calendarFor(path);
     const minutes = p.duration.get(path) ?? 0;
-    const bounds = [];
+    const bounds: Bound[] = [];
+    const followers: { edge: Edge; succ: ScheduledSpan; own: WorkingCalendar }[] = [];
     for (const edge of p.adjacency.successors.get(path) ?? []) {
       const succ = spans.get(edge.to);
       if (succ === undefined) continue;
-      bounds.push(backwardBound(edge, succ.startMs, succ.endMs, p.cal));
+      const own = p.calendarFor(edge.to);
+      followers.push({ edge, succ, own });
+      bounds.push((own === cal ? backwardBound : latestBound)(edge, succ.startMs, succ.endMs, own));
     }
 
-    const fromNetwork = resolveLateFinish(bounds, minutes, p.cal);
+    const ceilingMs = lastMoment(p, path, deadlineMs);
+    const fromNetwork = resolveLateFinish(bounds, minutes, cal);
     const latest = Math.min(fromNetwork ?? ceilingMs, ceilingMs);
-    if (p.settings.workingDayScheduling) {
-      const task = p.byPath.get(path)!;
-      let span = placeWork(p.cal, latest, minutes, -1, task, p.settings.dueDateInclusive);
-      if (!withinBounds(span, bounds, -1)) {
-        span = placeWork(p.cal, span.endMs - 60_000, minutes, -1, task, p.settings.dueDateInclusive);
-      }
-      spans.set(path, span);
-      continue;
-    }
-    const endMs = dayEnd(p.cal, latest);
-    const startMs =
-      minutes === 0 ? endMs : dayStart(p.cal, subWorkMinutes(p.cal, endMs, minutes));
-    spans.set(path, { startMs, endMs });
+    // The forward rule decides. Monday's opening and Friday's close can be the same moment
+    // of work, so a clock time past the bound may still hold the link. Working-time plans
+    // step back once before relying on that, which keeps the dates they have always given.
+    spans.set(path, place(p, task, latest, minutes, -1, (saved, attempt) =>
+      (attempt > 1 || !p.settings.workingDayScheduling || withinBounds(saved, bounds, -1)) &&
+      followers.every(({ edge, succ, own }) =>
+        withinBounds(succ, [forwardBound(edge, saved.startMs, saved.endMs, own)]))));
   }
 
   return spans;
+}
+
+/** The first moment a task can use on or after the plan's start. */
+function firstMoment(p: Prepared, path: TaskPath, startMs: number): number {
+  return (p.settings.workingDayScheduling ? snapForward : dayStart)(p.calendarFor(path), startMs);
+}
+
+/**
+ * The last moment a task may use before the deadline.
+ *
+ * A deadline is read the way a due date is. `--deadline 2026-05-08` with inclusive due
+ * dates means "finished by the end of the 8th"; taken as midnight it would quietly mean
+ * the 7th, the classic Gantt off-by-one in its other direction. A team that is closed on
+ * the 8th finishes at its last close before it.
+ */
+function lastMoment(p: Prepared, path: TaskPath, deadlineMs: number): number {
+  const cal = p.calendarFor(path);
+  const { workingDayScheduling, dueDateInclusive } = p.settings;
+  if (workingDayScheduling && !dueDateInclusive) return startOfWorkday(cal, deadlineMs);
+  return dayEnd(cal, dueDateInclusive ? endOfWorkday(cal, deadlineMs) : deadlineMs);
 }
 
 /** Spans as bars, so the capacity and schedule passes can read them. */
@@ -308,17 +413,8 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
   const notes: string[] = [];
   const backward = input.deadlineMs !== undefined && input.startMs === undefined;
 
-  const floorMs = (input.settings.workingDayScheduling ? snapForward : dayStart)(p.cal, input.startMs ?? input.now);
-  // A deadline is read the way a due date is. `--deadline 2026-05-08` with inclusive
-  // due dates means "finished by the end of the 8th"; taken as midnight it would
-  // quietly mean the 7th, the classic Gantt off-by-one in its other direction.
-  const rawDeadline = input.deadlineMs ?? input.now;
-  const ceilingMs = input.settings.workingDayScheduling && !input.settings.dueDateInclusive
-    ? startOfWorkday(p.cal, rawDeadline) : dayEnd(
-    p.cal,
-    input.settings.dueDateInclusive ? endOfWorkday(p.cal, rawDeadline) : rawDeadline
-  );
-  let spans = backward ? backwardPass(p, ceilingMs) : forwardPass(p, floorMs, new Map());
+  const startMs = input.startMs ?? input.now;
+  let spans = backward ? backwardPass(p, input.deadlineMs ?? input.now) : forwardPass(p, startMs, new Map());
 
   if (input.level === true && !backward) {
     const resourceField = input.resourceField ?? input.settings.resourceField;
@@ -351,7 +447,8 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
       for (let round = 0; round < rounds; round += 1) {
         const bars = spansToBars(spans);
         const schedule = computeSchedule({
-          bars, edges: p.edges, calendar: p.cal, workingDayScheduling: input.settings.workingDayScheduling
+          bars, edges: p.edges, calendar: p.cal, calendarFor: p.calendarFor,
+          workingDayScheduling: input.settings.workingDayScheduling
         });
         const proposals = planLevelling([...p.byPath.values()], bars, {
           ...capacityOptions,
@@ -378,7 +475,7 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
           // satisfy the dependencies, which may push it later still.
           pinned.set(proposal.path, addDays(span.startMs, proposal.dayDelta));
         }
-        spans = forwardPass(p, floorMs, pinned);
+        spans = forwardPass(p, startMs, pinned);
       }
 
       if (outstanding > 0) {
@@ -387,6 +484,18 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
             `a day their resource is over capacity. The remaining work may not fit in the ` +
             `calendar at all.`
         );
+      } else {
+        // Nothing more can move, which is not the same as nothing being over the limit.
+        const over = [...computeCapacity([...p.byPath.values()], spansToBars(spans), capacityOptions)
+          .resources.values()].flatMap((lane) => lane.unlimited ? [] : [...lane.days.values()]
+          .filter((day) => isOver(day.minutes, day.capacity))
+          .map((day) => `${lane.label} on ${formatTaskDate(day.dayMs, true)}`)).sort();
+        if (over.length > 0) {
+          notes.push(
+            `${over.length} day(s) stay over capacity, because nothing on them can move: ` +
+              `${over.slice(0, 5).join(', ')}${over.length > 5 ? `, and ${over.length - 5} more` : ''}.`
+          );
+        }
       }
     }
   } else if (input.level === true) {
@@ -394,15 +503,16 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
   }
 
   if (backward) {
-    let earliest: number | null = null;
+    let first: { path: TaskPath; startMs: number } | null = null;
     for (const [path, span] of spans) {
       if (p.fixed.has(path)) continue;
-      if (earliest === null || span.startMs < earliest) earliest = span.startMs;
+      if (first === null || span.startMs < first.startMs) first = { path, startMs: span.startMs };
     }
-    if (earliest !== null && earliest < floorMs) {
-      const days = workDaysBetween(p.cal, earliest, floorMs);
+    const floorMs = first ? firstMoment(p, first.path, startMs) : startMs;
+    if (first !== null && first.startMs < floorMs) {
+      const days = workDaysBetween(p.calendarFor(first.path), first.startMs, floorMs);
       notes.push(
-        `This deadline needs work to have started on ${formatTaskDate(startOfDay(earliest), true)}` +
+        `This deadline needs work to have started on ${formatTaskDate(startOfDay(first.startMs), true)}` +
           `, which is ${days} working day(s) before ${formatTaskDate(startOfDay(floorMs), true)}. ` +
           `The deadline cannot be met without cutting scope or shortening estimates.`
       );
@@ -437,18 +547,29 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
   const remaining = computeSchedule({
     bars: finalBars,
     edges: p.edges,
-    calendar: p.cal
+    calendar: p.cal,
+    calendarFor: p.calendarFor
   }).violations.filter((v) => untouchable.has(v.edge.to) || untouchable.has(v.edge.from));
   if (remaining.length > 0) {
     notes.push(
       `${remaining.length} dependency conflict(s) remain, all involving a task this pass ` +
-        `left alone. They were there before and cannot be fixed by rescheduling.`
+        `left alone. Moving the other tasks cannot fix them.`
     );
   }
 
   const inCycle = p.skipped.filter((s) => s.reason.startsWith('in a circular')).length;
   if (inCycle > 0) {
     notes.push(`${inCycle} task(s) are in a circular dependency and were not scheduled.`);
+  }
+  if (p.unsettled.length > 0) {
+    notes.push(
+      `${p.unsettled.length} task(s) were left alone because they need a calendar, or are ` +
+        `linked to a task that does.`
+    );
+    for (const path of p.unsettled.sort()) {
+      const task = p.byPath.get(path);
+      if (task?.calendar?.problem) notes.push(`${task.title}: ${task.calendar.problem}`);
+    }
   }
   const done = p.skipped.filter((s) => s.reason === 'already done').length;
   if (done > 0) notes.push(`${done} finished task(s) were left where they are.`);
@@ -466,31 +587,18 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
 export function buildScheduleProposal(
   tasks: readonly GanttTask[],
   result: AutoscheduleResult,
-  ids: IdMap,
-  settings: GanttSettings
+  ids: IdMap
 ): Operation[] {
   const skippedPaths = new Set(result.skipped.map((s) => s.path));
   const operations: Operation[] = [];
 
   for (const task of tasks) {
     if (skippedPaths.has(task.path)) continue;
-    const span = result.spans.get(task.path);
-    if (span === undefined) continue;
-
-    if (settings.workingDayScheduling) {
-      const fields = datesForPlacement(task, span, settings.dueDateInclusive);
-      if (task.scheduled?.raw !== fields.scheduled || task.due?.raw !== fields.due) {
-        operations.push({ op: 'set_dates', id: idFor(task.path, ids), ...fields });
-      }
-      continue;
+    const dates = result.spans.get(task.path)?.dates;
+    if (dates === undefined) continue;
+    if (task.scheduled?.raw !== dates.scheduled || task.due?.raw !== dates.due) {
+      operations.push({ op: 'set_dates', id: idFor(task.path, ids), ...dates });
     }
-    const point = span.endMs === span.startMs;
-    const scheduled = formatTaskDate(point ? span.endMs - 1 : span.startMs, true);
-    const dueMs = point || settings.dueDateInclusive ? span.endMs - 1 : startOfNextDay(span.endMs - 1);
-    const due = formatTaskDate(dueMs, true);
-
-    if (task.scheduled?.raw === scheduled && task.due?.raw === due) continue;
-    operations.push({ op: 'set_dates', id: idFor(task.path, ids), scheduled, due });
   }
 
   return operations;

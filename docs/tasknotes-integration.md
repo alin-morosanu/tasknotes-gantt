@@ -76,6 +76,11 @@ user-configurable. The defaults:
 | `archiveTag` | `archived` | **A tag, not a boolean property** |
 | `sortOrder` | `tasknotes_manual_order` | LexoRank; used by manual sort |
 
+One more property is read if you name it in this plugin's settings. **Task calendar
+property** links a calendar note from a task. It is not part of TaskNotes' mapping, and
+the plugin never writes it. Without that setting, a property called `calendar` means
+nothing here.
+
 Anything not in the mapping lands in `GanttTask.extra`, which is where user fields like
 `initiative` and non-TaskNotes fields like `assignee` are read from.
 

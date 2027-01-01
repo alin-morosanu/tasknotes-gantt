@@ -1,8 +1,10 @@
-import type { GanttTask } from '../../src/types';
+import type { GanttTask, TaskDate } from '../../src/types';
 import { parseTaskDate } from '../../src/model/dates';
 import { buildSnapshot, type AgentSnapshot } from '../../src/agent/snapshot';
-import { buildIdMap, type IdMap } from '../../src/agent/ids';
-import { parseProposal, type ParsedProposal } from '../../src/agent/proposal';
+import { autoschedule, buildScheduleProposal } from '../../src/agent/autoschedule';
+import { basisOf, compareBasis, placedBy, type PlanBasis } from '../../src/agent/basis';
+import { buildIdMap, idFor, type IdMap } from '../../src/agent/ids';
+import { parseProposal, type ParsedProposal, type Proposal } from '../../src/agent/proposal';
 import { simulate, type SimulationResult } from '../../src/agent/simulate';
 import { buildReport, type ValidationReport } from '../../src/agent/diff';
 import { planWrites, type WritePlan } from './apply';
@@ -106,14 +108,17 @@ export function applyScope(vault: VaultData, options: ScopeOptions): Scope {
   return { tasks, description: parts.length === 0 ? 'whole vault' : parts.join(', ') };
 }
 
-export function snapshotFor(vault: VaultData, scope: Scope, tasks = scope.tasks): AgentSnapshot {
+export function snapshotFor(
+  vault: VaultData, scope: Scope, tasks = scope.tasks, now = Date.now()
+): AgentSnapshot {
   return buildSnapshot({
     vaultPath: vault.vaultPath,
     tasks,
     totalInVault: vault.tasks.length,
     scopeDescription: scope.description,
     catalog: vault.catalog,
-    settings: vault.settings
+    settings: vault.settings,
+    now
   });
 }
 
@@ -122,6 +127,17 @@ export interface Evaluation {
   parsed: ParsedProposal;
   applied: SimulationResult;
   report: ValidationReport;
+  /** What this result rests on. Absent unless one of its tasks follows its own calendar. */
+  basis?: PlanBasis;
+}
+
+export interface EvaluationOptions {
+  /** One instant for every step, so a task without dates cannot move between them. */
+  now?: number;
+  /** An earlier check of the same operations, for a caller that remembers one. */
+  previous?: (parsed: ParsedProposal) => PlanBasis | undefined;
+  /** Check the plan afresh. Differences from its own basis are reported, not refused. */
+  refresh?: boolean;
 }
 
 /**
@@ -130,17 +146,86 @@ export interface Evaluation {
  * The scope must match the snapshot the proposal was written against, or ids will not
  * resolve. Nothing here touches a file.
  */
-export function evaluateProposal(vault: VaultData, scope: Scope, raw: unknown): Evaluation {
+export function evaluateProposal(
+  vault: VaultData, scope: Scope, raw: unknown, options: EvaluationOptions = {}
+): Evaluation {
+  const { settings, catalog } = vault;
+  const now = options.now ?? Date.now();
   const ids = buildIdMap(scope.tasks);
-  const parsed = parseProposal(raw, ids, vault.catalog);
-  const applied = simulate(scope.tasks, parsed.resolved, vault.settings, vault.catalog);
+  const parsed = parseProposal(raw, ids, catalog);
+  const applied = simulate(scope.tasks, parsed.resolved, settings, catalog, now,
+    (task) => vault.calendars.resolve(task.path, task.extra, task.projects));
+  const after = snapshotFor(vault, scope, applied.tasks, now);
+
+  const placed = placedBy(parsed.resolved, settings.calendarField);
+  const basis = basisOf(applied.tasks, placed, after, ids, settings, now);
+  const was = parsed.proposal.basis ?? options.previous?.(parsed);
+  const change = was && compareBasis(
+    was, basis,
+    (id) => parsed.resolved.find(({ path }) => idFor(path, ids) === id)?.index ?? -1,
+    (id) => applied.tasks.find(({ path }) => idFor(path, ids) === id)?.calendar?.problem
+  );
+  const stale = change?.issues ?? [];
+
   const report = buildReport(
-    snapshotFor(vault, scope),
-    snapshotFor(vault, scope, applied.tasks),
-    [...parsed.errors, ...applied.errors],
+    snapshotFor(vault, scope, scope.tasks, now), after,
+    [...parsed.errors, ...applied.errors, ...(options.refresh ? [] : stale)],
     parsed.proposal.rationale
   );
-  return { ids, parsed, applied, report };
+  if (options.refresh) report.neutral.unshift(...stale.map(({ message }) => message));
+  report.neutral.unshift(...change?.notes ?? []);
+
+  const evaluation: Evaluation = { ids, parsed, applied, report };
+  if (applied.tasks.some((task) => placed.has(task.path) && task.calendar) && Object.keys(basis.tasks).length > 0) {
+    evaluation.basis = report.basis = basis;
+  }
+  return evaluation;
+}
+
+/** The plan changed since it was checked. Say how to get one that holds. */
+export function isStale(report: ValidationReport): boolean {
+  return report.errors.some((e) => e.kind === 'stale');
+}
+
+export interface ScheduleOptions {
+  start: TaskDate | null;
+  deadline: TaskDate | null;
+  level: boolean;
+  resource?: string | undefined;
+  rounds?: number | undefined;
+}
+
+export interface SchedulePlan {
+  direction: string;
+  proposal: Proposal;
+  notes: string[];
+}
+
+/** Lay the scope out from a start or back from a deadline, as a proposal. */
+export function scheduleFor(vault: VaultData, scope: Scope, options: ScheduleOptions): SchedulePlan {
+  const { start, deadline, level, resource, rounds } = options;
+  const now = Date.now();
+  const result = autoschedule({
+    tasks: scope.tasks,
+    settings: vault.settings,
+    catalog: vault.catalog,
+    now,
+    ...(start === null ? {} : { startMs: start.ms }),
+    ...(deadline === null ? {} : { deadlineMs: deadline.ms }),
+    level,
+    ...(resource === undefined ? {} : { resourceField: resource }),
+    ...(rounds === undefined ? {} : { levellingRounds: rounds })
+  });
+  // Ids come from the same scope the caller will validate against.
+  const operations = buildScheduleProposal(scope.tasks, result, buildIdMap(scope.tasks));
+  const direction = start === null ? `backward from ${deadline?.raw}` : `forward from ${start.raw}`;
+  const proposal: Proposal = {
+    version: 1,
+    rationale: `Scheduled ${scope.description} ${direction}${level ? ', levelled against resource capacity' : ''}.`,
+    operations
+  };
+  const { basis } = evaluateProposal(vault, scope, proposal, { now });
+  return { direction, notes: result.notes, proposal: basis ? { ...proposal, basis } : proposal };
 }
 
 /** The file edits an evaluation implies, plus the proposal that would undo them. */
