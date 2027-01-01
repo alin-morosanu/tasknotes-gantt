@@ -290,6 +290,9 @@ export class GanttStandaloneView extends ItemView {
       );
     }
 
+    const unsettled = controller.calendarWarning();
+    if (unsettled) buildBanner(host, unsettled, 'warn');
+
     const warning = controller.dependencyWarning(true);
     if (warning) buildBanner(host, warning.message, 'warn', warning.action);
 

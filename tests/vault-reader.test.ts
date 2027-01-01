@@ -1,8 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { App } from 'obsidian';
+import type { App, BasesEntry } from 'obsidian';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { tasksFromEntries } from '../src/data/adapter-bases';
 import { VaultAdapter } from '../src/data/adapter-vault';
+import { readCalendarNote } from '../src/data/calendar-note';
+import { TaskCalendars } from '../src/data/task-calendars';
+import { localCalendarFrom } from '../src/settings/defaults';
 import { note, removeScratchVaults, scratchVault } from './fixtures/vault';
 import {
   countChecklist,
@@ -275,5 +279,93 @@ describe('parity with the plugin reader', () => {
       expect(viaYaml.projects).toEqual(direct.projects);
       expect(viaYaml.contexts).toEqual(direct.contexts);
     }
+  });
+});
+
+describe('task calendars in every reader', () => {
+  afterEach(removeScratchVaults);
+  const calendar = (days: string, hours: string) =>
+    `---\ntngantt: calendar\npattern: "FREQ=WEEKLY;BYDAY=${days}"\nworking_hours: ["${hours}"]\ntags: [task]\n---\n`;
+  const files = {
+    'Calendars/Daytime.md': calendar('MO,TU,WE,TH,FR', '09:00-17:00'),
+    'Calendars/Evenings.md': calendar('MO,TU,WE,TH', '18:00-21:00'),
+    'Calendars/Broken.md': '---\ntngantt: calendar\n  pattern: [\ntags: [task]\n---\n',
+    'archive/Old.md': calendar('MO', '09:00-10:00'),
+    'A/Team.md': calendar('MO', '09:00-10:00'),
+    'Long folder/Team.md': calendar('TU', '09:00-10:00'),
+    'Projects/Main job.md': '# Main job\n', 'Projects/Side project.md': '# Side project\n'
+  };
+  const notes = {
+    'Default.md': note('Default', {}),
+    'Side.md': note('Side', { projects: '["[[Side project]]"]' }),
+    'Shared.md': note('Shared', { projects: '["[[Side project]]", "[[Main job]]"]' }),
+    'Reversed.md': note('Reversed', { projects: '["[[Main job]]", "[[Side project]]"]' }),
+    'Chosen.md': note('Chosen', { projects: '["[[Main job]]", "[[Side project]]"]', hours: '"[[Evenings]]"' }),
+    'Ambiguous.md': note('Ambiguous', { hours: '"[[Team]]"' }),
+    'Malformed.md': note('Malformed', { hours: '"[[Calendars/Broken]]"' }),
+    'Excluded.md': note('Excluded', { hours: '"[[archive/Old]]"' }),
+    'Unquoted.md': note('Unquoted', { hours: '[[Calendars/Evenings]]' })
+  };
+  const planner = {
+    taskCalendars: true, calendarField: 'hours', projectCalendars: {
+      'Projects/Main job.md': 'Calendars/Daytime.md', 'Projects/Side project.md': 'Calendars/Evenings.md'
+    }
+  };
+
+  function read(settings: Record<string, unknown>) {
+    const root = scratchVault(notes, files, settings);
+    fs.writeFileSync(path.join(root, '.obsidian/plugins/tasknotes/data.json'), JSON.stringify({ excludedFolders: 'archive' }));
+    const data = readVault(root);
+    // Stand in for Obsidian's index with the same notes, read by the same parser.
+    const paths = [...Object.keys(files), ...Object.keys(notes).map(name => 'TaskNotes/Tasks/' + name)];
+    const frontmatter = (name: string) =>
+      parseFrontmatter(splitNote(fs.readFileSync(path.join(root, name), 'utf8')).frontmatter);
+    const calendars = new TaskCalendars({
+      settings: () => data.settings, paths: () => [...paths].reverse(),
+      read: name => readCalendarNote(name, data.catalog.identification, localCalendarFrom(data.settings),
+        file => paths.includes(file) ? frontmatter(file) : null)
+    });
+    const app = {
+      vault: { getMarkdownFiles: () => paths.map(name => ({ path: name })) },
+      metadataCache: { getFileCache: (file: { path: string }) => ({ frontmatter: frontmatter(file.path) }) }
+    } as unknown as App;
+    const chart = new VaultAdapter(app, data.catalog, () => null, calendars).readAll();
+    const bases = tasksFromEntries(paths.map(name => ({ file: { path: name } })) as BasesEntry[], {
+      calendars, catalog: data.catalog, resolveLink: () => null, getFrontmatter: frontmatter, getChecklist: () => undefined
+    });
+    return { root, data, chart, bases };
+  }
+
+  it('agrees on the calendar, source and problem for the same notes', () => {
+    const { root, data, chart, bases } = read(planner);
+    const byPath = (tasks: readonly { path: string; calendar?: unknown }[]) =>
+      Object.fromEntries(tasks.map(task => [path.basename(task.path, '.md'), task.calendar]));
+    const cli = byPath(data.tasks);
+    expect(Object.keys(cli).sort()).toEqual(Object.keys(notes).map(name => path.basename(name, '.md')).sort());
+    expect(cli).toMatchObject({
+      Default: { source: 'default', note: null },
+      Side: { source: 'project', note: 'Calendars/Evenings.md' },
+      Chosen: { source: 'task', note: 'Calendars/Evenings.md' },
+      Shared: { source: 'default', problem: expect.stringContaining('Projects/Side project.md') as string },
+      Ambiguous: { source: 'default', problem: expect.stringContaining('Long folder/Team.md') as string },
+      Malformed: { source: 'default', problem: expect.stringContaining('Calendars/Broken.md') as string },
+      Excluded: { source: 'default', problem: expect.stringContaining('excluded') as string },
+      Unquoted: { source: 'default', problem: expect.stringContaining('quotes') as string }
+    });
+    expect(cli['Reversed']).toEqual(cli['Shared']);
+    // Only the wording of a YAML error differs. Obsidian reports missing properties.
+    const comparable = (tasks: Record<string, unknown>) => ({ ...tasks, Malformed: null });
+    expect(comparable(byPath(chart))).toEqual(comparable(cli));
+    expect(comparable(byPath(bases.filter(task => task.path.startsWith('TaskNotes/'))))).toEqual(comparable(cli));
+    expect(byPath(chart)['Malformed']).toMatchObject({ source: 'default', problem: expect.any(String) as string });
+    for (const [name, text] of Object.entries(files)) expect(fs.readFileSync(path.join(root, name), 'utf8')).toBe(text);
+  });
+
+  it('opens no calendar note and adds nothing to a task while assignments are off', () => {
+    const reads = vi.spyOn(fs, 'readFileSync');
+    const { data } = read({ ...planner, taskCalendars: false });
+    reads.mockRestore();
+    expect(data.tasks.some(task => 'calendar' in task)).toBe(false);
+    expect(data.tasks.map(task => task.extra['hours']).filter(Boolean)).toHaveLength(5);
   });
 });

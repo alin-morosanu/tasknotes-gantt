@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { CATALOG } from './tasks';
+import manifest from '../../manifest.json';
 
 /**
  * A real vault on disk, for tests that have to go through the file layer.
@@ -32,7 +33,13 @@ export function note(id: string, body: Record<string, string>): string {
 
 const created: string[] = [];
 
-export function scratchVault(notes: Record<string, string>): string {
+/**
+ * `notes` land in the task folder. `files` take full vault paths, for projects and
+ * calendars, and `planner` becomes this plugin's saved settings.
+ */
+export function scratchVault(
+  notes: Record<string, string>, files: Record<string, string> = {}, planner?: Record<string, unknown>
+): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tng-vault-'));
   created.push(root);
   fs.mkdirSync(path.join(root, '.obsidian/plugins/tasknotes'), { recursive: true });
@@ -43,6 +50,15 @@ export function scratchVault(notes: Record<string, string>): string {
   fs.mkdirSync(path.join(root, 'TaskNotes/Tasks'), { recursive: true });
   for (const [name, text] of Object.entries(notes)) {
     fs.writeFileSync(path.join(root, 'TaskNotes/Tasks', name), text);
+  }
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.join(root, path.dirname(name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), text);
+  }
+  if (planner) {
+    const dir = path.join(root, '.obsidian/plugins', manifest.id);
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'data.json'), JSON.stringify(planner));
   }
   return root;
 }

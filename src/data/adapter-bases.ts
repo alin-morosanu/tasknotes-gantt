@@ -1,5 +1,6 @@
 import type { BasesEntry } from 'obsidian';
 import type { GanttTask, TaskNotesCatalog } from '../types';
+import type { CalendarResolver } from './task-calendars';
 import { normalizeTask, type NormalizeContext, type RawTaskRecord } from './normalize';
 
 /**
@@ -19,7 +20,7 @@ import { normalizeTask, type NormalizeContext, type RawTaskRecord } from './norm
  * are resolved back through the file instead.
  */
 export interface BasesAdapterDeps {
-  calendarPath?: string;
+  calendars?: CalendarResolver;
   getFrontmatter: (path: string) => Record<string, unknown> | null;
   getChecklist: (path: string) => { done: number; total: number } | undefined;
   catalog: TaskNotesCatalog;
@@ -30,13 +31,16 @@ export function tasksFromEntries(
   entries: readonly BasesEntry[],
   deps: BasesAdapterDeps
 ): GanttTask[] {
-  const ctx: NormalizeContext = { catalog: deps.catalog, resolveLink: deps.resolveLink };
+  const ctx: NormalizeContext = {
+    catalog: deps.catalog, resolveLink: deps.resolveLink,
+    ...(deps.calendars && { calendars: deps.calendars })
+  };
   const tasks: GanttTask[] = [];
   const seen = new Set<string>();
 
   for (const entry of entries) {
     const path = entry.file?.path;
-    if (typeof path !== 'string' || seen.has(path) || path === deps.calendarPath) continue;
+    if (typeof path !== 'string' || seen.has(path) || deps.calendars?.isCalendar(path)) continue;
     seen.add(path);
 
     const frontmatter = deps.getFrontmatter(path);

@@ -32,6 +32,22 @@ export interface WorkingCalendar {
   holidays: ReadonlySet<string>;
 }
 
+/** The calendar one task follows, where it came from and whether it can be relied on. */
+export interface TaskCalendar {
+  calendar: WorkingCalendar;
+  source: 'task' | 'project' | 'default';
+  /** Path of the calendar note. Null for the local settings. */
+  note: string | null;
+  name: string;
+  /** The project notes an inherited calendar came from, in path order. */
+  projects: readonly string[];
+  /**
+   * Why the links did not settle on one usable calendar, and what to do about it.
+   * `calendar` is then only a fallback to draw with. Automatic edits must not use it.
+   */
+  problem?: string;
+}
+
 export const DEFAULT_CALENDAR: WorkingCalendar = {
   workdays: [false, true, true, true, true, true, false],
   dayStartMinutes: 9 * 60,

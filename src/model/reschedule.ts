@@ -258,10 +258,37 @@ export function planPush(
   return null;
 }
 
+/**
+ * Tasks that automatic planning has to leave where they are.
+ *
+ * A task in a loop has no earliest start. A task without a settled calendar is drawn
+ * with a fallback, and pushing it into those hours would write dates nobody chose.
+ */
+export function automaticExclusions(
+  cycles: readonly (readonly TaskPath[])[], tasks: readonly GanttTask[]
+): Set<TaskPath> {
+  const excluded = new Set(cycles.flat());
+  for (const task of tasks) if (task.calendar?.problem) excluded.add(task.path);
+  return excluded;
+}
+
+/**
+ * Why a move cannot be saved until the task has a calendar, or null when it can.
+ *
+ * Moving a task with one saved date also saves the other, worked out from its estimate
+ * and its calendar. With a fallback calendar that second date would be a guess.
+ */
+export function calendarNeeded(task: GanttTask, patch?: TaskDatePatch): string | null {
+  if (!task.calendar?.problem) return null;
+  if (patch && !(['scheduled', 'due'] as const).some(field => patch[field] && !task[field])) return null;
+  return `Choose a calendar for ${task.title} first. ${task.calendar.problem}`;
+}
+
 export interface PushContext extends PlacementOptions {
   tasks: ReadonlyMap<TaskPath, GanttTask>;
   bars: ReadonlyMap<TaskPath, Bar>;
   adjacency: Adjacency;
+  /** Tasks no automatic change may move. See `automaticExclusions`. */
   excluded: ReadonlySet<TaskPath>;
 }
 

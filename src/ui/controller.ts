@@ -52,10 +52,11 @@ import { MinuteClock } from './minute-clock';
 import { DependencyInspector } from './dependencies';
 import { selectablePaths, selectionRect, tasksInBox, type Point } from './selection';
 import { Menu, Notice } from 'obsidian';
-import { relTypeFor, type DragMode, type ReversiblePatch } from '../model/reschedule';
+import { automaticExclusions, relTypeFor, type DragMode, type ReversiblePatch } from '../model/reschedule';
 import { planMove, type MovePlan } from '../model/move';
 import { computeSchedule, criticalEdges } from '../model/schedule';
 import { conflictBanner, openConflicts, type OpenConflicts } from './conflicts';
+import { calendarBanner } from './calendars';
 import { planConflictFixes, planCycleBreaks, type CycleBreak } from '../model/autofix';
 import {
   computeCapacity,
@@ -888,14 +889,16 @@ export class GanttController {
     return this.capacity;
   }
 
-  private get excludedByCycle(): Set<TaskPath> {
-    const excluded = new Set<TaskPath>();
-    for (const cycle of this.cycles) for (const member of cycle) excluded.add(member);
-    return excluded;
+  private get excluded(): Set<TaskPath> {
+    return automaticExclusions(this.cycles, this.tasks);
   }
 
   private label(path: TaskPath): string {
     return this.tasks.find((t) => t.path === path)?.title ?? path;
+  }
+
+  calendarWarning(): string | null {
+    return calendarBanner(this.tasks);
   }
 
   dependencyWarning(allowRepair = false) {
@@ -908,7 +911,7 @@ export class GanttController {
         adjacency: this.adjacency,
         ...this.geometry,
         workingDayScheduling: this.host.settings.workingDayScheduling,
-        excluded: this.excludedByCycle
+        excluded: this.excluded
       }),
       apply: changes => {
         // Ignore clicks from a banner replaced by a refresh or filter change.
@@ -956,7 +959,7 @@ export class GanttController {
       floatMinutes: (path) => this.schedule?.nodes.get(path)?.totalFloat ?? null,
       maxPushDays: 60,
       adjacency: this.adjacency,
-      excluded: this.excludedByCycle
+      excluded: this.excluded
     });
 
     // Levelling against a field nobody fills in silently does nothing: every task
@@ -1637,7 +1640,7 @@ export class GanttController {
       anchor: anchor ?? (focused && paths.has(focused) ? focused : paths.values().next().value ?? '')
     }, {
       ...this.geometry, tasks: new Map(this.tasks.map(task => [task.path, task])),
-      bars: this.bars, adjacency: this.adjacency, excluded: this.excludedByCycle,
+      bars: this.bars, adjacency: this.adjacency, excluded: this.excluded,
       workingHoursOnly: this.workingHoursOnly,
       snapToWorkingDays: settings.snapToWorkingDays,
       workingDayScheduling: settings.workingDayScheduling,

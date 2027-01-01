@@ -127,6 +127,8 @@ export class GanttEmbed extends MarkdownRenderChild {
     this.controller.mountHours(controls);
     this.controller.setTasks(tasks);
     if (compact) this.controller.setWorkingHoursOnly(true);
+    const unsettled = this.controller.calendarWarning();
+    if (unsettled) this.containerEl.prepend(buildBanner(this.containerEl, unsettled, 'warn'));
 
     if (this.controller.taskCount === 0) {
       this.containerEl

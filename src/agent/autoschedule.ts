@@ -107,6 +107,8 @@ interface Prepared {
   guessed: number;
   /** Tasks whose authored span falls entirely on non-working days. */
   nonWorking: number;
+  /** Tasks left alone because a calendar they rely on is not settled. */
+  unsettled: TaskPath[];
 }
 
 function prepare(input: AutoscheduleInput): Prepared {
@@ -143,13 +145,25 @@ function prepare(input: AutoscheduleInput): Prepared {
   // work actually happened, and its successors are better constrained by where it
   // really ran than by where a plan would have put it.
   const fixed = new Map<TaskPath, ScheduledSpan>();
-  for (const path of order) {
+  const unsettled = new Set<TaskPath>();
+  const backward = input.deadlineMs !== undefined && input.startMs === undefined;
+  for (const path of backward ? [...order].reverse() : order) {
     const task = byPath.get(path);
     const bar = bars.get(path);
     if (task === undefined || bar === undefined) continue;
     const fixedPoint = settings.workingDayScheduling && isMilestone(task) && (task.scheduled || task.due);
     const unsafe = task.invalidDates || invertedDates(task.scheduled, task.due, cal, settings.dueDateInclusive);
-    if (!task.completed && !fixedPoint && !unsafe) continue;
+    if (!task.completed && !fixedPoint && !unsafe) {
+      // A task placed after one on a fallback calendar would inherit the same guess, so
+      // the whole chain waits. Visit it in the direction this pass places work.
+      const links = (backward ? adjacency.successors : adjacency.predecessors).get(path) ?? [];
+      const waits = links.some(edge => unsettled.has(backward ? edge.to : edge.from));
+      if (!task.calendar?.problem && !waits) continue;
+      unsettled.add(path);
+      fixed.set(path, { startMs: bar.startMs, endMs: bar.endMs });
+      skipped.push({ path, reason: task.calendar?.problem ? 'needs a calendar' : 'linked to a task that needs a calendar' });
+      continue;
+    }
     fixed.set(path, { startMs: bar.startMs, endMs: bar.endMs });
     skipped.push({ path, reason: task.completed ? 'already done' : unsafe ? 'check task dates' : 'fixed milestone' });
   }
@@ -192,7 +206,8 @@ function prepare(input: AutoscheduleInput): Prepared {
   }
 
   return {
-    settings, cal, edges, adjacency, order, byPath, bars, duration, fixed, skipped, guessed, nonWorking
+    settings, cal, edges, adjacency, order, byPath, bars, duration, fixed, skipped, guessed, nonWorking,
+    unsettled: [...unsettled]
   };
 }
 
@@ -449,6 +464,16 @@ export function autoschedule(input: AutoscheduleInput): AutoscheduleResult {
   const inCycle = p.skipped.filter((s) => s.reason.startsWith('in a circular')).length;
   if (inCycle > 0) {
     notes.push(`${inCycle} task(s) are in a circular dependency and were not scheduled.`);
+  }
+  if (p.unsettled.length > 0) {
+    notes.push(
+      `${p.unsettled.length} task(s) were left alone because they need a calendar, or are ` +
+        `linked to a task that does.`
+    );
+    for (const path of p.unsettled.sort()) {
+      const task = p.byPath.get(path);
+      if (task?.calendar?.problem) notes.push(`${task.title}: ${task.calendar.problem}`);
+    }
   }
   const done = p.skipped.filter((s) => s.reason === 'already done').length;
   if (done > 0) notes.push(`${done} finished task(s) were left where they are.`);

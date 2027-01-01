@@ -1,6 +1,6 @@
-import { editCalendarRows, editCalendarSource, weekSummary } from './calendar-editor';
+import { editCalendarRows, editCalendarSource, editProjectCalendars, weekSummary } from './calendar-editor';
 import { calendarFrom } from './defaults';
-import { baselineFieldError } from '../bridge/frontmatter';
+import { baselineFieldError, calendarFieldError } from '../bridge/frontmatter';
 import { App, Notice, PluginSettingTab, Setting } from 'obsidian';
 import type TaskNotesGanttPlugin from '../main';
 import { addChangelogToggle } from '../ui/changelog';
@@ -36,7 +36,7 @@ export class GanttSettingTab extends PluginSettingTab {
     const problem = baselineFieldError(
       { start: next.baselineStartField, end: next.baselineEndField },
       this.plugin.bridge.baselineCatalog ?? this.plugin.bridge.catalog,
-      key === 'baselineStartField' ? 'start' : 'end'
+      key === 'baselineStartField' ? 'start' : 'end', s.calendarField
     );
     if (problem) {
       new Notice(problem);
@@ -44,6 +44,20 @@ export class GanttSettingTab extends PluginSettingTab {
       return;
     }
     s[key] = next[key];
+    await this.save();
+  }
+
+  private async saveCalendarField(input: HTMLInputElement): Promise<void> {
+    const s = this.plugin.settings;
+    const name = input.value.trim();
+    const problem = calendarFieldError(name, this.plugin.bridge.catalog,
+      { start: s.baselineStartField, end: s.baselineEndField });
+    if (problem) {
+      new Notice(problem);
+      input.value = s.calendarField;
+      return;
+    }
+    s.calendarField = name;
     await this.save();
   }
 
@@ -137,6 +151,24 @@ export class GanttSettingTab extends PluginSettingTab {
       setting => editCalendarRows(setting, 'holidays', s, updateCalendar));
 
     row('Working week', this.plugin.calendarProblem ?? weekSummary(calendarFrom(s)), setting => { preview = setting; });
+
+    row('Project and task calendars', 'Let projects and tasks follow their own calendar notes. Everything else keeps the working calendar above. Saved dates stay in place.', setting => {
+      setting.addToggle(toggle => toggle.setValue(s.taskCalendars).onChange(async value => {
+        s.taskCalendars = value;
+        await this.save();
+      }));
+    });
+
+    row('Project calendars', 'Enter the full path of a project note and the calendar note its tasks follow. Project notes are never changed.',
+      setting => editProjectCalendars(setting, s, path => this.app.vault.getFileByPath(path)?.path === path,
+        path => this.plugin.previewCalendar(path), () => this.save()));
+
+    row('Task calendar property', 'Property that links a calendar for one task, such as "[[Calendars/Evenings]]". It overrides the project. Leave empty to turn this off.', setting => {
+      setting.addText(text => {
+        text.setPlaceholder('calendar').setValue(s.calendarField);
+        text.inputEl.onchange = () => void this.saveCalendarField(text.inputEl);
+      });
+    });
 
     row('Schedule in working time', 'Start new work and automatic pushes during open hours. Existing dates stay in place.', setting => {
       setting.addToggle(toggle => toggle.setValue(s.workingDayScheduling).onChange(async value => {

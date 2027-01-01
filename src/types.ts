@@ -3,6 +3,8 @@
  * so every module that only depends on it can be unit tested in isolation.
  */
 
+import type { TaskCalendar } from './model/calendar';
+
 /** Vault-relative path of a task note. Used as the identity of a task everywhere. */
 export type TaskPath = string;
 
@@ -129,6 +131,8 @@ export interface GanttTask {
   extra: Record<string, unknown>;
   /** TaskNotes' LexoRank manual sort key, when the task carries one. */
   sortOrder: string | null;
+  /** Present only while project and task calendars are turned on. */
+  calendar?: TaskCalendar;
 }
 
 /** How a bar's extent was arrived at. Drives its visual treatment. */

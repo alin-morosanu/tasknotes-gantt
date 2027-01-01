@@ -46,6 +46,7 @@ src/
   data/
     normalize.ts        Raw frontmatter -> GanttTask. Pure.
     calendar-note.ts    Validate a selected calendar from the cache or CLI reader.
+    task-calendars.ts   Which calendar each task follows, and why one is unsettled.
     adapter-vault.ts    Reads from the metadata cache.
     adapter-bases.ts    Reads from Bases query results.
 
@@ -241,12 +242,33 @@ ordinary slack as an error.
 overlaps and empty weeks. `workWindows` resolves local shift boundaries into
 intervals of actual elapsed time, including clock changes. Walks are bounded.
 
-The active calendar comes from local settings or one validated Markdown note.
+The vault default comes from local settings or one validated Markdown note.
 The resolved note lives under a symbol on the in-memory settings object so
 JSON persistence retains only the source choice, path and local preferences.
 If the note fails validation, the plugin blocks writes and labels the local
 fallback. The headless tools fail the request. The two readers share the same
 calendar parser. They never treat a calendar as a task.
+
+### A task has one calendar, or a reason it does not
+
+`TaskCalendars` picks a calendar while a task is being normalized, before anything
+filters or groups it. The task's own link wins, then its projects, then the vault
+default. The plugin, Bases and headless readers share it, so a task in two project rows
+has one answer. While the feature is off, `task.calendar` is absent.
+
+Dependency links may settle for the nearest note with a matching name. Calendar links
+may not, because a guess would choose the hours a task is scheduled in. A broken or
+ambiguous link, or projects that disagree, returns the default with a `problem`. The
+default is then only for drawing. `automaticExclusions` keeps those tasks out of
+cascades, repairs and levelling, and `autoschedule` also leaves whatever it would place
+from them. `calendarNeeded` refuses a move that would save a date worked out from the
+fallback. A task with both dates saved can still be dragged.
+
+Calendar sources and the file name index are cached. An edit drops that source and the
+index. Renames, deletions and settings changes drop everything. Pointer movement never looks anything up.
+
+Geometry, scheduling and capacity still calculate with the vault default. They do not
+read `task.calendar` yet.
 
 ### Group moves operate on unique task paths
 

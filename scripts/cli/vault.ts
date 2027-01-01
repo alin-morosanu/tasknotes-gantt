@@ -8,7 +8,8 @@ import { buildCatalog } from '../../src/bridge/catalog';
 import { normalizeTask, type NormalizeContext, type RawTaskRecord } from '../../src/data/normalize';
 import { matchesNoteContent } from './identify';
 import { isExcludedPath } from '../../src/data/identify';
-import { readCalendarNote } from '../../src/data/calendar-note';
+import { readCalendarNote, type CalendarNote } from '../../src/data/calendar-note';
+import { TaskCalendars } from '../../src/data/task-calendars';
 import { DEFAULT_SETTINGS, localCalendarFrom, NOTE_CALENDAR, mergeSettings, type GanttSettings } from '../../src/settings/defaults';
 
 /**
@@ -194,22 +195,23 @@ export function readVault(vaultPath: string): VaultData {
   const absolute = markdownFiles(root, config);
   const relative = absolute.map((p) => path.relative(root, p).split(path.sep).join('/'));
   // Only files in the original walk are eligible. Symlinks and hidden folders are never followed.
-  if (settings.calendarSource === 'note') {
-    settings[NOTE_CALENDAR] = readCalendarNote(settings.calendarNote, catalog.identification,
-      localCalendarFrom(settings), name => {
-        const file = absolute[relative.indexOf(name)];
-        if (!file) return null;
-        const { frontmatter } = splitNote(fs.readFileSync(file, 'utf8'));
-        // Task discovery tolerates incomplete templates. Calendar errors must stop a plan.
-        const document = parseDocument(frontmatter ?? '', { logLevel: 'silent' });
-        const error = document.errors[0];
-        if (error) throw new Error(`Check YAML indentation at line ${(error.linePos?.[0]?.line ?? 0) + 1}.`);
-        const value: unknown = document.toJS();
-        return isRecord(value) ? value : {};
-      }).calendar;
-  }
+  const readCalendar = (note: string): CalendarNote =>
+    readCalendarNote(note, catalog.identification, localCalendarFrom(settings), name => {
+      const file = absolute[relative.indexOf(name)];
+      if (!file) return null;
+      const { frontmatter } = splitNote(fs.readFileSync(file, 'utf8'));
+      // Task discovery tolerates incomplete templates. Calendar errors must stop a plan.
+      const document = parseDocument(frontmatter ?? '', { logLevel: 'silent' });
+      const error = document.errors[0];
+      if (error) throw new Error(`Check YAML indentation at line ${(error.linePos?.[0]?.line ?? 0) + 1}.`);
+      const value: unknown = document.toJS();
+      return isRecord(value) ? value : {};
+    });
+  if (settings.calendarSource === 'note') settings[NOTE_CALENDAR] = readCalendar(settings.calendarNote).calendar;
+  // A broken default stops every plan. A broken assignment stops only the tasks that use it.
+  const calendars = new TaskCalendars({ settings: () => settings, paths: () => relative, read: readCalendar });
   const resolve = makeResolver(relative);
-  const context: NormalizeContext = { catalog, resolveLink: (target) => resolve(target) };
+  const context: NormalizeContext = { catalog, resolveLink: (target) => resolve(target), calendars };
 
   const tasks: GanttTask[] = [];
   const unreadable: VaultData['unreadable'] = [];
@@ -219,7 +221,7 @@ export function readVault(vaultPath: string): VaultData {
     const rel = relative[i];
     if (file === undefined || rel === undefined) continue;
     // Keep paths available for link resolution without opening excluded notes.
-    if (settings.calendarSource === 'note' && rel === settings.calendarNote) continue;
+    if (calendars.isCalendar(rel)) continue;
     if (isExcludedPath(rel, catalog.identification)) continue;
 
     try {

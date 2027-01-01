@@ -1,6 +1,7 @@
 import type { App, CachedMetadata, TFile } from 'obsidian';
 import type { GanttTask, TaskNotesCatalog } from '../types';
 import { normalizeTask, type NormalizeContext, type RawTaskRecord } from './normalize';
+import type { CalendarResolver } from './task-calendars';
 import { frontmatterTags, isExcludedPath, matchesTaskMetadata } from './identify';
 
 /**
@@ -38,7 +39,7 @@ export class VaultAdapter {
     private app: App,
     private catalog: TaskNotesCatalog,
     private resolveLink: (target: string, sourcePath: string) => string | null,
-    private calendarPath?: () => string | undefined
+    private calendars?: CalendarResolver
   ) {}
 
   /** Keep the adapter in step with a settings change in TaskNotes. */
@@ -47,13 +48,16 @@ export class VaultAdapter {
   }
 
   private get context(): NormalizeContext {
-    return { catalog: this.catalog, resolveLink: this.resolveLink };
+    return {
+      catalog: this.catalog, resolveLink: this.resolveLink,
+      ...(this.calendars && { calendars: this.calendars })
+    };
   }
 
   /** Read one file as a task, or null when it does not qualify. */
   readTask(file: TFile): GanttTask | null {
     const ident = this.catalog.identification;
-    if (file.path === this.calendarPath?.() || isExcludedPath(file.path, ident)) return null;
+    if (this.calendars?.isCalendar(file.path) || isExcludedPath(file.path, ident)) return null;
     const cache = this.app.metadataCache.getFileCache(file);
     const frontmatter = cache?.frontmatter ?? {};
     if (!matchesTaskMetadata(frontmatter, collectTags(cache), ident)) return null;

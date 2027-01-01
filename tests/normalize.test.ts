@@ -8,6 +8,9 @@ import {
   toStringArray,
   type NormalizeContext
 } from '../src/data/normalize';
+import { TaskCalendars } from '../src/data/task-calendars';
+import { DEFAULT_CALENDAR } from '../src/model/calendar';
+import { DEFAULT_SETTINGS, type GanttSettings } from '../src/settings/defaults';
 import {
   BLANK_VALUES,
   CATALOG,
@@ -195,5 +198,56 @@ describe('normalizeTask', () => {
     );
     expect(task.due?.raw).toBe('2026-05-01');
     expect(task.timeEstimate).toBe(90);
+  });
+});
+
+describe('normalizeTask with assigned calendars', () => {
+  const MAIN = 'Projects/Main job.md';
+  const SIDE = 'Projects/Side project.md';
+  const paths = [MAIN, SIDE, 'Calendars/Daytime.md', 'Calendars/Evenings.md'];
+  const task = (frontmatter: Record<string, unknown>, over: Partial<GanttSettings> = {}, catalog = CATALOG) => {
+    const settings: GanttSettings = {
+      ...DEFAULT_SETTINGS, taskCalendars: true, calendarField: 'calendar',
+      projectCalendars: { [MAIN]: 'Calendars/Daytime.md', [SIDE]: 'Calendars/Evenings.md' }, ...over
+    };
+    const calendars = new TaskCalendars({
+      settings: () => settings, paths: () => paths,
+      read: path => ({ calendar: { ...DEFAULT_CALENDAR }, description: path.slice(10, -3) })
+    });
+    return normalizeTask({ path: 'Tasks/Demo.md', frontmatter: { title: 'Demo', status: 'open', ...frontmatter } },
+      { catalog, resolveLink: () => null, calendars });
+  };
+
+  it('takes the task’s own calendar, then its project’s, then the default', () => {
+    const projects = ['[[Side project]]'];
+    expect(task({ projects, calendar: '[[Daytime]]' }).calendar).toMatchObject({ source: 'task', name: 'Daytime' });
+    expect(task({ projects }).calendar).toMatchObject({ source: 'project', name: 'Evenings', projects: [SIDE] });
+    expect(task({}).calendar).toMatchObject({ source: 'default', note: null });
+  });
+
+  it('gives one answer however the projects are ordered', () => {
+    const both = ['[[Main job]]', '[[Side project]]'];
+    const conflict = task({ projects: both }).calendar;
+    expect(conflict?.problem).toBeTruthy();
+    expect(task({ projects: [...both].reverse() }).calendar).toEqual(conflict);
+    const shared = { projectCalendars: { [MAIN]: 'Calendars/Evenings.md', [SIDE]: 'Calendars/Evenings.md' } };
+    expect(task({ projects: both }, shared).calendar).toMatchObject({ source: 'project', name: 'Evenings' });
+    expect(task({ projects: both }, shared).calendar?.problem).toBeUndefined();
+  });
+
+  it('reads projects from a renamed TaskNotes property', () => {
+    const catalog = { ...CATALOG, fieldMapping: { ...CATALOG.fieldMapping, projects: 'initiative' } };
+    expect(task({ initiative: ['[[Side project]]'] }, {}, catalog).calendar).toMatchObject({ source: 'project', name: 'Evenings' });
+    expect(task({ projects: ['[[Side project]]'] }, {}, catalog).calendar).toMatchObject({ source: 'default' });
+  });
+
+  it('ignores the property until overrides are on, and leaves the task untouched while the feature is off', () => {
+    const frontmatter = { projects: ['[[Side project]]'], calendar: 'Dentist on Tuesday' };
+    expect(task(frontmatter, { calendarField: '' }).calendar).toMatchObject({ source: 'project', name: 'Evenings' });
+    const off = task(frontmatter, { taskCalendars: false });
+    const plain = normalizeTask(
+      { path: 'Tasks/Demo.md', frontmatter: { title: 'Demo', status: 'open', ...frontmatter } },
+      { catalog: CATALOG, resolveLink: () => null });
+    expect(off).toStrictEqual(plain);
   });
 });

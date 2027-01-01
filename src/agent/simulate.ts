@@ -2,7 +2,7 @@ import type { GanttTask, TaskNotesCatalog, TaskPath } from '../types';
 import { calendarFrom, type GanttSettings } from '../settings/defaults';
 import { computeBars, invertedDates } from '../model/geometry';
 import { parseTaskDate } from '../model/dates';
-import { planDrag, type TaskDatePatch } from '../model/reschedule';
+import { calendarNeeded, planDrag, type TaskDatePatch } from '../model/reschedule';
 import type { ProposalIssue, ResolvedOperation } from './proposal';
 
 /**
@@ -62,6 +62,11 @@ export function simulate(
           const planned = planDrag(task, bar, 'move', entry.op.days);
           if (!planned) {
             errors.push({ operation: entry.index, message: 'Shift would change nothing.' });
+            continue;
+          }
+          const unsettled = calendarNeeded(task, planned.patch);
+          if (unsettled) {
+            errors.push({ operation: entry.index, message: unsettled, hint: 'Or give both dates with set_dates.' });
             continue;
           }
           patch = planned.patch;

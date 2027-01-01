@@ -5,7 +5,7 @@ import { dueDay, placeWork } from './placement';
 import { isMilestone } from './geometry';
 import { minutePlanner, type EditStep } from './minute-move';
 import {
-  barAfterPatch, planCascade, planDrag, reversible,
+  barAfterPatch, calendarNeeded, planCascade, planDrag, reversible,
   type DragMode, type PushContext, type ReversiblePatch, type TaskDatePatch
 } from './reschedule';
 
@@ -139,6 +139,14 @@ export function planMove(request: MoveRequest, context: MoveContext): MovePlan {
       if (bars.get(path)?.kind === 'invalid') {
         return { ...empty, problem: `${tasks.get(path)?.title ?? path} finishes before it starts. Correct its dates first.` };
       }
+      // Snapping and pushing both ask the calendar where to land, and a fallback must
+      // not answer for a task whose own calendar is unsettled.
+      const task = tasks.get(path);
+      const unsettled = task && calendarNeeded(task);
+      if (unsettled && (context.snapToWorkingDays ||
+        (context.cascadeDependents && context.adjacency.successors.get(path)?.length))) {
+        return { ...empty, problem: unsettled };
+      }
     }
     const minuteChange = step === 'day' ? null : minutePlanner(
       anchor, origin, mode, delta, step, context.calendar, context.snapToWorkingDays, context.workingHoursOnly);
@@ -167,6 +175,9 @@ export function planMove(request: MoveRequest, context: MoveContext): MovePlan {
           result.confirmTimes = true;
         }
       }
+      // A resize only writes the edge that was dragged, so that date is the user's own.
+      const unsettled = mode === 'move' ? calendarNeeded(task, patch) : null;
+      if (unsettled) return { ...empty, problem: unsettled };
       const next = barAfterPatch(task, patch, context, bars.get(patch.path)!.startMs);
       if (next.kind === 'invalid') {
         return { ...empty, problem: `${task.title} would finish before it starts.` };

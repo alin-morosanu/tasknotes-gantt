@@ -75,7 +75,7 @@ describe('a single calendar note', () => {
     expect(matchesTaskMetadata(parsed, ['task'], ident)).toBe(false);
     const entries = ['Selected.md', name].map(path => ({ file: { path } })) as BasesEntry[];
     expect(tasksFromEntries(entries, {
-      calendarPath: 'Selected.md', catalog: CATALOG, resolveLink: () => null,
+      calendars: { isCalendar: p => p === 'Selected.md', resolve: () => undefined }, catalog: CATALOG, resolveLink: () => null,
       getFrontmatter: p => p === name ? parsed : {}, getChecklist: () => undefined
     })).toEqual([]);
   });
